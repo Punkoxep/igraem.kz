@@ -138,6 +138,7 @@ export const MapView: React.FC<MapViewProps> = ({
         zoomControl: false,
         attributionControl: false,
       });
+      (window as any).__leaflet_map__ = map;
 
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
@@ -589,46 +590,15 @@ export const MapView: React.FC<MapViewProps> = ({
 
       {/* Bottom Point Confirmation Card */}
       {isPickingMapPoint && pendingPickedPoint && (
-        <div className="absolute bottom-6 left-4 right-4 z-40 max-w-md mx-auto bg-slate-900/95 text-white p-4 rounded-2xl shadow-2xl border border-slate-700/80 backdrop-blur-md animate-fade-in flex flex-col gap-3 pointer-events-auto">
-          <div className="flex items-start gap-2.5">
-            <MapPin className="w-5 h-5 text-[#00B050] shrink-0 mt-0.5" />
-            <div className="min-w-0 flex-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+        <div className="fixed bottom-24 sm:bottom-8 left-3 right-3 max-w-md mx-auto z-[9999] shadow-2xl rounded-2xl p-4 bg-slate-900/95 text-white border border-slate-700/80 backdrop-blur-md animate-fade-in pointer-events-auto flex flex-col">
+          {/* Header & Reset Button */}
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-1.5">
+              <MapPin className="w-4 h-4 text-[#00B050] shrink-0" />
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 Выбранный адрес
               </span>
-              <p className="text-xs sm:text-sm font-semibold text-slate-100 break-words leading-snug">
-                {isGeocoding ? (
-                  <span className="flex items-center gap-1.5 text-slate-300">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00B050]" />
-                    Определение адреса...
-                  </span>
-                ) : (
-                  pendingPickedPoint.address
-                )}
-              </p>
             </div>
-          </div>
-
-          <div className="flex items-center gap-2 pt-1 border-t border-slate-800">
-            <button
-              type="button"
-              disabled={isGeocoding}
-              onClick={() => {
-                if (pendingPickedPoint && onMapPointPicked) {
-                  onMapPointPicked(pendingPickedPoint);
-                  if (pickedPointMarkerRef.current) {
-                    pickedPointMarkerRef.current.remove();
-                    pickedPointMarkerRef.current = null;
-                  }
-                  setPendingPickedPoint(null);
-                }
-              }}
-              className="flex-1 py-2.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl transition-all shadow-md active:scale-98 flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
-            >
-              <Check className="w-4 h-4" />
-              Подтвердить эту точку
-            </button>
-
             <button
               type="button"
               onClick={() => {
@@ -638,16 +608,49 @@ export const MapView: React.FC<MapViewProps> = ({
                 }
                 setPendingPickedPoint(null);
               }}
-              className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+              className="p-1 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
+              title="Сбросить выбранную точку"
             >
-              Отмена
+              <X className="w-4 h-4" />
             </button>
           </div>
+
+          {/* Full Address without truncation */}
+          <div className="text-xs sm:text-sm font-semibold text-slate-100 break-words leading-snug min-h-[2.5rem] flex items-center">
+            {isGeocoding ? (
+              <span className="flex items-center gap-2 text-slate-300">
+                <Loader2 className="w-4 h-4 animate-spin text-[#00B050]" />
+                Определение точного адреса...
+              </span>
+            ) : (
+              pendingPickedPoint.address
+            )}
+          </div>
+
+          {/* Full-width Confirm Button */}
+          <button
+            type="button"
+            disabled={isGeocoding}
+            onClick={() => {
+              if (pendingPickedPoint && onMapPointPicked) {
+                onMapPointPicked(pendingPickedPoint);
+                if (pickedPointMarkerRef.current) {
+                  pickedPointMarkerRef.current.remove();
+                  pickedPointMarkerRef.current = null;
+                }
+                setPendingPickedPoint(null);
+              }
+            }}
+            className="w-full py-3 mt-3 bg-[#00B050] hover:bg-[#009643] text-white text-xs sm:text-sm font-semibold rounded-xl transition-all shadow-md active:scale-98 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+          >
+            <Check className="w-4 h-4" />
+            <span>Подтвердить эту точку</span>
+          </button>
         </div>
       )}
 
-      {/* Floating Active Booking Card - Rendered above bottom filter bar (bottom-[84px]) */}
-      {activeBooking && (
+      {/* Floating Active Booking Card - Rendered above bottom filter bar (bottom-[84px]) - скрываем в режиме выбора точки */}
+      {!isPickingMapPoint && activeBooking && (
         <div className="absolute bottom-[84px] left-4 right-4 z-20 pointer-events-auto">
           <div
             onClick={() => onOpenVenue(activeBooking)}
@@ -675,8 +678,8 @@ export const MapView: React.FC<MapViewProps> = ({
         </div>
       )}
 
-      {/* Floating Upcoming/Waiting Booking Card - Renders when user has a future booking for today */}
-      {!activeBooking && upcomingBooking && (
+      {/* Floating Upcoming/Waiting Booking Card - Renders when user has a future booking for today - скрываем в режиме выбора точки */}
+      {!isPickingMapPoint && !activeBooking && upcomingBooking && (
         <div className="absolute bottom-[84px] left-4 right-4 z-20 pointer-events-auto">
           <div
             onClick={() => onOpenVenue(upcomingBooking)}

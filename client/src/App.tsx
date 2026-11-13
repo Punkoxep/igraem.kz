@@ -1375,38 +1375,43 @@ export const App: React.FC = () => {
               onCancelPickMapPoint={() => setIsPickingMapPoint(false)}
             />
 
-            {/* Floating button: Собрать игру / найти команду */}
-            <div className="absolute bottom-[66px] right-4 z-20 pointer-events-auto">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!isAuthenticated) {
-                    openAuthModal();
-                    return;
-                  }
-                  requestNotificationPermission();
-                  setCreateLobbyVenue(null);
-                  setIsCreateLobbyModalOpen(true);
-                }}
-                className="px-4 py-2.5 bg-slate-900/90 hover:bg-slate-900 text-white rounded-2xl shadow-xl flex items-center gap-2 text-xs font-bold transition-all active:scale-95 border border-slate-700/60 backdrop-blur-xs cursor-pointer"
-              >
-                <span className="w-2 h-2 rounded-full bg-[#00B050] animate-pulse" />
-                <Users className="w-4 h-4 text-[#00B050]" />
-                <span>Собрать игру 👥</span>
-              </button>
-            </div>
+            {/* Floating button: Собрать игру / найти команду - скрываем в режиме выбора точки на карте */}
+            {!isPickingMapPoint && (
+              <div className="absolute bottom-[66px] right-4 z-20 pointer-events-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isAuthenticated) {
+                      openAuthModal();
+                      return;
+                    }
+                    requestNotificationPermission();
+                    setCreateLobbyVenue(null);
+                    setIsCreateLobbyModalOpen(true);
+                  }}
+                  className="px-4 py-2.5 bg-slate-900/90 hover:bg-slate-900 text-white rounded-2xl shadow-xl flex items-center gap-2 text-xs font-bold transition-all active:scale-95 border border-slate-700/60 backdrop-blur-xs cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#00B050] animate-pulse" />
+                  <Users className="w-4 h-4 text-[#00B050]" />
+                  <span>Собрать игру 👥</span>
+                </button>
+              </div>
+            )}
 
-            <div className="absolute bottom-0 left-0 right-0 w-full z-10 bg-white shadow-md pointer-events-auto">
-              <FilterBar
-                selectedSport={selectedSport}
-                onSelectSport={setSelectedSport}
-                selectedDate={selectedDate}
-                selectedTimeSlots={selectedTimeSlots}
-                selectedTimeSlotsCount={selectedTimeSlots.length}
-                onOpenDateModal={() => setIsDateModalOpen(true)}
-                currentLang={currentLang}
-              />
-            </div>
+            {/* Фильтры карты - скрываем в режиме выбора точки на карте */}
+            {!isPickingMapPoint && (
+              <div className="absolute bottom-0 left-0 right-0 w-full z-10 bg-white shadow-md pointer-events-auto">
+                <FilterBar
+                  selectedSport={selectedSport}
+                  onSelectSport={setSelectedSport}
+                  selectedDate={selectedDate}
+                  selectedTimeSlots={selectedTimeSlots}
+                  selectedTimeSlotsCount={selectedTimeSlots.length}
+                  onOpenDateModal={() => setIsDateModalOpen(true)}
+                  currentLang={currentLang}
+                />
+              </div>
+            )}
           </div>
         )}
 

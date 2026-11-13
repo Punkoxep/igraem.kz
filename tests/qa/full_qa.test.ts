@@ -817,6 +817,64 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
           expect(hasScroll).toBe(true);
         }
 
+        // 2.1. Проверка режима выбора дворовой точки на карте
+        const customLocBtn = page.locator('button:has-text("Своя локация"), button:has-text("двор")').first();
+        if (await customLocBtn.isVisible()) {
+          await customLocBtn.click();
+          await page.waitForTimeout(250);
+
+          const pickOnMapBtn = page.locator('button:has-text("На карте")').first();
+          if (await pickOnMapBtn.isVisible()) {
+            await pickOnMapBtn.click();
+            await page.waitForTimeout(300);
+
+            // Проверяем, что лишние плавающие элементы (кнопка сбора) скрыты
+            const floatingLobbyBtn = page.locator('button:has-text("Собрать игру 👥")');
+            expect(await floatingLobbyBtn.isVisible()).toBe(false);
+
+            // Проверяем скрытие модального окна создания сбора
+            await page.waitForFunction(() => {
+              const el = document.querySelector('div.fixed.inset-0.z-50');
+              return el && (el.classList.contains('hidden') || el.classList.contains('pointer-events-none'));
+            });
+
+            // Кликаем по карте в видимой области (эмуляция тапа по карте)
+            await page.mouse.click(195, 350);
+            await page.waitForTimeout(400);
+
+            // Если Leaflet в headless режиме не перехватил браузерный tap, диспатчим событие клика на карту
+            await page.evaluate(() => {
+              const map = (window as any).__leaflet_map__;
+              if (map) {
+                const latlng = map.containerPointToLatLng([195, 350]);
+                map.fire('click', {
+                  latlng,
+                  layerPoint: map.latLngToLayerPoint(latlng),
+                  containerPoint: { x: 195, y: 350 },
+                  originalEvent: new MouseEvent('click', { clientX: 195, clientY: 350 })
+                });
+              }
+            });
+            await page.waitForTimeout(600);
+
+            // Проверяем появление плашки подтверждения выбранной точки
+            const confirmBtn = page.locator('button:has-text("Подтвердить эту точку")').first();
+            await confirmBtn.waitFor({ state: 'visible', timeout: 6000 });
+            const confirmBox = await confirmBtn.boundingBox();
+            expect(confirmBox).not.toBeNull();
+            if (confirmBox) {
+              expect(confirmBox.x).toBeGreaterThanOrEqual(0);
+              expect(confirmBox.x + confirmBox.width).toBeLessThanOrEqual(390 + 2);
+              // Кнопка полностью находится в видимой области экрана выше навигационного меню
+              expect(confirmBox.y + confirmBox.height).toBeLessThanOrEqual(844 - 70);
+            }
+
+            // Нажимаем подтверждение точки, чтобы вернуться в форму сбора
+            await confirmBtn.click();
+            await page.waitForTimeout(300);
+          }
+        }
+
         // Закрываем окно сбора
         const closeBtn = page.locator('button:has-text("✕")').first();
         if (await closeBtn.isVisible()) {

@@ -1,0 +1,883 @@
+/**
+ * @file LobbyDetailModal.tsx
+ * @description Модальное окно просмотра деталей сбора игроков, модерации участников, чата и управления доступом к замку.
+ */
+
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  X,
+  Users,
+  MapPin,
+  Calendar,
+  Clock,
+  Award,
+  Share2,
+  Copy,
+  Check,
+  CheckCircle2,
+  XCircle,
+  KeyRound,
+  Trash2,
+  Send,
+  MessageSquare,
+  AlertCircle,
+  Loader2,
+  UserCheck,
+  LogOut,
+  Lock,
+} from 'lucide-react';
+import { PickupLobby, LobbyParticipant, LobbyMessage } from '../../types';
+import { api, UserProfile } from '../../services/api';
+import { sanitizeAndValidateInput } from '../../utils/sanitize';
+
+interface LobbyDetailModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  lobbyId: string | null;
+  currentUser: UserProfile | null;
+  userCoords?: { lat: number; lng: number } | null;
+  onLobbyUpdated?: (updatedLobby: PickupLobby) => void;
+}
+
+export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
+  isOpen,
+  onClose,
+  lobbyId,
+  currentUser,
+  userCoords,
+  onLobbyUpdated,
+}) => {
+  if (!isOpen || !lobbyId) return null;
+
+  const [lobby, setLobby] = useState<PickupLobby | null>(null);
+  const [messages, setMessages] = useState<LobbyMessage[]>([]);
+  const [newMessage, setNewMessage] = useState('');
+  const [activeTab, setActiveTab] = useState<'info' | 'chat'>('info');
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSendingMessage, setIsSendingMessage] = useState(false);
+  const [isUnlocking, setIsUnlocking] = useState(false);
+  const [unlockMessage, setUnlockMessage] = useState<string | null>(null);
+  const [successToast, setSuccessToast] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  // Verification modal state for creator
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [attendedIds, setAttendedIds] = useState<string[]>([]);
+  const [isSubmittingVerify, setIsSubmittingVerify] = useState(false);
+
+  const [currentTime, setCurrentTime] = useState<Date>(new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 10000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const chatBottomRef = useRef<HTMLDivElement>(null);
+
+  // Fetch lobby details
+  const fetchLobby = async (silent = false) => {
+    if (!silent) setIsLoading(true);
+    try {
+      const res = await api.getLobbyById(lobbyId);
+      if (res.success && res.data) {
+        setLobby(res.data);
+        if (onLobbyUpdated) onLobbyUpdated(res.data);
+      } else {
+        setError(res.message || 'Не удалось загрузить данные сбора');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка сети при загрузке сбора');
+    } finally {
+      if (!silent) setIsLoading(false);
+    }
+  };
+
+  // Fetch chat messages
+  const fetchMessages = async () => {
+    try {
+      const res = await api.getLobbyMessages(lobbyId);
+      if (res.success && res.data) {
+        setMessages(res.data);
+      }
+    } catch (err) {
+      console.warn('[LobbyDetailModal] Failed to fetch chat messages:', err);
+    }
+  };
+
+  useEffect(() => {
+    fetchLobby();
+    fetchMessages();
+
+    // Auto-polling chat and participants every 4 seconds
+    const interval = setInterval(() => {
+      fetchLobby(true);
+      fetchMessages();
+    }, 4000);
+
+    return () => clearInterval(interval);
+  }, [lobbyId]);
+
+  useEffect(() => {
+    if (activeTab === 'chat' && chatBottomRef.current) {
+      chatBottomRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [activeTab, messages]);
+
+  const isCreator = Boolean(currentUser && lobby && currentUser.id === lobby.creatorId);
+  const currentParticipant = lobby?.participants?.find((p) => p.userId === currentUser?.id);
+  const isApproved = isCreator || currentParticipant?.status === 'APPROVED';
+  const isPending = currentParticipant?.status === 'PENDING';
+  const isRejected = currentParticipant?.status === 'REJECTED';
+
+  const approvedParticipants = lobby?.participants?.filter((p) => p.status === 'APPROVED') || [];
+  const pendingParticipants = lobby?.participants?.filter((p) => p.status === 'PENDING') || [];
+
+  const handleCopyLink = async () => {
+    if (!lobby) return;
+    const link = `${window.location.origin}/game/invite/${lobby.inviteCode}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const handleRequestJoin = async () => {
+    if (!lobby) return;
+    setError(null);
+    try {
+      const res = await api.requestJoinLobby(lobby.id);
+      if (res.success) {
+        await fetchLobby(true);
+      } else {
+        setError(res.message || 'Ошибка подачи заявки');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка сети');
+    }
+  };
+
+  const handleLeaveLobby = async () => {
+    if (!lobby || !confirm('Вы уверены, что хотите выйти из этого сбора?')) return;
+    setError(null);
+    try {
+      const res = await api.leaveLobby(lobby.id);
+      if (res.success) {
+        await fetchLobby(true);
+      } else {
+        setError(res.message || 'Не удалось покинуть сбор');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка сети');
+    }
+  };
+
+  const handleRespond = async (userId: string, action: 'APPROVE' | 'REJECT') => {
+    if (!lobby) return;
+    setError(null);
+    setSuccessToast(null);
+
+    // Optimistically update local state immediately
+    setLobby((prev) => {
+      if (!prev) return prev;
+      const updatedParticipants = prev.participants.map((p) => {
+        if (p.userId === userId || p.id === userId) {
+          return {
+            ...p,
+            status: (action === 'APPROVE' ? 'APPROVED' : 'REJECTED') as any,
+          };
+        }
+        return p;
+      });
+
+      const approvedCount = updatedParticipants.filter((p) => p.status === 'APPROVED').length;
+      return {
+        ...prev,
+        participants: updatedParticipants,
+        approvedCount,
+        spotsLeft: Math.max(0, prev.targetPlayers - approvedCount),
+        status: approvedCount >= prev.targetPlayers ? 'FULL' : prev.status,
+      };
+    });
+
+    try {
+      const res = await api.respondLobbyParticipant(lobby.id, userId, action);
+      if (res.success) {
+        setSuccessToast(action === 'APPROVE' ? 'Игрок успешно принят в команду! ⚽' : 'Заявка отклонена');
+        setTimeout(() => setSuccessToast(null), 4000);
+        await fetchLobby(true);
+      } else {
+        setError(res.message || 'Ошибка обновления заявки');
+        await fetchLobby(true);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка сети');
+      await fetchLobby(true);
+    }
+  };
+
+  const handleCancelLobby = async () => {
+    if (!lobby || !confirm('Вы действительно хотите отменить этот сбор игроков? Бронь слота будет аннулирована.')) return;
+    setError(null);
+    try {
+      const res = await api.cancelLobby(lobby.id);
+      if (res.success) {
+        setSuccessToast('Сбор игроков отменен');
+        await fetchLobby(true);
+      } else {
+        setError(res.message || 'Не удалось отменить сбор');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка сети');
+    }
+  };
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lobby || !newMessage.trim() || isSendingMessage) return;
+
+    const text = newMessage.trim();
+    const textVal = sanitizeAndValidateInput(text, {
+      fieldName: 'Сообщение',
+      required: true,
+      minLength: 1,
+      maxLength: 500,
+    });
+    if (!textVal.isValid) {
+      setError(textVal.error || 'Сообщение содержит недопустимые символы');
+      return;
+    }
+
+    setNewMessage('');
+    setIsSendingMessage(true);
+
+    try {
+      const res = await api.sendLobbyMessage(lobby.id, textVal.sanitized);
+      if (res.success && res.data) {
+        setMessages((prev) => [...prev, res.data!]);
+      }
+    } catch (err) {
+      console.error('[LobbyDetailModal] Send message error:', err);
+    } finally {
+      setIsSendingMessage(false);
+    }
+  };
+
+  const handleUnlockDoor = async () => {
+    if (!lobby) return;
+
+    // Проверка интервала за 30 минут до начала и до окончания игры
+    const now = new Date();
+    const unlockWindowStart = new Date(new Date(lobby.startTime).getTime() - 30 * 60 * 1000);
+    const unlockWindowEnd = new Date(lobby.endTime);
+    if (now < unlockWindowStart || now > unlockWindowEnd) {
+      setError('Замок можно открыть только за 30 минут до начала и до окончания игры');
+      return;
+    }
+
+    setIsUnlocking(true);
+    setUnlockMessage(null);
+    setError(null);
+
+    try {
+      const res = await api.unlockLobbyLock({
+        lobbyId: lobby.id,
+        groundId: lobby.groundId || undefined,
+        latitude: userCoords?.lat,
+        longitude: userCoords?.lng,
+      });
+
+      if (res.success) {
+        setUnlockMessage(res.message || 'Замок корта успешно открыт!');
+      } else {
+        setError(res.message || 'Ошибка открытия замка');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Не удалось открыть замок');
+    } finally {
+      setIsUnlocking(false);
+    }
+  };
+
+  const handleStartVerify = () => {
+    if (!lobby) return;
+    setAttendedIds(approvedParticipants.map((p) => p.userId));
+    setIsVerifying(true);
+  };
+
+  const toggleAttended = (userId: string) => {
+    setAttendedIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
+    );
+  };
+
+  const handleCompleteVerify = async () => {
+    if (!lobby) return;
+    setIsSubmittingVerify(true);
+    try {
+      const res = await api.verifyLobbyGame(lobby.id, attendedIds);
+      if (res.success) {
+        setIsVerifying(false);
+        await fetchLobby(true);
+      } else {
+        alert(res.message || 'Ошибка подтверждения игры');
+      }
+    } catch (err: any) {
+      alert(err.message || 'Ошибка сети');
+    } finally {
+      setIsSubmittingVerify(false);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+        <div className="bg-white rounded-3xl p-8 flex flex-col items-center">
+          <Loader2 className="w-8 h-8 animate-spin text-[#00B050] mb-3" />
+          <p className="text-sm font-semibold text-slate-700">Загрузка информации о сборе...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!lobby) return null;
+
+  const spotsLeft = Math.max(0, lobby.targetPlayers - approvedParticipants.length);
+  const startDate = new Date(lobby.startTime);
+  const endDate = new Date(lobby.endTime);
+  const formattedDate = startDate.toLocaleDateString('ru-RU', {
+    day: 'numeric',
+    month: 'short',
+    weekday: 'short',
+  });
+  const formattedTime = `${startDate.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} – ${endDate.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
+
+  const sportEmojis: Record<string, string> = {
+    football: '⚽',
+    basketball: '🏀',
+    volleyball: '🏐',
+    tennis: '🎾',
+  };
+  const sportEmoji = sportEmojis[lobby.sportType] || '🎯';
+
+  const unlockWindowStart = new Date(new Date(lobby.startTime).getTime() - 30 * 60 * 1000);
+  const unlockWindowEnd = new Date(lobby.endTime);
+  const isWithinUnlockWindow = currentTime >= unlockWindowStart && currentTime <= unlockWindowEnd;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
+      <div className="relative w-[95vw] max-w-lg max-h-[85dvh] bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden my-auto flex flex-col">
+        {/* Fixed Header Banner */}
+        <div className="shrink-0 p-3.5 sm:p-4 border-b border-slate-100 bg-gradient-to-r from-emerald-50/70 via-slate-50 to-white flex items-start justify-between">
+          <div className="flex items-start gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 shadow-xs flex items-center justify-center text-xl shrink-0">
+              {sportEmoji}
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    lobby.status === 'OPEN'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : lobby.status === 'FULL'
+                      ? 'bg-blue-100 text-blue-800'
+                      : lobby.status === 'IN_PROGRESS'
+                      ? 'bg-amber-100 text-amber-800'
+                      : lobby.status === 'COMPLETED'
+                      ? 'bg-slate-100 text-slate-800'
+                      : 'bg-red-100 text-red-800'
+                  }`}
+                >
+                  {lobby.status === 'OPEN' && `Идет сбор: ${spotsLeft} мест`}
+                  {lobby.status === 'FULL' && 'Команда собрана'}
+                  {lobby.status === 'IN_PROGRESS' && 'Матч идет'}
+                  {lobby.status === 'COMPLETED' && 'Игра завершена'}
+                  {lobby.status === 'CANCELLED' && 'Сбор отменен'}
+                </span>
+                <span className="text-[10px] font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full">
+                  Уровень: {lobby.skillLevel}
+                </span>
+              </div>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
+                {lobby.title}
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Организатор: <span className="font-semibold text-slate-700">{lobby.creator?.full_name || 'Игрок'}</span>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-7 h-7 rounded-full bg-white/80 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-700 transition-colors shadow-xs cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Fixed Tab Switcher: Информация vs Чат сбора */}
+        <div className="shrink-0 flex border-b border-slate-100 bg-slate-50/80 px-4 pt-1.5 gap-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('info')}
+            className={`pb-2 text-xs font-bold transition-all relative cursor-pointer ${
+              activeTab === 'info'
+                ? 'text-[#00B050]'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Состав и детали ({approvedParticipants.length}/{lobby.targetPlayers})
+            {activeTab === 'info' && (
+              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#00B050] rounded-full" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('chat')}
+            className={`pb-2.5 text-xs font-bold transition-all relative flex items-center gap-1.5 ${
+              activeTab === 'chat'
+                ? 'text-[#00B050]'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            Чат сбора
+            {messages.length > 0 && (
+              <span className="px-1.5 py-0.2 bg-slate-200 text-slate-700 rounded-full text-[10px]">
+                {messages.length}
+              </span>
+            )}
+            {activeTab === 'chat' && (
+              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#00B050] rounded-full" />
+            )}
+          </button>
+        </div>
+
+        {/* Modal Scrollable Content */}
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0 text-sm">
+          {error && (
+            <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2 text-xs text-red-700 animate-fade-in">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {unlockMessage && (
+            <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2 text-xs text-emerald-800 animate-fade-in">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
+              <span>{unlockMessage}</span>
+            </div>
+          )}
+
+          {successToast && (
+            <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2 text-xs text-emerald-800 animate-fade-in">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
+              <span>{successToast}</span>
+            </div>
+          )}
+
+          {activeTab === 'info' ? (
+            <>
+              {/* Timing & Location Bar */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700">
+                <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#00B050] shrink-0">
+                    <Calendar className="w-3.5 h-3.5" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-xs">{formattedDate}</div>
+                    <div className="text-slate-500 text-[10px]">{formattedTime}</div>
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#00B050] shrink-0">
+                    <MapPin className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-xs truncate">
+                      {lobby.ground ? lobby.ground.name : 'Произвольная локация'}
+                    </div>
+                    <div className="text-slate-500 text-[10px] truncate">
+                      {lobby.ground ? lobby.ground.address : (lobby.customAddress || 'Координаты на карте')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {lobby.description && (
+                <div className="p-2.5 bg-amber-50/70 border border-amber-200/60 rounded-xl text-xs text-amber-900">
+                  <span className="font-semibold">Правила / комментарий: </span>
+                  {lobby.description}
+                </div>
+              )}
+
+              {/* TTLock Open Door Action for Approved Players on Courts */}
+              {isApproved && lobby.ground && lobby.status !== 'CANCELLED' && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-[#00B050] text-white flex items-center justify-center shrink-0 shadow-xs">
+                      <KeyRound className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-emerald-950 leading-tight">Электронный замок TTLock</div>
+                      <div className="text-[10px] text-emerald-700 leading-tight">
+                        {isWithinUnlockWindow ? 'Доступ открыт' : 'Доступ открывается за 30 мин до игры'}
+                      </div>
+                    </div>
+                  </div>
+                  {isWithinUnlockWindow ? (
+                    <button
+                      type="button"
+                      onClick={handleUnlockDoor}
+                      disabled={isUnlocking}
+                      className="px-3.5 py-1.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl shadow-xs transition-all active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      {isUnlocking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                      <span>🔓 Открыть замок</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      className="px-3 py-1.5 bg-gray-200 text-gray-500 cursor-not-allowed text-xs font-semibold rounded-xl flex items-center gap-1 shrink-0"
+                      title="Замок можно открыть только за 30 минут до начала и до окончания игры"
+                    >
+                      <Lock className="w-3.5 h-3.5 text-gray-400" />
+                      <span>🔒 Доступ за 30 мин</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Creator: Direct Invite Link Box */}
+              {isCreator && (
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                      Инвайт-ссылка для друзей (без модерации):
+                    </div>
+                    <div className="text-xs font-mono text-slate-700 truncate">
+                      {window.location.origin}/game/invite/{lobby.inviteCode}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyLink}
+                    className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl flex items-center gap-1 shrink-0 transition-all active:scale-95"
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? 'Скопировано' : 'Копировать'}
+                  </button>
+                </div>
+              )}
+
+              {/* Pending Join Requests (Visible to Creator) */}
+              {isCreator && pendingParticipants.length > 0 && (
+                <div className="border border-amber-200 bg-amber-50/40 rounded-2xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                    <span>Заявки на вступление с карты ({pendingParticipants.length}):</span>
+                  </div>
+                  <div className="space-y-2">
+                    {pendingParticipants.map((p) => (
+                      <div
+                        key={p.id}
+                        className="p-2.5 bg-white border border-amber-200 rounded-xl flex items-center justify-between gap-2 shadow-2xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-600 shrink-0">
+                            {p.user?.full_name?.charAt(0) || 'И'}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-800 truncate">
+                              {p.user?.full_name || 'Пользователь'}
+                            </div>
+                            {p.user?.phone_number && (
+                              <div className="text-[10px] text-slate-400">{p.user.phone_number}</div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleRespond(p.userId, 'APPROVE')}
+                            className="px-2.5 py-1 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-semibold rounded-lg flex items-center gap-1 transition-all"
+                          >
+                            <Check className="w-3 h-3" /> Принять
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRespond(p.userId, 'REJECT')}
+                            className="px-2 py-1 bg-red-100 hover:bg-red-200 text-red-700 text-xs font-semibold rounded-lg transition-all"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Player Slots Grid */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    Сетка игроков ({approvedParticipants.length} из {lobby.targetPlayers})
+                  </h3>
+                  <span className="text-xs font-semibold text-emerald-600">
+                    {spotsLeft === 0 ? 'Все места заняты' : `Свободно мест: ${spotsLeft}`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {/* Approved Participants */}
+                  {approvedParticipants.map((p, idx) => {
+                    const isSelf = p.userId === currentUser?.id;
+                    const isHost = p.userId === lobby.creatorId;
+                    return (
+                      <div
+                        key={p.id}
+                        className={`p-2.5 rounded-2xl border flex items-center gap-2 transition-all ${
+                          isSelf
+                            ? 'bg-emerald-50/70 border-emerald-300'
+                            : 'bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        <div className="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0 shadow-2xs">
+                          {p.user?.full_name?.charAt(0) || idx + 1}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-slate-800 truncate flex items-center gap-1">
+                            <span>{p.user?.full_name || `Игрок #${idx + 1}`}</span>
+                            {isHost && (
+                              <span className="text-[9px] bg-slate-200 text-slate-700 px-1 rounded-sm shrink-0">
+                                Орг
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {isSelf ? 'Это вы' : 'В команде'}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Empty Slots */}
+                  {Array.from({ length: spotsLeft }).map((_, idx) => (
+                    <div
+                      key={`empty-${idx}`}
+                      className="p-2.5 rounded-2xl border border-dashed border-slate-300 bg-slate-50/50 flex items-center justify-center gap-1.5 text-slate-400 text-xs"
+                    >
+                      <span>+</span>
+                      <span className="text-[11px]">Свободный слот</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Post-game Verification Screen for Creator */}
+              {isVerifying ? (
+                <div className="p-4 bg-slate-100 rounded-2xl border border-slate-300 space-y-3 animate-fade-in">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-slate-900">
+                      Отметьте, кто фактически пришел на игру:
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setIsVerifying(false)}
+                      className="text-slate-400 hover:text-slate-600 text-xs"
+                    >
+                      Отмена
+                    </button>
+                  </div>
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                    {approvedParticipants.map((p) => {
+                      const isChecked = attendedIds.includes(p.userId);
+                      return (
+                        <label
+                          key={p.userId}
+                          onClick={() => toggleAttended(p.userId)}
+                          className="flex items-center justify-between p-2 rounded-xl bg-white border border-slate-200 text-xs cursor-pointer select-none"
+                        >
+                          <span className="font-medium text-slate-800">
+                            {p.user?.full_name || 'Игрок'}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {}}
+                            className="accent-[#00B050] w-4 h-4 cursor-pointer"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCompleteVerify}
+                    disabled={isSubmittingVerify}
+                    className="w-full py-2.5 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs transition-all flex items-center justify-center gap-1.5"
+                  >
+                    {isSubmittingVerify ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
+                    Зафиксировать результаты матча
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            /* Mini Chat Component */
+            <div className="flex flex-col h-[380px]">
+              {!isApproved ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-slate-400 text-xs">
+                  <Users className="w-8 h-8 text-slate-300 mb-2" />
+                  <p>Чат сбора доступен только одобренным участникам команды</p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                    {messages.length === 0 ? (
+                      <div className="text-center py-8 text-slate-400 text-xs">
+                        Сообщений пока нет. Напишите приветствие команде!
+                      </div>
+                    ) : (
+                      messages.map((m) => {
+                        const isMy = m.userId === currentUser?.id;
+                        return (
+                          <div
+                            key={m.id}
+                            className={`flex flex-col ${isMy ? 'items-end' : 'items-start'}`}
+                          >
+                            <span className="text-[10px] text-slate-400 mb-0.5 px-1">
+                              {m.user?.full_name || 'Игрок'} •{' '}
+                              {new Date(m.createdAt).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                            <div
+                              className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
+                                isMy
+                                  ? 'bg-[#00B050] text-white rounded-br-xs'
+                                  : 'bg-slate-100 text-slate-800 rounded-bl-xs'
+                              }`}
+                            >
+                              {m.text}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                    <div ref={chatBottomRef} />
+                  </div>
+
+                  {/* Send Input */}
+                  <form onSubmit={handleSendMessage} className="pt-3 border-t border-slate-100 flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Написать сообщение участникам..."
+                      value={newMessage}
+                      onChange={(e) => setNewMessage(e.target.value)}
+                      className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#00B050] outline-hidden"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newMessage.trim() || isSendingMessage}
+                      className="px-3.5 py-2.5 bg-[#00B050] hover:bg-[#009643] text-white rounded-2xl transition-all shadow-xs active:scale-95 disabled:opacity-50"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </form>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="shrink-0 p-3 sm:p-4 border-t border-slate-100 bg-white flex items-center justify-between gap-3">
+          {/* Creator Options */}
+          {isCreator ? (
+            <div className="w-full flex items-center justify-between gap-2">
+              {lobby.status !== 'COMPLETED' && lobby.status !== 'CANCELLED' && !isVerifying && (
+                <button
+                  type="button"
+                  onClick={handleStartVerify}
+                  className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-xl border border-emerald-200 flex items-center gap-1.5 transition-all"
+                >
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  Подтвердить игру
+                </button>
+              )}
+
+              {lobby.status !== 'CANCELLED' && (
+                <button
+                  type="button"
+                  onClick={handleCancelLobby}
+                  className="px-3 py-2 text-red-600 hover:bg-red-50 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 ml-auto"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Отменить сбор
+                </button>
+              )}
+            </div>
+          ) : (
+            /* Guest Options */
+            <div className="w-full flex items-center justify-between gap-2">
+              {!currentParticipant ? (
+                <button
+                  type="button"
+                  onClick={handleRequestJoin}
+                  disabled={lobby.status === 'FULL' || lobby.status === 'CANCELLED'}
+                  className="w-full py-2.5 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-2xl text-xs transition-all shadow-sm active:scale-98 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
+                >
+                  <Users className="w-4 h-4" />
+                  Попроситься в игру
+                </button>
+              ) : isPending ? (
+                <div className="w-full flex items-center justify-between bg-amber-50 border border-amber-200 rounded-2xl px-3 py-2 text-xs text-amber-800">
+                  <span className="font-medium">Заявка отправлена организатору (ожидание)</span>
+                  <button
+                    type="button"
+                    onClick={handleLeaveLobby}
+                    className="text-amber-700 hover:text-amber-900 underline font-semibold ml-2"
+                  >
+                    Отозвать
+                  </button>
+                </div>
+              ) : isApproved ? (
+                <div className="w-full flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-xl border border-emerald-200">
+                    ✓ Вы в команде
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleLeaveLobby}
+                    className="px-3 py-1.5 text-red-600 hover:bg-red-50 text-xs font-semibold rounded-xl transition-all flex items-center gap-1"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Покинуть сбор
+                  </button>
+                </div>
+              ) : (
+                <div className="w-full text-center text-xs text-red-600 bg-red-50 py-2 rounded-xl">
+                  Ваша заявка была отклонена организатором
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

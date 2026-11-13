@@ -158,7 +158,7 @@ export const translations = {
       backToLogin: "Вернуться к авторизации",
       letterSent: "Ссылка на изменение пароля отправлена на ваш email",
       letterSentDesc: "",
-      backToLoginBtn: "Закрыть",
+      backToLoginBtn: "Вернуться ко входу",
       
       // Validation & Errors
       enterFullPhone: "Введите полный 10-значный номер телефона",
@@ -326,7 +326,7 @@ export const translations = {
       backToLogin: "Кіруге оралу",
       letterSent: "Құпиясөзді өзгерту сілтемесі сіздің email-іңізге жіберілді",
       letterSentDesc: "",
-      backToLoginBtn: "Жабу",
+      backToLoginBtn: "Кіруге оралу",
       
       // Validation & Errors
       enterFullPhone: "10 таңбалы толық телефон нөмірін енгізіңіз",

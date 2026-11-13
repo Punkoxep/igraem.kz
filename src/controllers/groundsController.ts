@@ -1,10 +1,15 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/prisma';
 import { v4 as uuidv4 } from 'uuid';
+import { getLocalNow } from '../utils/dateUtils';
 
 export class GroundsController {
   /**
-   * Get all sports grounds with associated gateways
+   * Получение полного каталога спортивных площадок с агрегацией рейтинга и занятых слотов.
+   * 
+   * @param {Request} req - Express-запрос
+   * @param {Response} res - Express-ответ со списком площадок
+   * @returns {Promise<Response>} JSON массив площадок с полями rating, reviews_count и occupied_slots
    */
   public static async getAllGrounds(req: Request, res: Response) {
     try {
@@ -49,7 +54,236 @@ export class GroundsController {
   }
 
   /**
-   * Submit review & star rating for a ground (1 to 5 stars)
+   * Фильтрация и поиск доступных площадок по дате, времени слотов и типу спорта.
+   * 
+   * Ключевая бизнес-логика:
+   * 1. Нормализация даты: преобразует пользовательские значения ('Сегодня', 'Завтра', DD.MM.YYYY)
+   *    к формату ISO `YYYY-MM-DD` с учетом часового пояса `Asia/Almaty`.
+   * 2. Частичное совпадение слотов (Partial Slot Match / OR-условие):
+   *    Если пользователь выбрал диапазон слотов (например, 18:00-19:00, 19:00-20:00), корт
+   *    считается доступным, если свободен ХОТЯ БЫ ОДИН слот из выбранных.
+   *    Возвращает `match_type: 'full' | 'partial' | 'none'`, `free_slots_count` и `requested_slots_count`.
+   * 3. Школьный календарь (School Hours / Passage Mode):
+   *    Блокирует слоты на школьных кортах в интервале школьных часов (08:00 - 17:00) в будние дни,
+   *    но открывает их в выходные или в режиме каникул (`VACATION` / `КАНИКУЛЫ`).
+   * 
+   * @param {Request} req - Express-запрос с query: date, slots, sport, city
+   * @param {Response} res - Express-ответ со списками availableGroundIds, data и статистикой
+   * @returns {Promise<Response>} JSON ответ с отфильтрованными площадками
+   */
+  public static async getAvailableGrounds(req: Request, res: Response) {
+    try {
+      const { date, slots, sport, city } = req.query as {
+        date?: string;
+        slots?: string | string[];
+        sport?: string;
+        city?: string;
+      };
+
+      // 1. Normalize Date to YYYY-MM-DD
+      const { dateStr: todayDateStr } = getLocalNow();
+      let normalizedDate = todayDateStr;
+
+      if (date) {
+        const rawDate = String(date).trim();
+        if (rawDate === 'Сегодня' || rawDate.toLowerCase() === 'today') {
+          normalizedDate = todayDateStr;
+        } else if (rawDate === 'Завтра' || rawDate.toLowerCase() === 'tomorrow') {
+          const t = new Date();
+          t.setDate(t.getDate() + 1);
+          normalizedDate = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+        } else if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+          normalizedDate = rawDate;
+        } else if (/^\d{2}\.\d{2}\.\d{4}$/.test(rawDate)) {
+          const [d, m, y] = rawDate.split('.');
+          normalizedDate = `${y}-${m}-${d}`;
+        } else if (/^\d{2}\/\d{2}\/\d{4}$/.test(rawDate)) {
+          const [d, m, y] = rawDate.split('/');
+          normalizedDate = `${y}-${m}-${d}`;
+        } else {
+          const parsed = new Date(rawDate);
+          if (!isNaN(parsed.getTime())) {
+            normalizedDate = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+          }
+        }
+      }
+
+      // 2. Normalize requested slots
+      let rawSlotsList: string[] = [];
+      if (Array.isArray(slots)) {
+        rawSlotsList = slots.map(String);
+      } else if (typeof slots === 'string' && slots.trim()) {
+        rawSlotsList = slots.split(',').map((s) => s.trim()).filter(Boolean);
+      }
+
+      const toMinutes = (timeStr: string) => {
+        const [h, m] = (timeStr || '00:00').split(':').map(Number);
+        return (h || 0) * 60 + (m || 0);
+      };
+
+      const parsedSlots = rawSlotsList.map((slotStr) => {
+        const parts = slotStr.split(/[-–—]/).map((p) => p.trim());
+        const sTime = parts[0] || '08:00';
+        const eTime = parts[1] || '09:00';
+        return {
+          original: slotStr,
+          startTime: sTime,
+          endTime: eTime,
+          sMin: toMinutes(sTime),
+          eMin: toMinutes(eTime),
+        };
+      });
+
+      // 3. Query grounds and bookings on selected date
+      const grounds = await prisma.ground.findMany({
+        where: {
+          ...(sport && sport !== 'all' ? { type: { equals: sport, mode: 'insensitive' } } : {}),
+          ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}),
+        },
+        include: {
+          gateways: true,
+          reviews: true,
+          bookings: {
+            where: {
+              booking_date: normalizedDate,
+              status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] },
+            },
+            select: {
+              id: true,
+              booking_date: true,
+              start_time: true,
+              end_time: true,
+              status: true,
+            },
+          },
+        },
+        orderBy: { created_at: 'desc' },
+      });
+
+      // 4. Calculate day of week for school schedule check
+      const [dY, dM, dD] = normalizedDate.split('-').map(Number);
+      const dayOfWeek = new Date(dY, dM - 1, dD).getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+
+      // 5. Evaluate availability for each ground
+      const availableGrounds: any[] = [];
+      const unavailableGrounds: any[] = [];
+
+      for (const g of grounds) {
+        const isSchoolCourt = g.is_school_court !== false || g.name.toLowerCase().includes('школ');
+        const schoolHoursStart = g.school_hours_start || '08:00';
+        const schoolHoursEnd = g.school_hours_end || '17:00';
+        const schoolDaysMode = (g.school_days || '5-day').toUpperCase();
+
+        const schoolStartMin = toMinutes(schoolHoursStart);
+        const schoolEndMin = toMinutes(schoolHoursEnd);
+
+        let isSchoolDay = false;
+        if (isSchoolCourt) {
+          if (schoolDaysMode === 'NONE' || schoolDaysMode === 'VACATION' || schoolDaysMode === 'КАНИКУЛЫ') {
+            isSchoolDay = false;
+          } else if (schoolDaysMode === '7-DAY' || schoolDaysMode === 'ALL' || schoolDaysMode === 'EVERYDAY') {
+            isSchoolDay = true;
+          } else if (schoolDaysMode === '6-DAY' || schoolDaysMode === 'MON_SAT' || schoolDaysMode === '6-ДНЕВКА') {
+            isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6;
+          } else {
+            // Default 5-day: Mon - Fri
+            isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
+          }
+        }
+
+        const freeSlots: string[] = [];
+        const busySlots: { slot: string; reason: string }[] = [];
+
+        if (parsedSlots.length > 0) {
+          for (const slot of parsedSlots) {
+            // Check school hours conflict
+            const isSchoolConflict = isSchoolCourt && isSchoolDay && (slot.sMin < schoolEndMin && slot.eMin > schoolStartMin);
+            if (isSchoolConflict) {
+              busySlots.push({
+                slot: slot.original,
+                reason: `Учебные часы (${schoolHoursStart} - ${schoolHoursEnd})`,
+              });
+              continue;
+            }
+
+            // Check booking conflict
+            const bookingConflict = g.bookings.find(
+              (b) => slot.sMin < toMinutes(b.end_time) && slot.eMin > toMinutes(b.start_time)
+            );
+            if (bookingConflict) {
+              busySlots.push({
+                slot: slot.original,
+                reason: `Занято бронированием (${bookingConflict.start_time} - ${bookingConflict.end_time})`,
+              });
+              continue;
+            }
+
+            freeSlots.push(slot.original);
+          }
+        }
+
+        // Partial match condition (OR / Intersect):
+        // If slots are specified: ground is available if AT LEAST ONE slot is free
+        // If no slots specified: ground is available
+        const isGroundAvailable = parsedSlots.length === 0 || freeSlots.length > 0;
+        const matchType: 'full' | 'partial' | 'none' =
+          parsedSlots.length === 0
+            ? 'full'
+            : freeSlots.length === parsedSlots.length
+            ? 'full'
+            : freeSlots.length > 0
+            ? 'partial'
+            : 'none';
+
+        const totalReviews = g.reviews ? g.reviews.length : 0;
+        const avgRating = totalReviews > 0
+          ? Number((g.reviews.reduce((acc: number, r: any) => acc + r.rating, 0) / totalReviews).toFixed(1))
+          : 0.0;
+
+        const formatted = {
+          ...g,
+          rating: avgRating,
+          reviews_count: totalReviews,
+          occupied_slots: g.bookings || [],
+          is_available_for_filter: isGroundAvailable,
+          match_type: matchType,
+          free_slots: freeSlots,
+          free_slots_count: freeSlots.length,
+          requested_slots_count: parsedSlots.length,
+          busy_slots: busySlots,
+          conflict_reason: busySlots.length > 0 ? busySlots[0].reason : null,
+        };
+
+        if (isGroundAvailable) {
+          availableGrounds.push(formatted);
+        } else {
+          unavailableGrounds.push(formatted);
+        }
+      }
+
+      return res.json({
+        success: true,
+        date: normalizedDate,
+        slots: rawSlotsList,
+        total: availableGrounds.length,
+        totalChecked: grounds.length,
+        data: availableGrounds,
+        availableGroundIds: availableGrounds.map((g) => g.id),
+        unavailableGroundIds: unavailableGrounds.map((g) => g.id),
+      });
+    } catch (error: any) {
+      console.error('[GroundsController.getAvailableGrounds] Error:', error);
+      return res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  /**
+   * Добавление отзыва и оценки площадки пользователем (от 1 до 5 звезд).
+   * Автоматически производит пересчет общего среднего рейтинга площадки `rating` в БД.
+   * 
+   * @param {Request} req - Запрос с params.id корта и body: rating, comment
+   * @param {Response} res - Express-ответ с пересчитанным средним рейтингом
+   * @returns {Promise<Response>} JSON объект с новым рейтингом площадки
    */
   public static async addReview(req: Request, res: Response) {
     try {
@@ -91,7 +325,17 @@ export class GroundsController {
   }
 
   /**
-   * Get ground information & current active session by static door QR token
+   * Получение карточки корта и информации о текущем активном матче по статическому QR на двери.
+   * 
+   * Бизнес-логика:
+   * Сканирование QR-кода на двери корта позволяет игроку мгновенно узнать:
+   * 1. Идет ли сейчас игра (активная бронь прямо сейчас).
+   * 2. Кто организатор (Host) и сколько участников уже на корте.
+   * 3. Доступны ли свободные места (лимит 15 человек) для спонтанного чекина.
+   * 
+   * @param {Request} req - Запрос с params.qr_code_token
+   * @param {Response} res - Express-ответ с данными площадки и текущей сессии
+   * @returns {Promise<Response>} JSON объект площадки и активного бронирования
    */
   public static async getGroundByQrToken(req: Request, res: Response) {
     try {
@@ -111,14 +355,14 @@ export class GroundsController {
         });
       }
 
-      // Check if there is an active session right now
+      // Проверка текущей активной игровой сессии в реальном времени
       const now = new Date();
       const currentDateStr = now.toISOString().split('T')[0];
       const currentHours = String(now.getHours()).padStart(2, '0');
       const currentMins = String(now.getMinutes()).padStart(2, '0');
       const currentTimeStr = `${currentHours}:${currentMins}`;
 
-      // Find active booking for this ground
+      // Поиск подтвержденных бронирований на текущую дату
       const activeBookings = await prisma.booking.findMany({
         where: {
           ground_id: ground.id,
@@ -139,13 +383,13 @@ export class GroundsController {
         },
       });
 
-      // Filter active booking by time range
+      // Фильтрация текущего активного интервала по часам и минутам
       const currentActiveBooking = activeBookings.find(
         (b) => currentTimeStr >= b.start_time && currentTimeStr <= b.end_time
       );
 
       const totalParticipants = currentActiveBooking
-        ? 1 + currentActiveBooking.guests.length // Host + Guests
+        ? 1 + currentActiveBooking.guests.length // Хост + зарегистрированные гости
         : 0;
 
       return res.json({
@@ -172,7 +416,12 @@ export class GroundsController {
   }
 
   /**
-   * Create a new sports ground (Admin)
+   * Создание новой спортивной площадки администратором системы.
+   * Автоматически генерирует уникальный токен QR-кода входа и запись связанного Wi-Fi шлюза.
+   * 
+   * @param {Request} req - Запрос с полями площадки (name, type, address, cost_per_hour, ttlock_lock_id...)
+   * @param {Response} res - Express-ответ с созданной площадкой
+   * @returns {Promise<Response>} JSON объект созданной площадки
    */
   public static async createGround(req: Request, res: Response) {
     try {
@@ -232,8 +481,13 @@ export class GroundsController {
   }
 
   /**
-   * Update existing sports ground / court (Admin)
-   * Supports updating name, address, type, cost_per_hour / pricePerHour, latitude, longitude, allowed_radius_meters, isSchoolCourt, schoolHoursStart, schoolHoursEnd, schoolDays
+   * Обновление параметров спортивной площадки (Admin).
+   * 
+   * Позволяет настраивать геозону (радиус геолокации), расписание школы (Passage Mode)
+   * и тарифы. Поддерживает установку 0 ₸ (бесплатный корт) с корректной проверкой `undefined`.
+   * 
+   * @route PUT /api/v1/grounds/:id
+   * @access Private (Admin)
    */
   public static async updateGround(req: Request, res: Response) {
     try {

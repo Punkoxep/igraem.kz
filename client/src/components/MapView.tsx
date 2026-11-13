@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
-import { Navigation, Loader2 } from 'lucide-react';
-import { CityName, Venue, Booking } from '../types';
+import { Navigation, Loader2, MapPin, X, Check } from 'lucide-react';
+import { CityName, Venue, Booking, PickupLobby } from '../types';
 import { CITIES_CONFIG } from '../data/venuesData';
 import { formatDateDDMMYYYY } from '../utils/date';
 
@@ -23,6 +23,12 @@ interface MapViewProps {
   onOpenVenue: (booking: Booking) => void;
   userCoords?: { lat: number; lng: number } | null;
   onUpdateUserCoords?: (coords: { lat: number; lng: number }) => void;
+  tournamentVenueIds?: string[] | Set<string>;
+  lobbies?: PickupLobby[];
+  onSelectLobby?: (lobby: PickupLobby) => void;
+  isPickingMapPoint?: boolean;
+  onMapPointPicked?: (coords: { lat: number; lng: number; address?: string }) => void;
+  onCancelPickMapPoint?: () => void;
 }
 
 export const MapView: React.FC<MapViewProps> = ({
@@ -35,11 +41,25 @@ export const MapView: React.FC<MapViewProps> = ({
   onOpenVenue,
   userCoords,
   onUpdateUserCoords,
+  tournamentVenueIds,
+  lobbies,
+  onSelectLobby,
+  isPickingMapPoint,
+  onMapPointPicked,
+  onCancelPickMapPoint,
 }) => {
   const mapRef = useRef<L.Map | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef<{ [key: string]: L.Marker }>({});
+  const lobbyMarkersRef = useRef<{ [key: string]: L.Marker }>({});
   const userMarkerRef = useRef<L.Marker | null>(null);
+  const pickedPointMarkerRef = useRef<L.Marker | null>(null);
+  const [pendingPickedPoint, setPendingPickedPoint] = useState<{
+    lat: number;
+    lng: number;
+    address?: string;
+  } | null>(null);
+  const [isGeocoding, setIsGeocoding] = useState<boolean>(false);
   const [isLocating, setIsLocating] = useState(false);
 
   // References to prevent unnecessary pan/jump on re-renders
@@ -176,7 +196,117 @@ export const MapView: React.FC<MapViewProps> = ({
     return () => clearTimeout(t);
   }, [triggerInvalidateSize]);
 
-  // Update venue markers on map (Football ⚽ and Basketball 🏀 balls)
+  // Clean up picked marker when point picking mode is disabled
+  useEffect(() => {
+    if (!isPickingMapPoint) {
+      if (pickedPointMarkerRef.current) {
+        pickedPointMarkerRef.current.remove();
+        pickedPointMarkerRef.current = null;
+      }
+      setPendingPickedPoint(null);
+    }
+  }, [isPickingMapPoint]);
+
+  // Handle map click for custom point selection (Reverse Geocoding + Visual Pin)
+  useEffect(() => {
+    if (!mapRef.current) return;
+    const map = mapRef.current;
+
+    const handleMapClick = async (e: L.LeafletMouseEvent) => {
+      if (!isPickingMapPoint) return;
+      const lat = e.latlng.lat;
+      const lng = e.latlng.lng;
+
+      // Create / move picked point visual marker
+      if (pickedPointMarkerRef.current) {
+        pickedPointMarkerRef.current.setLatLng([lat, lng]);
+      } else {
+        const pinHtml = `
+          <div style="position: relative; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; pointer-events: none !important;">
+            <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: rgba(0, 176, 80, 0.35); animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite; pointer-events: none !important;"></div>
+            <div style="position: relative; width: 28px; height: 28px; border-radius: 50%; background: #00B050; border: 3px solid #FFFFFF; box-shadow: 0 4px 14px rgba(0, 176, 80, 0.6); display: flex; align-items: center; justify-content: center; color: white; font-size: 14px; pointer-events: none !important;">
+              📍
+            </div>
+          </div>
+        `;
+        const pinIcon = L.divIcon({
+          html: pinHtml,
+          className: 'picked-custom-location-icon',
+          iconSize: [36, 36],
+          iconAnchor: [18, 18],
+        });
+        pickedPointMarkerRef.current = L.marker([lat, lng], {
+          icon: pinIcon,
+          zIndexOffset: 1000,
+          interactive: false,
+        }).addTo(map);
+      }
+
+      setPendingPickedPoint({
+        lat,
+        lng,
+        address: `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      });
+      setIsGeocoding(true);
+
+      try {
+        const res = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=ru`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          let readable = '';
+          if (data && data.address) {
+            const a = data.address;
+            const road = a.road || a.pedestrian || a.street || a.path;
+            const house = a.house_number;
+            const neighbourhood = a.neighbourhood || a.suburb || a.residential || a.quarter;
+            const city = a.city || a.town || a.village;
+
+            if (road && house) {
+              readable = `${road}, ${house}`;
+              if (city && !readable.includes(city)) readable = `${city}, ${readable}`;
+            } else if (road) {
+              readable = neighbourhood ? `${road} (${neighbourhood})` : road;
+              if (city && !readable.includes(city)) readable = `${city}, ${readable}`;
+            } else if (a.building || a.amenity || a.leisure) {
+              readable = a.building || a.amenity || a.leisure;
+              if (city) readable = `${city}, ${readable}`;
+            } else if (data.display_name) {
+              readable = data.display_name.split(',').slice(0, 3).join(', ').trim();
+            }
+          } else if (data?.display_name) {
+            readable = data.display_name.split(',').slice(0, 3).join(', ').trim();
+          }
+
+          if (!readable) {
+            readable = `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+          }
+
+          setPendingPickedPoint({ lat, lng, address: readable });
+          if (pickedPointMarkerRef.current) {
+            pickedPointMarkerRef.current.bindTooltip(readable, {
+              permanent: true,
+              direction: 'top',
+              offset: [0, -12],
+              className: 'custom-user-tooltip',
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[MapView] Reverse geocoding fetch error:', err);
+      } finally {
+        setIsGeocoding(false);
+      }
+    };
+
+    map.on('click', handleMapClick);
+    return () => {
+      map.off('click', handleMapClick);
+    };
+  }, [isPickingMapPoint]);
+
+  // Update venue markers on map (Football ⚽ and Basketball 🏀 balls) & Pickup Lobbies
   useEffect(() => {
     if (!mapRef.current) return;
     const map = mapRef.current;
@@ -184,12 +314,25 @@ export const MapView: React.FC<MapViewProps> = ({
     Object.values(markersRef.current).forEach((marker) => marker.remove());
     markersRef.current = {};
 
+    Object.values(lobbyMarkersRef.current).forEach((marker) => marker.remove());
+    lobbyMarkersRef.current = {};
+
     venues.forEach((venue, index) => {
       const isSelected = selectedVenue?.id === venue.id;
       const pinSize = isSelected ? 42 : 36;
       const fontSize = isSelected ? 25 : 21;
       const hitboxSize = isSelected ? 60 : 54;
       const sportEmoji = getSportIcon(venue.sport);
+      const hasTournament = tournamentVenueIds 
+        ? (tournamentVenueIds instanceof Set ? tournamentVenueIds.has(venue.id) : tournamentVenueIds.includes(venue.id))
+        : false;
+
+      // Check if this venue has active pickup lobbies
+      const venueLobbies = lobbies?.filter(
+        (l) => l.groundId === venue.id && (l.status === 'OPEN' || l.status === 'FULL')
+      ) || [];
+      const hasLobby = venueLobbies.length > 0;
+      const totalSpotsLeft = venueLobbies.reduce((acc, l) => acc + (l.spotsLeft || 0), 0);
 
       // Slight offset for venues at the same school/location so both ⚽ and 🏀 are visible side-by-side
       const sameCoordsIndex = venues.filter(
@@ -213,6 +356,7 @@ export const MapView: React.FC<MapViewProps> = ({
           box-shadow: none !important;
         ">
           <div class="custom-map-pin ${isSelected ? 'active' : ''}" style="
+            position: relative !important;
             width: ${pinSize}px;
             height: ${pinSize}px;
             min-width: ${pinSize}px;
@@ -244,6 +388,47 @@ export const MapView: React.FC<MapViewProps> = ({
             ">
               ${sportEmoji}
             </span>
+            ${hasTournament ? `
+              <div style="
+                position: absolute;
+                top: -5px;
+                right: -5px;
+                width: 18px;
+                height: 18px;
+                background: #FEF9C3;
+                border: 1.5px solid #CA8A04;
+                border-radius: 50%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 10px;
+                line-height: 1;
+                box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+                z-index: 10;
+                pointer-events: none;
+              ">🏆</div>
+            ` : ''}
+            ${hasLobby ? `
+              <div style="
+                position: absolute;
+                bottom: -6px;
+                right: -8px;
+                background: #00B050;
+                color: white;
+                border: 1.5px solid #FFFFFF;
+                border-radius: 10px;
+                padding: 1px 4px;
+                font-size: 9px;
+                font-weight: 700;
+                line-height: 1.1;
+                box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+                z-index: 12;
+                white-space: nowrap;
+                display: flex;
+                align-items: center;
+                gap: 2px;
+              ">👥 ${totalSpotsLeft > 0 ? `+${totalSpotsLeft}` : 'FULL'}</div>
+            ` : ''}
           </div>
         </div>
       `;
@@ -269,7 +454,78 @@ export const MapView: React.FC<MapViewProps> = ({
 
       markersRef.current[venue.id] = marker;
     });
-  }, [venues, selectedVenue, onSelectVenue]);
+
+    // Custom Lobbies (at ad-hoc lat/lng coordinates)
+    const customLobbies = lobbies?.filter(
+      (l) => !l.groundId && l.customLat && l.customLng && (l.status === 'OPEN' || l.status === 'FULL')
+    ) || [];
+
+    customLobbies.forEach((lobby) => {
+      const sportEmoji = getSportIcon(lobby.sportType);
+      const spots = lobby.spotsLeft ?? Math.max(0, lobby.targetPlayers - (lobby.participants?.filter(p => p.status === 'APPROVED').length || 0));
+
+      const customLobbyPinHtml = `
+        <div class="custom-map-pin-hitbox" style="
+          width: 54px;
+          height: 54px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+        ">
+          <div style="
+            position: relative;
+            width: 38px;
+            height: 38px;
+            background: #FFFFFF;
+            border-radius: 50%;
+            border: 2.5px solid #00B050;
+            box-shadow: 0 0 0 4px rgba(0, 176, 80, 0.25), 0 4px 10px rgba(0, 0, 0, 0.2);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          ">
+            <span style="font-size: 20px; line-height: 1;">${sportEmoji}</span>
+            <div style="
+              position: absolute;
+              bottom: -6px;
+              right: -8px;
+              background: #00B050;
+              color: white;
+              border: 1.5px solid #FFFFFF;
+              border-radius: 10px;
+              padding: 1px 4px;
+              font-size: 9px;
+              font-weight: 700;
+              line-height: 1.1;
+              box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+              white-space: nowrap;
+            ">+${spots}</div>
+          </div>
+        </div>
+      `;
+
+      const customIcon = L.divIcon({
+        html: customLobbyPinHtml,
+        className: 'custom-lobby-leaflet-icon',
+        iconSize: [54, 54],
+        iconAnchor: [27, 27],
+      });
+
+      const marker = L.marker([lobby.customLat!, lobby.customLng!], {
+        icon: customIcon,
+        zIndexOffset: 1600,
+        interactive: true,
+      }).addTo(map);
+
+      marker.on('click', (e) => {
+        L.DomEvent.stopPropagation(e);
+        if (onSelectLobby) onSelectLobby(lobby);
+      });
+
+      lobbyMarkersRef.current[lobby.id] = marker;
+    });
+  }, [venues, selectedVenue, onSelectVenue, tournamentVenueIds, lobbies, onSelectLobby]);
 
   // Update user current GPS pin on map (completely non-interactive so taps pass through to venues underneath)
   useEffect(() => {
@@ -341,6 +597,85 @@ export const MapView: React.FC<MapViewProps> = ({
           <Navigation className="w-5 h-5 fill-slate-700/20 text-slate-800" />
         )}
       </button>
+
+      {/* Picking Point Mode Banner */}
+      {isPickingMapPoint && (
+        <div className="absolute top-4 left-4 right-4 z-40 flex items-center justify-between bg-slate-900/95 text-white px-4 py-3 rounded-2xl shadow-2xl animate-fade-in border border-slate-700 backdrop-blur-xs">
+          <div className="flex items-center gap-2.5 text-xs font-semibold">
+            <MapPin className="w-4 h-4 text-[#00B050] animate-bounce shrink-0" />
+            <span>Кликните по карте в месте дворовой площадки</span>
+          </div>
+          {onCancelPickMapPoint && (
+            <button
+              type="button"
+              onClick={onCancelPickMapPoint}
+              className="p-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors shrink-0"
+              title="Отмена"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Bottom Point Confirmation Card */}
+      {isPickingMapPoint && pendingPickedPoint && (
+        <div className="absolute bottom-6 left-4 right-4 z-40 max-w-md mx-auto bg-slate-900/95 text-white p-4 rounded-2xl shadow-2xl border border-slate-700/80 backdrop-blur-md animate-fade-in flex flex-col gap-3 pointer-events-auto">
+          <div className="flex items-start gap-2.5">
+            <MapPin className="w-5 h-5 text-[#00B050] shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Выбранный адрес
+              </span>
+              <p className="text-xs sm:text-sm font-semibold text-slate-100 break-words leading-snug">
+                {isGeocoding ? (
+                  <span className="flex items-center gap-1.5 text-slate-300">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00B050]" />
+                    Определение адреса...
+                  </span>
+                ) : (
+                  pendingPickedPoint.address
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 pt-1 border-t border-slate-800">
+            <button
+              type="button"
+              disabled={isGeocoding}
+              onClick={() => {
+                if (pendingPickedPoint && onMapPointPicked) {
+                  onMapPointPicked(pendingPickedPoint);
+                  if (pickedPointMarkerRef.current) {
+                    pickedPointMarkerRef.current.remove();
+                    pickedPointMarkerRef.current = null;
+                  }
+                  setPendingPickedPoint(null);
+                }
+              }}
+              className="flex-1 py-2.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl transition-all shadow-md active:scale-98 flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            >
+              <Check className="w-4 h-4" />
+              Подтвердить эту точку
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (pickedPointMarkerRef.current) {
+                  pickedPointMarkerRef.current.remove();
+                  pickedPointMarkerRef.current = null;
+                }
+                setPendingPickedPoint(null);
+              }}
+              className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+            >
+              Отмена
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Floating Active Booking Card - Rendered above bottom filter bar (bottom-[84px]) */}
       {activeBooking && (

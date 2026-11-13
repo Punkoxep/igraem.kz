@@ -114,10 +114,13 @@ export class AuthController {
           birth_date: targetBirthDate,
           gender: targetGender,
           password_hash,
-          role: 'client',
+          role: 'user',
+          roles: ['user'],
           auth_provider: 'local',
         },
       });
+
+      const userRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role || 'user'];
 
       // Generate JWT Token
       const token = jwt.sign(
@@ -127,7 +130,8 @@ export class AuthController {
           phone_number: user.phone_number,
           full_name: user.full_name,
           email: user.email,
-          role: user.role,
+          roles: userRoles,
+          role: userRoles[0] || 'user',
         },
         ENV.JWT_SECRET,
         { expiresIn: '7d' }
@@ -240,10 +244,13 @@ export class AuthController {
             birth_date: iinResult.birthDate,
             gender: iinResult.gender,
             password_hash,
-            role: 'client',
+            role: 'user',
+            roles: ['user'],
           },
         });
       }
+
+      const userRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role || 'user'];
 
       const token = jwt.sign(
         {
@@ -252,7 +259,8 @@ export class AuthController {
           phone_number: user.phone_number,
           full_name: user.full_name,
           email: user.email,
-          role: user.role,
+          roles: userRoles,
+          role: userRoles[0] || 'user',
         },
         ENV.JWT_SECRET,
         { expiresIn: '7d' }
@@ -320,6 +328,8 @@ export class AuthController {
         return res.status(401).json({ success: false, message: 'Неверный пароль' });
       }
 
+      const userRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role || 'user'];
+
       const token = jwt.sign(
         {
           id: user.id,
@@ -327,7 +337,8 @@ export class AuthController {
           phone_number: user.phone_number,
           full_name: user.full_name,
           email: user.email,
-          role: user.role,
+          roles: userRoles,
+          role: userRoles[0] || 'user',
         },
         ENV.JWT_SECRET,
         { expiresIn: '7d' }
@@ -519,6 +530,7 @@ export class AuthController {
           birth_date: true,
           gender: true,
           role: true,
+          roles: true,
           is_blocked: true,
           is_banned: true,
           banned_until: true,
@@ -813,11 +825,14 @@ export class AuthController {
             birth_date: null,
             gender: null,
             password_hash: null,
-            role: 'client',
+            role: 'user',
+            roles: ['user'],
             is_blocked: false,
           },
         });
       }
+
+      const userRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role || 'user'];
 
       // Generate JWT session token
       const jwtToken = jwt.sign(
@@ -827,7 +842,8 @@ export class AuthController {
           phone_number: user.phone_number,
           full_name: user.full_name,
           email: user.email,
-          role: user.role,
+          roles: userRoles,
+          role: userRoles[0] || 'user',
         },
         ENV.JWT_SECRET,
         { expiresIn: '7d' }

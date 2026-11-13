@@ -115,3 +115,90 @@ export interface VenueIncomingRequests {
   pendingRequestsCount?: number;
   requests: IncomingUserRequest[];
 }
+
+// --- Pickup Games / Matchmaking Types ---
+export type LobbyStatus = 'OPEN' | 'FULL' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+export type ParticipantStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WAITLIST' | 'LEFT';
+export type SkillLevel = 'ANY' | 'BEGINNER' | 'AMATEUR' | 'PRO';
+
+export interface LobbyParticipant {
+  id: string;
+  lobbyId: string;
+  userId: string;
+  status: ParticipantStatus;
+  joinedVia: string;
+  attended: boolean;
+  createdAt: string;
+  updatedAt: string;
+  user?: {
+    id: string;
+    full_name: string;
+    phone_number?: string;
+    avatar_url?: string;
+  };
+}
+
+export interface LobbyMessage {
+  id: string;
+  lobbyId: string;
+  userId: string;
+  text: string;
+  createdAt: string;
+  user?: {
+    id: string;
+    full_name: string;
+    avatar_url?: string;
+  };
+}
+
+export interface PickupLobby {
+  id: string;
+  creatorId: string;
+  sportType: 'football' | 'basketball' | 'volleyball' | 'tennis' | 'other';
+  title: string;
+  description?: string;
+  skillLevel: SkillLevel;
+  groundId?: string | null;
+  customLat?: number | null;
+  customLng?: number | null;
+  customAddress?: string | null;
+  bookingId?: string | null;
+  startTime: string;
+  endTime: string;
+  targetPlayers: number;
+  inviteCode: string;
+  status: LobbyStatus;
+  isGameVerified: boolean;
+  creator?: {
+    id: string;
+    full_name: string;
+    phone_number?: string;
+    avatar_url?: string;
+  };
+  ground?: {
+    id: string;
+    name: string;
+    address: string;
+    latitude: number;
+    longitude: number;
+    sport_type?: string;
+    type?: string;
+    qr_code_token?: string;
+  } | null;
+  participants: LobbyParticipant[];
+  approvedCount?: number;
+  spotsLeft?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InAppNotification {
+  id: string;
+  userId: string;
+  type: string;
+  title: string;
+  message: string;
+  lobbyId?: string | null;
+  isRead: boolean;
+  createdAt: string;
+}

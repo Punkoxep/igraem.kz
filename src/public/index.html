@@ -4,11 +4,86 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Шэринг Спортивных Площадок | TTLock & IIN System Dashboard</title>
+  <script>
+    // Synchronous Pre-DOM RBAC Guard to eliminate UI flash on /admin
+    (function() {
+      try {
+        var token = localStorage.getItem('token');
+        if (!token) {
+          window.location.replace('/');
+          return;
+        }
+        var parts = token.split('.');
+        if (parts.length !== 3) {
+          localStorage.removeItem('token');
+          window.location.replace('/');
+          return;
+        }
+        var base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        var payload = JSON.parse(decodeURIComponent(escape(atob(base64))));
+        var now = Math.floor(Date.now() / 1000);
+        if (payload.exp && payload.exp < now) {
+          localStorage.removeItem('token');
+          window.location.replace('/');
+          return;
+        }
+        var role = String(payload.role || '').toLowerCase();
+        var roles = (Array.isArray(payload.roles) ? payload.roles : [role]).map(function(r) {
+          return String(r).toLowerCase();
+        });
+        var isAdmin = role === 'admin' || role === 'superadmin' || roles.indexOf('admin') !== -1 || roles.indexOf('superadmin') !== -1;
+        if (!isAdmin) {
+          window.location.replace('/');
+          return;
+        }
+      } catch (e) {
+        window.location.replace('/');
+      }
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
+    /* Zero-Flash RBAC Guard Styles */
+    body {
+      display: none !important;
+    }
+    body.auth-verified {
+      display: block !important;
+    }
+    #admin-guard-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      background: #0a0e17;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 99999999;
+      color: #9ca3af;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      gap: 16px;
+    }
+    body.auth-verified #admin-guard-overlay {
+      display: none !important;
+    }
+    .admin-guard-spinner {
+      width: 44px;
+      height: 44px;
+      border: 3px solid rgba(255, 255, 255, 0.1);
+      border-top-color: #10b981;
+      border-radius: 50%;
+      animation: adminSpin 0.8s linear infinite;
+    }
+    @keyframes adminSpin {
+      to { transform: rotate(360deg); }
+    }
+
     :root {
       --bg-dark: #0a0e17;
       --card-bg: rgba(22, 28, 45, 0.75);
@@ -412,9 +487,24 @@
       background: rgba(16, 185, 129, 0.1);
       border-color: rgba(16, 185, 129, 0.25);
     }
+
+    .heatmap-cell.clickable {
+      cursor: pointer;
+      position: relative;
+    }
+
+    .heatmap-cell.clickable:hover {
+      transform: translateY(-2px) scale(1.02);
+      border-color: #38bdf8;
+      box-shadow: 0 6px 16px rgba(56, 189, 248, 0.25);
+    }
   </style>
 </head>
 <body>
+  <div id="admin-guard-overlay">
+    <div class="admin-guard-spinner"></div>
+    <div style="font-size: 14px; letter-spacing: 0.5px; font-weight: 500;">Проверка прав доступа...</div>
+  </div>
 
   <header>
     <div class="brand">
@@ -464,6 +554,7 @@
         <button class="tab-btn" onclick="switchTab('tab-bookings')">📅 Бронирования & 15 Слотов</button>
         <button class="tab-btn" onclick="switchTab('tab-admin')">⚙️ Админ-Мониторинг</button>
         <button class="tab-btn" onclick="switchTab('tab-users')">👥 Пользователи</button>
+        <button id="tabBtnEvents" class="tab-btn" onclick="switchTab('tab-events')" style="display: none;">🏆 Организация мероприятий <span id="eventsPendingCountBadge" style="background:#f59e0b;color:#000;font-size:10px;font-weight:800;padding:2px 6px;border-radius:10px;margin-left:4px;display:none;">0</span></button>
         <button class="tab-btn" onclick="switchTab('tab-akimat')">🏛️ Дашборд Акимата</button>
         <button class="tab-btn" onclick="switchTab('tab-issues')">⚠️ Жалобы & Проблемы <span id="issuesCountBadge" style="background:#ef4444;color:#fff;font-size:10px;font-weight:800;padding:2px 6px;border-radius:10px;margin-left:4px;display:none;">0</span></button>
       </div>
@@ -1048,6 +1139,81 @@
         </div>
       </div>
 
+      <!-- TAB 7: EVENTS & TOURNAMENTS (🏆 Организация мероприятий) -->
+      <div id="tab-events" class="tab-content">
+        <div class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <div class="card-title" style="margin-bottom: 4px; font-size: 18px; color: #fff;">
+                🏆 Организация спортивных мероприятий и турниров
+              </div>
+              <div style="font-size: 13px; color: var(--text-muted);">
+                Модерация входящих заявок организаторов, согласование площадок и расписания, брендирование турниров и контроль участников.
+              </div>
+            </div>
+            <button class="btn" style="width: auto; padding: 8px 16px; font-size: 12px;" onclick="loadAdminEvents(true)">🔄 Обновить список</button>
+          </div>
+
+          <!-- KPI Counters -->
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px;">
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--card-border); padding: 14px; border-radius: 12px; text-align: center;">
+              <div style="font-size: 11px; text-transform: uppercase; color: var(--text-muted); font-weight: 600;">Всего заявок</div>
+              <div style="font-size: 24px; font-weight: 800; color: #fff; margin-top: 4px;" id="eventsTotalKpi">0</div>
+            </div>
+            <div style="background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); padding: 14px; border-radius: 12px; text-align: center;">
+              <div style="font-size: 11px; text-transform: uppercase; color: #fde68a; font-weight: 600;">🟡 На модерации</div>
+              <div style="font-size: 24px; font-weight: 800; color: #f59e0b; margin-top: 4px;" id="eventsPendingKpi">0</div>
+            </div>
+            <div style="background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); padding: 14px; border-radius: 12px; text-align: center;">
+              <div style="font-size: 11px; text-transform: uppercase; color: #a7f3d0; font-weight: 600;">🟢 Одобрено</div>
+              <div style="font-size: 24px; font-weight: 800; color: #10b981; margin-top: 4px;" id="eventsApprovedKpi">0</div>
+            </div>
+            <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); padding: 14px; border-radius: 12px; text-align: center;">
+              <div style="font-size: 11px; text-transform: uppercase; color: #fca5a5; font-weight: 600;">🔴 Отклонено</div>
+              <div style="font-size: 24px; font-weight: 800; color: #ef4444; margin-top: 4px;" id="eventsRejectedKpi">0</div>
+            </div>
+            <div style="background: rgba(100, 116, 139, 0.12); border: 1px solid rgba(100, 116, 139, 0.35); padding: 14px; border-radius: 12px; text-align: center;">
+              <div style="font-size: 11px; text-transform: uppercase; color: #cbd5e1; font-weight: 600;">⚪ Завершено</div>
+              <div style="font-size: 24px; font-weight: 800; color: #94a3b8; margin-top: 4px;" id="eventsCompletedKpi">0</div>
+            </div>
+          </div>
+
+          <!-- Status Filters & Search Toolbar -->
+          <div style="display: flex; gap: 12px; align-items: center; margin-bottom: 20px; flex-wrap: wrap;">
+            <div style="flex: 1; min-width: 240px;">
+              <input type="text" id="eventsSearchInput" placeholder="🔍 Поиск по названию, организации, контакту..." oninput="debounceLoadEvents()" style="padding: 10px 14px; font-size: 13px; width: 100%;">
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <button id="eventFilterBtn_ALL" class="tab-btn active" style="font-size: 12px; padding: 6px 12px;" onclick="setEventStatusFilter('ALL')">Все</button>
+              <button id="eventFilterBtn_PENDING" class="tab-btn" style="font-size: 12px; padding: 6px 12px;" onclick="setEventStatusFilter('PENDING')">🟡 На модерации</button>
+              <button id="eventFilterBtn_APPROVED" class="tab-btn" style="font-size: 12px; padding: 6px 12px;" onclick="setEventStatusFilter('APPROVED')">🟢 Одобрено</button>
+              <button id="eventFilterBtn_REJECTED" class="tab-btn" style="font-size: 12px; padding: 6px 12px;" onclick="setEventStatusFilter('REJECTED')">🔴 Отклонено</button>
+              <button id="eventFilterBtn_COMPLETED" class="tab-btn" style="font-size: 12px; padding: 6px 12px;" onclick="setEventStatusFilter('COMPLETED')">⚪ Завершено</button>
+            </div>
+          </div>
+
+          <!-- Events Table -->
+          <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 12px; text-align: left;" id="adminEventsTable">
+              <thead>
+                <tr style="border-bottom: 1px solid rgba(255,255,255,0.1); color: var(--text-muted);">
+                  <th style="padding: 10px 12px;">Название мероприятия</th>
+                  <th style="padding: 10px 12px;">Спортивная площадка</th>
+                  <th style="padding: 10px 12px;">Дата и Время</th>
+                  <th style="padding: 10px 12px;">Организатор (ФИО и Телефон)</th>
+                  <th style="padding: 10px 12px;">Статус</th>
+                  <th style="padding: 10px 12px;">Дата создания</th>
+                  <th style="padding: 10px 12px; text-align: right;">Действия</th>
+                </tr>
+              </thead>
+              <tbody id="adminEventsTableBody">
+                <tr><td colspan="7" style="padding: 20px; text-align: center; color: var(--text-muted);">Загрузка мероприятий...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
     </div>
   </div>
 
@@ -1057,6 +1223,22 @@
     let currentUserId = '';
     let registeredUsers = [];
     let activePhone = '+77715269538';
+    let currentUserRoles = [];
+
+    function isCurrentUserTesterAdmin() {
+      const roles = currentUserRoles.map(r => String(r).toLowerCase());
+      const isAdmin = roles.includes('admin') || roles.includes('superadmin');
+      const isTester = roles.includes('tester');
+      return isAdmin || isTester;
+    }
+
+    function updateEventsTabVisibility() {
+      const tabBtn = document.getElementById('tabBtnEvents');
+      const isTester = isCurrentUserTesterAdmin();
+      if (tabBtn) {
+        tabBtn.style.display = isTester ? 'inline-block' : 'none';
+      }
+    }
 
     function adminFetch(url, options = {}) {
       const token = currentUserToken || localStorage.getItem('token') || '';
@@ -1111,10 +1293,20 @@
           });
           const d = await res.json();
           const r = d?.data?.role?.toLowerCase();
-          if (res.ok && (r === 'admin' || r === 'superadmin')) {
+          const roles = Array.isArray(d?.data?.roles) && d.data.roles.length > 0
+            ? d.data.roles
+            : [d?.data?.role || 'user'];
+          const isAdmin = (r === 'admin' || r === 'superadmin' || roles.some(role => String(role).toLowerCase() === 'admin' || String(role).toLowerCase() === 'superadmin'));
+
+          if (res.ok && isAdmin) {
             currentUserToken = storedToken;
             currentUserId = d.data.id;
             activePhone = d.data.phone_number;
+            currentUserRoles = roles;
+            document.body.classList.add('auth-verified');
+            const overlay = document.getElementById('admin-guard-overlay');
+            if (overlay) overlay.style.display = 'none';
+            updateEventsTabVisibility();
             showAlert(`Авторизован администратор: ${d.data.full_name}`, 'success');
           } else {
             window.location.replace('/');
@@ -1137,11 +1329,31 @@
       await loadHostRequests();
       await loadAdminIssues();
       await loadAdminUsers();
+      if (isCurrentUserTesterAdmin()) {
+        await loadAdminEvents();
+      }
       liveValidateIIN();
 
-      // Real-time Gateway & Issues Polling (every 10s)
+      // Real-time Gateway, Issues & Events Polling (every 10-15s)
       setInterval(loadGateways, 10000);
       setInterval(loadAdminIssues, 10000);
+      setInterval(() => {
+        if (isCurrentUserTesterAdmin()) {
+          loadAdminEvents();
+        }
+      }, 15000);
+
+      if (window.location.pathname.includes('/admin/events') || window.location.hash === '#events' || window.location.search.includes('tab=events')) {
+        if (isCurrentUserTesterAdmin()) {
+          switchTab('tab-events');
+        } else {
+          showAlert('Раздел «Организация мероприятий» находится в закрытом бета-тестировании и доступен только администраторам и тестировщикам.', 'error');
+          if (window.location.pathname.includes('/admin/events')) {
+            window.history.replaceState(null, '', '/admin');
+          }
+          switchTab('tab-grounds');
+        }
+      }
     };
 
     function renderUserPills() {
@@ -1156,18 +1368,21 @@
     }
 
     async function loginUser(phone, password) {
-      activePhone = phone;
-      renderUserPills();
       try {
         const res = await fetch(`${API_BASE}/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone_or_iin: phone, password })
+          body: JSON.stringify({ phone_number: phone, password })
         });
         const data = await res.json();
         if (data.success) {
+          activePhone = phone;
           currentUserToken = data.data.token;
           currentUserId = data.data.user.id;
+          currentUserRoles = Array.isArray(data.data.user.roles) && data.data.user.roles.length > 0
+            ? data.data.user.roles
+            : [data.data.user.role || 'user'];
+          updateEventsTabVisibility();
           localStorage.setItem('token', currentUserToken);
           showAlert(`Авторизован как: ${data.data.user.full_name} (${data.data.user.role})`, 'success');
           await loadOccupiedSlots();
@@ -1175,6 +1390,9 @@
           await loadActiveAccess();
           await loadAdminIssues();
           await loadAdminUsers();
+          if (isCurrentUserTesterAdmin()) {
+            await loadAdminEvents();
+          }
         } else {
           showAlert(data.message, 'error');
         }
@@ -1184,12 +1402,25 @@
     }
 
     function switchTab(tabId) {
+      if (tabId === 'tab-events' && !isCurrentUserTesterAdmin()) {
+        showAlert('Доступ к разделу «Организация мероприятий» закрыт: требуются права администратора или тестировщика', 'error');
+        if (window.location.pathname.includes('/admin/events')) {
+          window.history.replaceState(null, '', '/admin');
+        }
+        switchTab('tab-grounds');
+        return;
+      }
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
       document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-      event.target.classList.add('active');
-      document.getElementById(tabId).classList.add('active');
+      const activeBtn = (typeof event !== 'undefined' && event && event.target && event.target.classList && event.target.classList.contains('tab-btn'))
+        ? event.target
+        : document.querySelector(`button[onclick*="${tabId}"]`);
+      if (activeBtn) activeBtn.classList.add('active');
+      const targetElem = document.getElementById(tabId);
+      if (targetElem) targetElem.classList.add('active');
       if (tabId === 'tab-admin') loadAdminData();
       if (tabId === 'tab-users') loadAdminUsers(true);
+      if (tabId === 'tab-events') loadAdminEvents(true);
       if (tabId === 'tab-akimat') loadAkimatDashboard();
       if (tabId === 'tab-issues') loadAdminIssues();
       if (tabId === 'tab-bookings') {
@@ -1279,7 +1510,7 @@
           // Update KPI counters
           let totalCount = result.total || users.length;
           let activeCount = users.filter(u => u.status === 'ACTIVE').length;
-          let schoolCount = users.filter(u => u.role === 'SCHOOL').length;
+          let schoolCount = users.filter(u => (u.roles || [u.role]).some(r => String(r).toUpperCase() === 'SCHOOL')).length;
           let blockedCount = users.filter(u => u.status === 'BLOCKED').length;
 
           if (document.getElementById('usersTotalKpi')) document.getElementById('usersTotalKpi').innerText = totalCount;
@@ -1293,15 +1524,8 @@
           }
 
           tbody.innerHTML = users.map(u => {
-            // Role Badge
-            let roleBadge = '';
-            if (u.role === 'ADMIN') {
-              roleBadge = `<span style="display:inline-block; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);">Admin</span>`;
-            } else if (u.role === 'SCHOOL') {
-              roleBadge = `<span style="display:inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; background: rgba(99, 102, 241, 0.2); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.4);">🏫 School</span>`;
-            } else {
-              roleBadge = `<span style="display:inline-block; padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3);">User</span>`;
-            }
+            // Multi-Role Badges
+            const roleBadge = `<div style="display:flex; flex-wrap:wrap; gap:4px;">${renderUserRolesBadges(u.roles, u.role)}</div>`;
 
             // Status Badge
             let statusBadge = '';
@@ -1315,6 +1539,7 @@
             const maskedPhone = maskPhone(u.phone_number || u.phoneNumber);
             const regDate = formatUserDate(u.created_at || u.createdAt);
             const emailHtml = u.email ? `<div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">✉️ ${escapeHtml(u.email)}</div>` : '';
+            const safeRolesJson = JSON.stringify(u.roles || [u.role || 'user']).replace(/"/g, '&quot;');
 
             return `
               <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.2s;">
@@ -1340,7 +1565,7 @@
                     <div id="userDropdown_${u.id}" class="user-dropdown-menu" style="display: none; position: absolute; right: 0; top: 100%; z-index: 100; min-width: 170px; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); padding: 6px 0; margin-top: 4px; text-align: left;">
                       <a href="javascript:void(0)" onclick="openResetPasswordModal('${u.id}', '${escapeHtml(u.full_name)}')" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">🔑 Сменить пароль</a>
                       <a href="javascript:void(0)" onclick="openChangeEmailModal('${u.id}', '${escapeHtml(u.full_name)}', '${escapeHtml(u.email || '')}')" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">✉️ Сменить почту</a>
-                      <a href="javascript:void(0)" onclick="openChangeRoleModal('${u.id}', '${escapeHtml(u.full_name)}', '${u.role}')" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">🎭 Сменить роль</a>
+                      <a href="javascript:void(0)" onclick="openChangeRoleModal('${u.id}', '${escapeHtml(u.full_name)}', ${safeRolesJson})" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">🎭 Назначить роли</a>
                       <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1); margin: 4px 0;">
                       ${u.status === 'ACTIVE'
                         ? `<a href="javascript:void(0)" onclick="toggleUserBlockStatus('${u.id}', true)" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #f87171; text-decoration: none; font-size: 12px;">🚫 Заблокировать</a>`
@@ -1482,13 +1707,60 @@
       }
     }
 
+    // Helper to render user roles as colored badges
+    function renderUserRolesBadges(userRoles, fallbackRole) {
+      let roles = [];
+      if (Array.isArray(userRoles) && userRoles.length > 0) {
+        roles = userRoles;
+      } else if (fallbackRole) {
+        roles = [fallbackRole];
+      } else {
+        roles = ['user'];
+      }
+
+      return roles.map(r => {
+        const roleLower = String(r).toLowerCase();
+        if (roleLower === 'admin' || roleLower === 'superadmin') {
+          return `<span style="display:inline-flex; align-items:center; gap:4px; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);">🔴 Admin</span>`;
+        }
+        if (roleLower === 'school' || roleLower === 'teacher') {
+          return `<span style="display:inline-flex; align-items:center; gap:4px; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: rgba(99, 102, 241, 0.2); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.4);">🏫 School</span>`;
+        }
+        if (roleLower === 'tester') {
+          return `<span style="display:inline-flex; align-items:center; gap:4px; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: rgba(234, 179, 8, 0.2); color: #facc15; border: 1px solid rgba(234, 179, 8, 0.4);">🧪 Tester</span>`;
+        }
+        return `<span style="display:inline-flex; align-items:center; gap:4px; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3);">🟢 User</span>`;
+      }).join(' ');
+    }
+
     // Role change modal handlers
-    function openChangeRoleModal(userId, userName, currentRole) {
+    function openChangeRoleModal(userId, userName, currentRoles) {
       document.querySelectorAll('.user-dropdown-menu').forEach(m => m.style.display = 'none');
       document.getElementById('changeRoleUserId').value = userId;
       document.getElementById('changeRoleUserNameDisplay').innerText = `Пользователь: ${userName}`;
-      const rUpper = (currentRole || 'USER').toUpperCase();
-      document.getElementById('changeRoleSelect').value = (rUpper === 'ADMIN' ? 'ADMIN' : (rUpper === 'SCHOOL' ? 'SCHOOL' : 'USER'));
+
+      let rolesArr = [];
+      if (Array.isArray(currentRoles)) {
+        rolesArr = currentRoles.map(r => String(r).toLowerCase());
+      } else if (typeof currentRoles === 'string') {
+        try {
+          const parsed = JSON.parse(currentRoles);
+          rolesArr = Array.isArray(parsed) ? parsed.map(r => String(r).toLowerCase()) : [currentRoles.toLowerCase()];
+        } catch (_) {
+          rolesArr = currentRoles.split(',').map(r => r.trim().toLowerCase());
+        }
+      }
+
+      const cbAdmin = document.getElementById('roleCb_admin');
+      const cbSchool = document.getElementById('roleCb_school');
+      const cbTester = document.getElementById('roleCb_tester');
+      const cbUser = document.getElementById('roleCb_user');
+
+      if (cbAdmin) cbAdmin.checked = rolesArr.includes('admin') || rolesArr.includes('superadmin');
+      if (cbSchool) cbSchool.checked = rolesArr.includes('school') || rolesArr.includes('teacher');
+      if (cbTester) cbTester.checked = rolesArr.includes('tester');
+      if (cbUser) cbUser.checked = rolesArr.includes('user') || rolesArr.includes('client') || rolesArr.length === 0;
+
       toggleChangeRoleModal(true);
     }
 
@@ -1499,21 +1771,36 @@
 
     async function submitAdminChangeRole() {
       const userId = document.getElementById('changeRoleUserId').value;
-      const role = document.getElementById('changeRoleSelect').value;
+      const selectedRoles = [];
+
+      const cbAdmin = document.getElementById('roleCb_admin');
+      const cbSchool = document.getElementById('roleCb_school');
+      const cbTester = document.getElementById('roleCb_tester');
+      const cbUser = document.getElementById('roleCb_user');
+
+      if (cbAdmin && cbAdmin.checked) selectedRoles.push('admin');
+      if (cbSchool && cbSchool.checked) selectedRoles.push('school');
+      if (cbTester && cbTester.checked) selectedRoles.push('tester');
+      if (cbUser && cbUser.checked) selectedRoles.push('user');
+
+      if (selectedRoles.length === 0) {
+        selectedRoles.push('user');
+      }
 
       try {
-        const res = await adminFetch(`${API_BASE}/admin/users/${userId}/role`, {
+        const res = await adminFetch(`${API_BASE}/admin/users/${userId}/roles`, {
           method: 'PATCH',
-          body: JSON.stringify({ role })
+          body: JSON.stringify({ roles: selectedRoles })
         });
         const data = await res.json();
         if (data.success) {
-          showAlert(data.message || 'Роль пользователя успешно изменена', 'success');
+          showAlert(data.message || 'Роли пользователя успешно обновлены', 'success');
           toggleChangeRoleModal(false);
           await loadAdminUsers();
-          await loadAllUsersFromDb();
+          if (typeof loadAdminUsersList === 'function') await loadAdminUsersList();
+          if (typeof loadAllUsersFromDb === 'function') await loadAllUsersFromDb();
         } else {
-          showAlert(data.message || 'Ошибка изменения роли', 'error');
+          showAlert(data.message || 'Ошибка изменения ролей', 'error');
         }
       } catch (err) {
         showAlert('Ошибка сети: ' + err.message, 'error');
@@ -2546,22 +2833,215 @@
       const venueId = select.value;
       if (!venueId) return;
 
+      const venueName = select.options[select.selectedIndex]?.text || 'Площадка';
       const container = document.getElementById('venueHeatmapGrid');
       try {
         const res = await adminFetch(`${API_BASE}/admin/analytics/venues/${venueId}/heatmap`);
         const data = await res.json();
         if (data.success) {
           const d = data.data;
-          container.innerHTML = d.hourlyMatrix.map(slot => `
-            <div class="heatmap-cell level-${slot.level}">
-              <div style="font-size: 13px; font-weight: 700; color: #fff;">${slot.timeSlot}</div>
-              <div style="font-size: 12px; margin-top: 4px;">📅 Слотов: <b>${slot.bookingsCount}</b></div>
-              <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">👥 Игроков: ${slot.totalPlayers}</div>
-            </div>
-          `).join('');
+          container.innerHTML = d.hourlyMatrix.map(slot => {
+            const isClickable = slot.bookingsCount > 0;
+            const clickAttr = isClickable 
+              ? `onclick="openSlotBookingsModal('${venueId}', '${encodeURIComponent(slot.timeSlot)}', '${escapeHtml(venueName)}')"` 
+              : '';
+            const titleAttr = isClickable 
+              ? `title="Нажмите, чтобы просмотреть список броней и игроков на этот слот"` 
+              : `title="В этот слот нет активных бронирований"`;
+
+            return `
+              <div class="heatmap-cell level-${slot.level} ${isClickable ? 'clickable' : ''}" ${clickAttr} ${titleAttr}>
+                <div style="font-size: 13px; font-weight: 700; color: #fff;">${slot.timeSlot}</div>
+                <div style="font-size: 12px; margin-top: 4px;">📅 Слотов: <b>${slot.bookingsCount}</b></div>
+                <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">👥 Игроков: ${slot.totalPlayers}</div>
+                ${isClickable ? '<div style="font-size: 10px; color: #38bdf8; margin-top: 6px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 3px;">🔍 Подробнее</div>' : ''}
+              </div>
+            `;
+          }).join('');
         }
       } catch (err) {
         container.innerHTML = '<div style="font-size: 13px; color: #f87171;">Ошибка загрузки тепловой карты</div>';
+      }
+    }
+
+    function toggleSlotBookingsModal(show) {
+      const modal = document.getElementById('adminSlotBookingsModal');
+      if (modal) modal.style.display = show ? 'flex' : 'none';
+    }
+
+    async function openSlotBookingsModal(venueId, encodedSlotTime, venueName) {
+      const slotTime = decodeURIComponent(encodedSlotTime);
+      const titleEl = document.getElementById('adminSlotModalTitle');
+      const contentEl = document.getElementById('adminSlotModalContent');
+
+      if (titleEl) {
+        titleEl.innerHTML = `📅 Бронирования на ${slotTime} <span style="font-size: 13px; font-weight: normal; color: var(--text-muted);">(${venueName || 'Площадка'})</span>`;
+      }
+      if (contentEl) {
+        contentEl.innerHTML = `
+          <div style="text-align: center; padding: 40px 20px; color: var(--text-muted);">
+            <div style="font-size: 24px; margin-bottom: 8px; animation: pulse 1.5s infinite;">⏳</div>
+            Загрузка списка бронирований на слот...
+          </div>
+        `;
+      }
+
+      toggleSlotBookingsModal(true);
+
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/grounds/${venueId}/slots/${encodeURIComponent(slotTime)}/bookings`);
+        const data = await res.json();
+
+        if (!data.success || !data.data || !data.data.bookings || data.data.bookings.length === 0) {
+          contentEl.innerHTML = `
+            <div style="text-align: center; padding: 40px 20px; color: var(--text-muted); background: rgba(255,255,255,0.02); border-radius: 14px; border: 1px dashed var(--card-border);">
+              <div style="font-size: 32px; margin-bottom: 8px;">📭</div>
+              <div style="font-size: 14px; font-weight: 600; color: #fff; margin-bottom: 4px;">Нет активных бронирований</div>
+              <div style="font-size: 12px;">На слот ${slotTime} нет записей в системе.</div>
+            </div>
+          `;
+          return;
+        }
+
+        const bookings = data.data.bookings;
+        const ground = data.data.ground;
+
+        contentEl.innerHTML = `
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 12px; color: var(--text-muted); padding: 0 4px;">
+            <div>Всего записей: <b style="color: #fff;">${bookings.length}</b></div>
+            <div>Площадка: <b style="color: #10b981;">${ground.name}</b></div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 14px;">
+            ${bookings.map((b) => {
+              const rawStatus = (b.status || '').toUpperCase();
+              const isStatusActive = (rawStatus === 'ACTIVE' || rawStatus === 'CONFIRMED' || rawStatus === 'PENDING');
+              
+              let isFuture = false;
+              try {
+                const dateStr = b.booking_date || b.date;
+                const timeStr = b.end_time || b.endTime || b.start_time || b.startTime || '23:59';
+                if (dateStr) {
+                  const endDateTime = new Date(`${dateStr}T${timeStr.length === 5 ? timeStr + ':00' : timeStr}`);
+                  if (!isNaN(endDateTime.getTime())) {
+                    isFuture = endDateTime > new Date();
+                  } else {
+                    const todayStr = new Date().toISOString().split('T')[0];
+                    isFuture = dateStr >= todayStr;
+                  }
+                }
+              } catch (e) {
+                isFuture = false;
+              }
+
+              const isCancellable = isStatusActive && isFuture;
+
+              const statusColor = b.status === 'confirmed' ? '#10b981' : b.status === 'completed' ? '#38bdf8' : '#ef4444';
+              const statusBg = b.status === 'confirmed' ? 'rgba(16, 185, 129, 0.15)' : b.status === 'completed' ? 'rgba(56, 189, 248, 0.15)' : 'rgba(239, 68, 68, 0.15)';
+              const user = b.user;
+              const formattedDate = new Date(b.created_at).toLocaleString('ru-RU');
+              const safeUserName = (user.full_name || 'Пользователь').replace(/'/g, "\\'");
+
+              return `
+                <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--card-border); border-radius: 14px; padding: 16px; transition: all 0.2s ease;">
+                  <!-- Header: User Name & Status Badge -->
+                  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.06);">
+                    <div>
+                      <div style="font-size: 14px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 6px;">
+                        <span>👤 ${escapeHtml(user.full_name)}</span>
+                        ${user.is_banned ? '<span style="font-size: 10px; background: rgba(239, 68, 68, 0.2); color: #f87171; padding: 2px 6px; border-radius: 6px; border: 1px solid rgba(239,68,68,0.4);">⛔ Заблокирован</span>' : ''}
+                      </div>
+                      <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">
+                        Бронь #${b.id.slice(0, 8)} • Дата игры: <b style="color: #e2e8f0;">${b.booking_date}</b>
+                      </div>
+                    </div>
+                    <span style="font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 20px; background: ${statusBg}; color: ${statusColor}; border: 1px solid ${statusColor}40;">
+                      ${b.status_label}
+                    </span>
+                  </div>
+
+                  <!-- Details Grid -->
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; font-size: 12px; margin-bottom: 12px;">
+                    <div>
+                      <span style="color: var(--text-muted);">📞 Телефон:</span> 
+                      <a href="tel:${user.phone}" style="color: #38bdf8; font-weight: 600; text-decoration: underline; margin-left: 4px;">${user.phone}</a>
+                    </div>
+                    <div>
+                      <span style="color: var(--text-muted);">✉️ Email:</span> 
+                      <span style="color: #fff; font-weight: 500; margin-left: 4px;">${escapeHtml(user.email)}</span>
+                    </div>
+                    <div>
+                      <span style="color: var(--text-muted);">🪪 ИИН:</span> 
+                      <span style="color: ${user.iin && user.iin !== 'Не указан' ? '#e2e8f0' : 'var(--text-muted)'}; font-weight: 600; margin-left: 4px;">${user.iin || 'Не указан'}</span>
+                    </div>
+                    <div>
+                      <span style="color: var(--text-muted);">⏱️ Время слота:</span> 
+                      <span style="color: #10b981; font-weight: 700; margin-left: 4px;">${b.time_slot}</span>
+                    </div>
+                    <div style="grid-column: 1 / -1;">
+                      <span style="color: var(--text-muted);">🕒 Создано в системе:</span> 
+                      <span style="color: #94a3b8; margin-left: 4px;">${formattedDate}</span>
+                    </div>
+                  </div>
+
+                  <!-- Guests / Players (if any) -->
+                  ${b.guests && b.guests.length > 0 ? `
+                    <div style="background: rgba(0,0,0,0.2); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 11px;">
+                      <div style="font-weight: 600; color: #94a3b8; margin-bottom: 4px;">👥 Участники игры (${b.guests.length}):</div>
+                      <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                        ${b.guests.map(g => `
+                          <span style="background: rgba(255,255,255,0.06); padding: 2px 8px; border-radius: 6px; color: #e2e8f0;">
+                            ${escapeHtml(g.full_name)} (${g.phone})
+                          </span>
+                        `).join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+
+                  <!-- Quick Admin Action Buttons -->
+                  <div style="display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.04); justify-content: flex-end;">
+                    ${isCancellable ? `
+                      <button class="btn" style="width: auto; padding: 5px 12px; font-size: 11px; background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);" onclick="adminCancelSlotBooking('${b.id}', '${venueId}', '${encodeURIComponent(slotTime)}', '${escapeHtml(venueName)}')">
+                        🚫 Отменить бронь
+                      </button>
+                    ` : ''}
+                    ${!user.is_banned ? `
+                      <button class="btn" style="width: auto; padding: 5px 12px; font-size: 11px; background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4);" onclick="openBanUserModal('${user.id}', '${safeUserName}')">
+                        ⛔ Заблокировать пользователя
+                      </button>
+                    ` : `
+                      <button class="btn" style="width: auto; padding: 5px 12px; font-size: 11px; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4);" onclick="unbanUserByAdmin('${user.id}')">
+                        ✅ Разблокировать пользователя
+                      </button>
+                    `}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      } catch (err) {
+        contentEl.innerHTML = `<div style="color: #f87171; text-align: center; padding: 30px;">Ошибка загрузки данных слота: ${err.message}</div>`;
+      }
+    }
+
+    async function adminCancelSlotBooking(bookingId, venueId, encodedSlotTime, venueName) {
+      if (!confirm('Вы действительно хотите отменить это бронирование?')) return;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/bookings/${bookingId}/cancel`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'Отменено администратором' })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showAlert(data.message || 'Бронирование отменено', 'success');
+          await loadVenueHeatmap();
+          await openSlotBookingsModal(venueId, encodedSlotTime, venueName);
+        } else {
+          showAlert(data.message || 'Ошибка отмены', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка сети: ' + err.message, 'error');
       }
     }
 
@@ -2984,16 +3464,21 @@
             </td>
             <td style="padding: 8px;">
               <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
-                ${u.role === 'admin' ? '<span class="system-badge">Admin</span>' : '<span style="font-size: 11px; color: var(--text-muted);">Игрок</span>'}
+                <div style="display: flex; flex-wrap: wrap; gap: 4px;">
+                  ${renderUserRolesBadges(u.roles, u.role)}
+                </div>
                 ${isBanned 
                   ? `<span class="status-pill status-offline" style="font-size: 10px;">🔴 Заблокирован до ${bannedUntilStr}</span>` 
                   : '<span class="status-pill status-online" style="font-size: 10px;">🟢 Активен</span>'}
               </div>
             </td>
             <td style="padding: 8px; text-align: right;">
-              ${isBanned 
-                ? `<button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #10b981, #059669);" onclick="unbanUserByAdmin('${u.id}')">🔓 Снять бан</button>`
-                : `<button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #ef4444, #dc2626);" onclick="openBanUserModal('${u.id}', '${safeName}')">⛔ Забанить</button>`}
+              <div style="display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end;">
+                <button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: rgba(255,255,255,0.08); border: 1px solid var(--card-border);" onclick="openChangeRoleModal('${u.id}', '${safeName}', ${JSON.stringify(u.roles || [u.role || 'user']).replace(/"/g, '&quot;')})">🎭 Роли</button>
+                ${isBanned 
+                  ? `<button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #10b981, #059669);" onclick="unbanUserByAdmin('${u.id}')">🔓 Снять бан</button>`
+                  : `<button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #ef4444, #dc2626);" onclick="openBanUserModal('${u.id}', '${safeName}')">⛔ Забанить</button>`}
+              </div>
             </td>
           </tr>
         `;
@@ -3322,6 +3807,376 @@
         showAlert('Ошибка при отклике на матч: ' + err.message, 'error');
       }
     }
+
+    // ========================================================
+    // --- Events & Tournaments Management Tab (🏆 Турниры) ---
+    // ========================================================
+    let adminEventsList = [];
+    let currentEventFilter = 'ALL';
+    let eventSearchTimeout = null;
+
+    function debounceLoadEvents() {
+      clearTimeout(eventSearchTimeout);
+      eventSearchTimeout = setTimeout(() => renderAdminEventsTable(), 250);
+    }
+
+    function setEventStatusFilter(status) {
+      currentEventFilter = status;
+      ['ALL', 'PENDING', 'APPROVED', 'REJECTED', 'COMPLETED'].forEach(s => {
+        const btn = document.getElementById(`eventFilterBtn_${s}`);
+        if (btn) {
+          if (s === status) {
+            btn.classList.add('active');
+          } else {
+            btn.classList.remove('active');
+          }
+        }
+      });
+      renderAdminEventsTable();
+    }
+
+    async function loadAdminEvents(force = false) {
+      if (!isCurrentUserTesterAdmin()) return;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/events?limit=100`);
+        const data = await res.json();
+        if (data.success && Array.isArray(data.data)) {
+          adminEventsList = data.data;
+
+          // KPI calculations
+          const total = (data.counts && data.counts.total !== undefined) ? data.counts.total : adminEventsList.length;
+          const pending = (data.counts && data.counts.pending !== undefined) ? data.counts.pending : adminEventsList.filter(e => e.status === 'PENDING').length;
+          const approved = (data.counts && data.counts.approved !== undefined) ? data.counts.approved : adminEventsList.filter(e => e.status === 'APPROVED').length;
+          const rejected = (data.counts && data.counts.rejected !== undefined) ? data.counts.rejected : adminEventsList.filter(e => e.status === 'REJECTED').length;
+          const completed = (data.counts && data.counts.completed !== undefined) ? data.counts.completed : adminEventsList.filter(e => e.status === 'COMPLETED').length;
+
+          const elTotal = document.getElementById('eventsTotalKpi');
+          const elPending = document.getElementById('eventsPendingKpi');
+          const elApproved = document.getElementById('eventsApprovedKpi');
+          const elRejected = document.getElementById('eventsRejectedKpi');
+          const elCompleted = document.getElementById('eventsCompletedKpi');
+
+          if (elTotal) elTotal.innerText = total;
+          if (elPending) elPending.innerText = pending;
+          if (elApproved) elApproved.innerText = approved;
+          if (elRejected) elRejected.innerText = rejected;
+          if (elCompleted) elCompleted.innerText = completed;
+
+          const badge = document.getElementById('eventsPendingCountBadge');
+          if (badge) {
+            badge.innerText = pending;
+            badge.style.display = pending > 0 ? 'inline-block' : 'none';
+          }
+
+          renderAdminEventsTable();
+        }
+      } catch (err) {
+        console.error('loadAdminEvents error:', err);
+      }
+    }
+
+    function renderAdminEventsTable() {
+      const tbody = document.getElementById('adminEventsTableBody');
+      if (!tbody) return;
+
+      const search = (document.getElementById('eventsSearchInput')?.value || '').toLowerCase().trim();
+
+      const filtered = adminEventsList.filter(ev => {
+        if (currentEventFilter !== 'ALL' && ev.status !== currentEventFilter) {
+          return false;
+        }
+        if (search) {
+          const matchTitle = (ev.title || '').toLowerCase().includes(search);
+          const matchOrg = (ev.organization || '').toLowerCase().includes(search);
+          const matchContact = (ev.contact_name || '').toLowerCase().includes(search);
+          const matchPhone = (ev.contact_phone || '').toLowerCase().includes(search);
+          const matchGround = (ev.ground?.name || '').toLowerCase().includes(search);
+          return matchTitle || matchOrg || matchContact || matchPhone || matchGround;
+        }
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" style="padding: 24px; text-align: center; color: var(--text-muted);">Заявок на мероприятия не найдено</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(ev => {
+        let statusBadge = '';
+        if (ev.status === 'APPROVED') {
+          statusBadge = '<span class="status-pill status-online" style="padding: 4px 10px; font-size: 11px;">🟢 Одобрено</span>';
+        } else if (ev.status === 'PENDING') {
+          statusBadge = '<span class="status-pill" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); padding: 4px 10px; font-size: 11px;">🟡 На модерации</span>';
+        } else if (ev.status === 'REJECTED') {
+          statusBadge = '<span class="status-pill status-offline" style="padding: 4px 10px; font-size: 11px;">🔴 Отклонено</span>';
+        } else if (ev.status === 'COMPLETED') {
+          statusBadge = '<span class="status-pill" style="background: rgba(100, 116, 139, 0.2); color: #cbd5e1; padding: 4px 10px; font-size: 11px;">⚪ Завершено</span>';
+        }
+
+        const dateStr = ev.date ? new Date(ev.date).toLocaleDateString('ru-RU') : '—';
+        const createdDate = ev.created_at ? new Date(ev.created_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+        const groundTitle = ev.ground?.name || '—';
+        const orgHtml = ev.organization ? `<div style="font-size: 11px; color: var(--text-muted);">${escapeHtml(ev.organization)}</div>` : '';
+
+        const logoImg = ev.logo_url ? `<img src="${escapeHtml(ev.logo_url)}" style="width: 28px; height: 28px; border-radius: 6px; object-fit: cover; border: 1px solid rgba(255,255,255,0.1);">` : '<span style="font-size: 16px;">🏆</span>';
+
+        return `
+          <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.02)'" onmouseout="this.style.background='transparent'">
+            <td style="padding: 12px;">
+              <div style="display: flex; align-items: center; gap: 10px;">
+                ${logoImg}
+                <div>
+                  <div style="font-weight: 700; font-size: 13px; color: #fff;">${escapeHtml(ev.title)}</div>
+                  ${orgHtml}
+                </div>
+              </div>
+            </td>
+            <td style="padding: 12px; font-size: 12px; color: #38bdf8;">
+              🏟️ ${escapeHtml(groundTitle)}
+            </td>
+            <td style="padding: 12px; font-size: 12px; color: #e2e8f0; white-space: nowrap;">
+              📅 ${dateStr}<br>
+              <span style="color: var(--text-muted); font-size: 11px;">⏰ ${ev.start_time} — ${ev.end_time}</span>
+            </td>
+            <td style="padding: 12px; font-size: 12px; color: #d1d5db;">
+              <b>${escapeHtml(ev.contact_name)}</b><br>
+              <span style="color: var(--text-muted); font-size: 11px;">📞 ${escapeHtml(ev.contact_phone)}</span>
+            </td>
+            <td style="padding: 12px;">
+              ${statusBadge}
+            </td>
+            <td style="padding: 12px; font-size: 11px; color: var(--text-muted); white-space: nowrap;">
+              ${createdDate}
+            </td>
+            <td style="padding: 12px; text-align: right; white-space: nowrap;">
+              <button class="btn" style="width: auto; padding: 6px 14px; font-size: 12px; background: linear-gradient(135deg, #38bdf8, #0284c7); color: #fff; font-weight: 700;" onclick="openEventModerationModal('${ev.id}')">
+                🔍 Модерация
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function openEventModerationModal(eventId) {
+      const ev = adminEventsList.find(e => e.id === eventId);
+      if (!ev) return;
+
+      document.getElementById('modEventId').value = ev.id;
+      document.getElementById('modEventHeaderSubtitle').innerText = `Заявка: «${ev.title}» (Код: ${ev.invite_code || '—'})`;
+      document.getElementById('modEventTitle').value = ev.title || '';
+      document.getElementById('modEventOrg').value = ev.organization || '';
+      document.getElementById('modEventContactName').value = ev.contact_name || '';
+      document.getElementById('modEventContactPhone').value = ev.contact_phone || '';
+      document.getElementById('modEventDescription').value = ev.description || '';
+
+      const dateStr = ev.date ? (typeof ev.date === 'string' ? ev.date.split('T')[0] : new Date(ev.date).toISOString().split('T')[0]) : '';
+      document.getElementById('modEventDate').value = dateStr;
+      document.getElementById('modEventStartTime').value = ev.start_time || '10:00';
+      document.getElementById('modEventEndTime').value = ev.end_time || '18:00';
+
+      // Status badge
+      const badgeEl = document.getElementById('modEventCurrentStatusBadge');
+      if (badgeEl) {
+        if (ev.status === 'APPROVED') {
+          badgeEl.innerHTML = '<span class="status-pill status-online" style="padding: 3px 8px; font-size: 11px;">🟢 Одобрено</span>';
+        } else if (ev.status === 'PENDING') {
+          badgeEl.innerHTML = '<span class="status-pill" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24; padding: 3px 8px; font-size: 11px;">🟡 На модерации</span>';
+        } else if (ev.status === 'REJECTED') {
+          badgeEl.innerHTML = '<span class="status-pill status-offline" style="padding: 3px 8px; font-size: 11px;">🔴 Отклонено</span>';
+        } else {
+          badgeEl.innerHTML = '<span class="status-pill" style="background: rgba(100, 116, 139, 0.2); color: #cbd5e1; padding: 3px 8px; font-size: 11px;">⚪ Завершено</span>';
+        }
+      }
+
+      const createdEl = document.getElementById('modEventCreatedAtDisplay');
+      if (createdEl) {
+        createdEl.innerText = `Дата подачи: ${ev.created_at ? new Date(ev.created_at).toLocaleString('ru-RU') : '—'}`;
+      }
+
+      // Populate Ground dropdown
+      const groundSelect = document.getElementById('modEventGroundSelect');
+      if (groundSelect) {
+        try {
+          const res = await fetch(`${API_BASE}/grounds`);
+          const d = await res.json();
+          if (d.success && Array.isArray(d.data)) {
+            groundSelect.innerHTML = d.data.map(g => `<option value="${g.id}" ${g.id === ev.ground_id ? 'selected' : ''}>${g.name} (${g.type === 'football' ? 'Футбол' : 'Баскетбол'}) — ${g.address || ''}</option>`).join('');
+          }
+        } catch {
+          if (ev.ground) {
+            groundSelect.innerHTML = `<option value="${ev.ground.id}" selected>${ev.ground.name}</option>`;
+          }
+        }
+      }
+
+      // Branding: Logo & Banner
+      document.getElementById('modEventLogoUrl').value = ev.logo_url || '';
+      document.getElementById('modEventBannerUrl').value = ev.banner_url || '';
+      updateLogoPreview();
+      updateBannerPreview();
+
+      // Invite Container (if APPROVED)
+      const inviteContainer = document.getElementById('modEventInviteContainer');
+      const inviteInput = document.getElementById('modEventInviteUrl');
+      const codeBadge = document.getElementById('modEventInviteCodeBadge');
+      if (inviteContainer && inviteInput && codeBadge) {
+        if (ev.status === 'APPROVED' && ev.invite_code) {
+          inviteContainer.style.display = 'block';
+          const inviteUrl = `${window.location.origin}/events/${ev.id}/join?code=${ev.invite_code}`;
+          inviteInput.value = inviteUrl;
+          codeBadge.innerText = ev.invite_code;
+        } else {
+          inviteContainer.style.display = 'none';
+        }
+      }
+
+      toggleEventModerationModal(true);
+    }
+
+    function toggleEventModerationModal(show) {
+      const modal = document.getElementById('adminEventDetailModal');
+      if (modal) modal.style.display = show ? 'flex' : 'none';
+    }
+
+    function updateLogoPreview() {
+      const url = (document.getElementById('modEventLogoUrl')?.value || '').trim();
+      const preview = document.getElementById('modEventLogoPreview');
+      if (!preview) return;
+      if (url) {
+        preview.innerHTML = `<img src="${url}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.parentElement.innerHTML='<span style=\\'font-size:24px;\\'>⚠️</span>'">`;
+      } else {
+        preview.innerHTML = `<span style="font-size: 24px;">🏆</span>`;
+      }
+    }
+
+    function updateBannerPreview() {
+      const url = (document.getElementById('modEventBannerUrl')?.value || '').trim();
+      const preview = document.getElementById('modEventBannerPreview');
+      if (!preview) return;
+      if (url) {
+        preview.innerHTML = `<img src="${url}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.parentElement.innerHTML='<span style=\\'font-size:12px;color:red;\\'>Ошибка загрузки</span>'">`;
+      } else {
+        preview.innerHTML = `<span style="font-size: 12px; color: var(--text-muted);">Нет обложки (по умолчанию)</span>`;
+      }
+    }
+
+    function clearLogoImage() {
+      document.getElementById('modEventLogoUrl').value = '';
+      const fileInput = document.getElementById('modEventLogoFile');
+      if (fileInput) fileInput.value = '';
+      updateLogoPreview();
+    }
+
+    function clearBannerImage() {
+      document.getElementById('modEventBannerUrl').value = '';
+      const fileInput = document.getElementById('modEventBannerFile');
+      if (fileInput) fileInput.value = '';
+      updateBannerPreview();
+    }
+
+    function handleLogoFileSelect(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        document.getElementById('modEventLogoUrl').value = e.target.result;
+        updateLogoPreview();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function handleBannerFileSelect(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        document.getElementById('modEventBannerUrl').value = e.target.result;
+        updateBannerPreview();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function submitEventModeration(forcedStatus = null) {
+      const eventId = document.getElementById('modEventId').value;
+      if (!eventId) return;
+
+      const title = document.getElementById('modEventTitle').value.trim();
+      const organization = document.getElementById('modEventOrg').value.trim();
+      const contact_name = document.getElementById('modEventContactName').value.trim();
+      const contact_phone = document.getElementById('modEventContactPhone').value.trim();
+      const description = document.getElementById('modEventDescription').value.trim();
+      const ground_id = document.getElementById('modEventGroundSelect').value;
+      const date = document.getElementById('modEventDate').value;
+      const start_time = document.getElementById('modEventStartTime').value;
+      const end_time = document.getElementById('modEventEndTime').value;
+      const logo_url = document.getElementById('modEventLogoUrl').value.trim();
+      const banner_url = document.getElementById('modEventBannerUrl').value.trim();
+
+      if (!title || !contact_name || !contact_phone || !ground_id || !date || !start_time || !end_time) {
+        showAlert('Заполните обязательные поля мероприятия (название, контакты, площадка, дата, время)', 'error');
+        return;
+      }
+
+      if (start_time >= end_time) {
+        showAlert('Время начала турнира должно быть раньше времени окончания', 'error');
+        return;
+      }
+
+      const payload = {
+        title,
+        organization: organization || null,
+        contact_name,
+        contact_phone,
+        description: description || null,
+        ground_id,
+        date,
+        start_time,
+        end_time,
+        logo_url: logo_url || null,
+        banner_url: banner_url || null,
+      };
+
+      if (forcedStatus) {
+        payload.status = forcedStatus;
+      }
+
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/events/${eventId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.success) {
+          const actionMsg = forcedStatus === 'APPROVED'
+            ? 'Заявка успешно одобрена! Слот заблокирован в расписании, создана инвайт-ссылка.'
+            : (forcedStatus === 'REJECTED' ? 'Заявка отклонена.' : 'Параметры турнира и брендинг сохранены.');
+          showAlert(actionMsg, 'success');
+          await loadAdminEvents(true);
+          if (forcedStatus === 'APPROVED' && data.data?.invite_code) {
+            openEventModerationModal(eventId);
+          } else {
+            toggleEventModerationModal(false);
+          }
+        } else {
+          showAlert(data.message || 'Ошибка обновления заявки', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка сети при сохранении: ' + err.message, 'error');
+      }
+    }
+
+    function copyEventInviteLink() {
+      const input = document.getElementById('modEventInviteUrl');
+      if (!input || !input.value) return;
+      navigator.clipboard.writeText(input.value).then(() => {
+        showAlert('Ссылка для участников скопирована в буфер обмена!', 'success');
+      }).catch(() => {
+        input.select();
+        document.execCommand('copy');
+        showAlert('Ссылка скопирована!', 'success');
+      });
+    }
   </script>
 
   <!-- Modal for registering new user -->
@@ -3553,26 +4408,227 @@
 
   <!-- Modal: Admin Change Role -->
   <div id="adminChangeRoleModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.75); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(4px);">
-    <div style="background: var(--card-bg); border: 1px solid var(--card-border); width: 90%; max-width: 440px; border-radius: 16px; padding: 24px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
+    <div style="background: var(--card-bg); border: 1px solid var(--card-border); width: 90%; max-width: 460px; border-radius: 16px; padding: 24px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-        <h3 style="font-size: 16px; color: #fff; margin: 0;">🎭 Сменить роль пользователя</h3>
+        <h3 style="font-size: 16px; color: #fff; margin: 0;">🎭 Назначение ролей пользователя</h3>
         <button onclick="toggleChangeRoleModal(false)" style="background: none; border: none; color: var(--text-muted); font-size: 20px; cursor: pointer;">✕</button>
       </div>
       <input type="hidden" id="changeRoleUserId">
       <div style="margin-bottom: 14px; padding: 10px; background: rgba(255,255,255,0.03); border-radius: 10px; font-size: 13px; color: #fff;" id="changeRoleUserNameDisplay">
         Пользователь: --
       </div>
-      <div class="form-group" style="margin-bottom: 14px;">
-        <label>Выберите роль в системе</label>
-        <select id="changeRoleSelect">
-          <option value="ADMIN">🔴 Admin (Администратор - полный доступ)</option>
-          <option value="SCHOOL">🏫 School (Школа - дистанционное открытие замка)</option>
-          <option value="USER">🟢 User (Обычный пользователь / Игрок)</option>
-        </select>
+      <div class="form-group" style="margin-bottom: 16px;">
+        <label style="display: block; font-size: 13px; font-weight: 600; color: #e2e8f0; margin-bottom: 8px;">Выберите роли в системе (RBAC):</label>
+        <div style="display: flex; flex-direction: column; gap: 8px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 12px;">
+          <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 8px; border-radius: 8px; transition: background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.04)'" onmouseout="this.style.background='transparent'">
+            <input type="checkbox" id="roleCb_admin" value="admin" style="width: 17px; height: 17px; accent-color: #ef4444; cursor: pointer;">
+            <span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: #fff;">
+              <span style="font-weight: 700; color: #f87171;">🔴 Admin</span>
+              <span style="color: var(--text-muted); font-size: 12px;">(Администратор — полный доступ)</span>
+            </span>
+          </label>
+          <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 8px; border-radius: 8px; transition: background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.04)'" onmouseout="this.style.background='transparent'">
+            <input type="checkbox" id="roleCb_school" value="school" style="width: 17px; height: 17px; accent-color: #6366f1; cursor: pointer;">
+            <span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: #fff;">
+              <span style="font-weight: 700; color: #818cf8;">🏫 School</span>
+              <span style="color: var(--text-muted); font-size: 12px;">(Школа — дистанционное открытие замка)</span>
+            </span>
+          </label>
+          <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 8px; border-radius: 8px; transition: background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.04)'" onmouseout="this.style.background='transparent'">
+            <input type="checkbox" id="roleCb_tester" value="tester" style="width: 17px; height: 17px; accent-color: #eab308; cursor: pointer;">
+            <span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: #fff;">
+              <span style="font-weight: 700; color: #facc15;">🧪 Tester</span>
+              <span style="color: var(--text-muted); font-size: 12px;">(Тестировщик — доступ к бета-модулям)</span>
+            </span>
+          </label>
+          <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 6px 8px; border-radius: 8px; transition: background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.04)'" onmouseout="this.style.background='transparent'">
+            <input type="checkbox" id="roleCb_user" value="user" style="width: 17px; height: 17px; accent-color: #10b981; cursor: pointer;">
+            <span style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: #fff;">
+              <span style="font-weight: 700; color: #34d399;">🟢 User</span>
+              <span style="color: var(--text-muted); font-size: 12px;">(Обычный пользователь / Игрок)</span>
+            </span>
+          </label>
+        </div>
       </div>
       <div style="display: flex; gap: 10px;">
-        <button class="btn" onclick="submitAdminChangeRole()" style="flex: 1;">💾 Применить роль</button>
+        <button class="btn" onclick="submitAdminChangeRole()" style="flex: 1;">💾 Сохранить роли</button>
         <button class="btn btn-secondary" onclick="toggleChangeRoleModal(false)" style="width: auto;">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Admin Slot Bookings Details -->
+  <div id="adminSlotBookingsModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.78); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(4px);">
+    <div style="background: var(--card-bg); border: 1px solid var(--card-border); width: 95%; max-width: 640px; max-height: 85vh; border-radius: 20px; padding: 24px; box-shadow: 0 25px 50px rgba(0,0,0,0.6); display: flex; flex-direction: column; overflow: hidden;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.08);">
+        <h3 id="adminSlotModalTitle" style="font-size: 16px; font-weight: 700; color: #fff; margin: 0; display: flex; align-items: center; gap: 8px;">
+          📅 Бронирования на слот
+        </h3>
+        <button onclick="toggleSlotBookingsModal(false)" style="background: rgba(255,255,255,0.06); border: none; color: var(--text-muted); font-size: 18px; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;">✕</button>
+      </div>
+      
+      <div id="adminSlotModalContent" style="overflow-y: auto; flex: 1; padding-right: 4px;">
+        <!-- Dynamic Bookings List -->
+      </div>
+      
+      <div style="display: flex; justify-content: flex-end; margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.06);">
+        <button class="btn btn-secondary" onclick="toggleSlotBookingsModal(false)" style="width: auto; padding: 8px 20px;">Закрыть</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Admin Event Moderation & Detail -->
+  <div id="adminEventDetailModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(6px); padding: 16px;">
+    <div style="background: #111827; border: 1px solid rgba(255,255,255,0.12); width: 100%; max-width: 860px; max-height: 90vh; border-radius: 24px; padding: 24px; box-shadow: 0 25px 60px rgba(0,0,0,0.7); display: flex; flex-direction: column; overflow: hidden; color: #fff;">
+      <!-- Header -->
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.08);">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 36px; height: 36px; border-radius: 10px; background: rgba(245, 158, 11, 0.2); color: #fbbf24; display: flex; align-items: center; justify-content: center; font-size: 18px;">
+            🏆
+          </div>
+          <div>
+            <h3 style="font-size: 17px; font-weight: 800; color: #fff; margin: 0;">Модерация заявки на мероприятие</h3>
+            <div style="font-size: 12px; color: var(--text-muted);" id="modEventHeaderSubtitle">Заявка #...</div>
+          </div>
+        </div>
+        <button onclick="toggleEventModerationModal(false)" style="background: rgba(255,255,255,0.06); border: none; color: var(--text-muted); font-size: 18px; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;">✕</button>
+      </div>
+
+      <!-- Scrollable Modal Content -->
+      <div style="overflow-y: auto; flex: 1; padding-right: 6px;">
+        <input type="hidden" id="modEventId">
+
+        <!-- Top summary badge & status -->
+        <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); padding: 12px 16px; border-radius: 12px; margin-bottom: 18px; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <span style="font-size: 12px; color: var(--text-muted);">Текущий статус заявки:</span>
+            <span id="modEventCurrentStatusBadge" style="margin-left: 8px;">--</span>
+          </div>
+          <div style="font-size: 12px; color: var(--text-muted);" id="modEventCreatedAtDisplay">
+            Дата подачи: --
+          </div>
+        </div>
+
+        <!-- 2 Columns: Details & Branding -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px;">
+          <!-- Left Column: Details & Schedule -->
+          <div style="display: flex; flex-direction: column; gap: 14px;">
+            <h4 style="font-size: 14px; font-weight: 700; color: #38bdf8; margin: 0; border-bottom: 1px solid rgba(56, 189, 248, 0.2); padding-bottom: 6px;">
+              📝 Данные мероприятия и расписание
+            </h4>
+
+            <div class="form-group" style="margin-bottom: 0;">
+              <label>Название турнира / мероприятия:</label>
+              <input type="text" id="modEventTitle" placeholder="Название турнира">
+            </div>
+
+            <div class="form-group" style="margin-bottom: 0;">
+              <label>Организация / Компания:</label>
+              <input type="text" id="modEventOrg" placeholder="Не указано">
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>Контактное лицо:</label>
+                <input type="text" id="modEventContactName" placeholder="ФИО">
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>Телефон для связи:</label>
+                <input type="text" id="modEventContactPhone" placeholder="+7...">
+              </div>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 0;">
+              <label>Описание и цель турнира:</label>
+              <textarea id="modEventDescription" rows="3" style="width: 100%; background: rgba(10, 14, 23, 0.7); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 10px; padding: 10px; color: #fff; font-size: 13px; outline: none;" placeholder="Описание регламента..."></textarea>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 0;">
+              <label>Спортивная площадка (выбор/смена):</label>
+              <select id="modEventGroundSelect" style="background: #0f172a; border-color: rgba(56, 189, 248, 0.4);"></select>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 10px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>Дата проведения:</label>
+                <input type="date" id="modEventDate">
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>Начало:</label>
+                <input type="time" id="modEventStartTime">
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>Окончание:</label>
+                <input type="time" id="modEventEndTime">
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Branding & Invite -->
+          <div style="display: flex; flex-direction: column; gap: 14px;">
+            <h4 style="font-size: 14px; font-weight: 700; color: #f59e0b; margin: 0; border-bottom: 1px solid rgba(245, 158, 11, 0.2); padding-bottom: 6px;">
+              🎨 Блок брендирования (только для Администратора)
+            </h4>
+
+            <!-- Logo upload / preview -->
+            <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 12px;">
+              <label style="margin-bottom: 8px;">Логотип турнира (квадрат/иконка):</label>
+              <div style="display: flex; gap: 12px; align-items: center; margin-bottom: 8px;">
+                <div id="modEventLogoPreview" style="width: 54px; height: 54px; border-radius: 12px; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); display: flex; align-items: center; justify-content: center; overflow: hidden; flex-shrink: 0;">
+                  <span style="font-size: 24px;">🏆</span>
+                </div>
+                <div style="flex: 1;">
+                  <input type="file" id="modEventLogoFile" accept="image/*" onchange="handleLogoFileSelect(event)" style="font-size: 11px; padding: 4px; background: transparent; border: none; margin-bottom: 4px;">
+                  <input type="text" id="modEventLogoUrl" placeholder="Или URL логотипа (https://...)" oninput="updateLogoPreview()" style="font-size: 11px; padding: 6px 10px;">
+                </div>
+              </div>
+              <button class="btn btn-secondary" style="width: auto; padding: 3px 10px; font-size: 11px;" onclick="clearLogoImage()">Очистить логотип</button>
+            </div>
+
+            <!-- Banner / Cover upload / preview -->
+            <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 12px;">
+              <label style="margin-bottom: 8px;">Обложка / Баннер турнира (горизонтальный):</label>
+              <div id="modEventBannerPreview" style="width: 100%; height: 90px; border-radius: 12px; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: 8px; position: relative;">
+                <span style="font-size: 12px; color: var(--text-muted);">Нет обложки (по умолчанию)</span>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
+                <input type="file" id="modEventBannerFile" accept="image/*" onchange="handleBannerFileSelect(event)" style="font-size: 11px; padding: 4px; background: transparent; border: none;">
+                <button class="btn btn-secondary" style="width: auto; padding: 3px 10px; font-size: 11px; white-space: nowrap;" onclick="clearBannerImage()">Очистить баннер</button>
+              </div>
+              <input type="text" id="modEventBannerUrl" placeholder="Или URL обложки (https://...)" oninput="updateBannerPreview()" style="font-size: 11px; padding: 6px 10px;">
+            </div>
+
+            <!-- Invite Box (Active when APPROVED) -->
+            <div id="modEventInviteContainer" style="display: none; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 12px; padding: 14px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <span style="font-size: 12px; font-weight: 700; color: #34d399;">🔗 Ссылка для участников турнира:</span>
+                <span id="modEventInviteCodeBadge" style="font-family: monospace; font-size: 11px; background: rgba(0,0,0,0.4); padding: 2px 6px; border-radius: 4px; color: #a7f3d0;">CODE</span>
+              </div>
+              <input type="text" id="modEventInviteUrl" readonly style="background: rgba(0,0,0,0.5); font-size: 11px; font-family: monospace; color: #a7f3d0; margin-bottom: 8px;" onclick="this.select()">
+              <button class="btn" style="background: #10b981; color: #000; font-size: 12px; padding: 8px;" onclick="copyEventInviteLink()">
+                📋 Скопировать ссылку для участников
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Buttons Footer -->
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap; gap: 10px;">
+        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+          <button id="modEventBtnApprove" class="btn" style="width: auto; background: linear-gradient(135deg, #10b981, #059669); padding: 10px 20px; font-size: 13px; font-weight: 800;" onclick="submitEventModeration('APPROVED')">
+            ✅ Одобрить заявку
+          </button>
+          <button id="modEventBtnReject" class="btn btn-danger" style="width: auto; padding: 10px 18px; font-size: 13px; font-weight: 700;" onclick="submitEventModeration('REJECTED')">
+            ❌ Отклонить заявку
+          </button>
+          <button class="btn btn-secondary" style="width: auto; padding: 10px 18px; font-size: 13px; font-weight: 600;" onclick="submitEventModeration(null)">
+            💾 Сохранить изменения
+          </button>
+        </div>
+        <button class="btn btn-secondary" onclick="toggleEventModerationModal(false)" style="width: auto; padding: 10px 22px;">
+          Закрыть
+        </button>
       </div>
     </div>
   </div>

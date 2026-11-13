@@ -14,7 +14,8 @@ model User {
   full_name         String
   birth_date        DateTime?
   gender            String?        // 'male' | 'female'
-  role              String         @default("client") // 'client' | 'admin' | 'school'
+  role              String?        @default("user") // backwards compatibility
+  roles             String[]       @default(["user"])
   is_blocked        Boolean        @default(false)
   is_banned         Boolean        @default(false)
   banned_until      DateTime?
@@ -34,11 +35,18 @@ model User {
 
   hostedBookings Booking[]     @relation("HostBookings")
   bookingGuests  BookingGuest[]
+  joinRequests   JoinRequest[]
   lockLogs       LockLog[]
   userBans       UserBan[]
   reviews        Review[]
   issues         IssueReport[]
   pushSubscriptions PushSubscription[]
+  organizedEvents     Event[]            @relation("OrganizedEvents")
+  participatingEvents EventParticipant[]
+  createdLobbies      PickupLobby[]       @relation("CreatedLobbies")
+  lobbyParticipants   LobbyParticipant[]
+  lobbyMessages       LobbyMessage[]
+  inAppNotifications  InAppNotification[]
 
   @@map("users")
 }
@@ -70,6 +78,8 @@ model Ground {
   userBans   UserBan[]
   reviews    Review[]
   issues     IssueReport[]
+  events     Event[]
+  pickupLobbies PickupLobby[]
 
   @@map("grounds")
 }
@@ -126,6 +136,7 @@ model Booking {
   lockLogs     LockLog[]
   joinRequests JoinRequest[]
   issues       IssueReport[]
+  pickupLobby  PickupLobby?
 
   @@map("bookings")
 }
@@ -177,9 +188,11 @@ model JoinRequest {
   id         String   @id @default(uuid())
   booking_id String
   booking    Booking  @relation(fields: [booking_id], references: [id], onDelete: Cascade)
-  user_iin   String
+  user_id    String?
+  user       User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  user_iin   String?
   user_name  String
-  user_phone String
+  user_phone String?
   status     String   @default("PENDING") // 'PENDING' | 'APPROVED' | 'REJECTED'
   created_at DateTime @default(now())
 
@@ -243,5 +256,137 @@ model PushSubscription {
 
   @@map("push_subscriptions")
 }
+
+model Event {
+  id            String             @id @default(uuid())
+  title         String
+  organization  String?
+  description   String?
+  banner_url    String?
+  logo_url      String?
+  contact_phone String
+  contact_name  String
+  date          DateTime
+  start_time    String             // формат "HH:mm", например "10:00"
+  end_time      String             // формат "HH:mm", например "18:00"
+  status        String             @default("PENDING") // PENDING, APPROVED, REJECTED, COMPLETED
+  invite_code   String             @unique @default(cuid())
+  ground_id     String
+  ground        Ground             @relation(fields: [ground_id], references: [id])
+  organizer_id  String
+  organizer     User               @relation("OrganizedEvents", fields: [organizer_id], references: [id])
+  participants  EventParticipant[]
+  created_at    DateTime           @default(now())
+  updated_at    DateTime           @updatedAt
+
+  @@map("events")
+}
+
+model EventParticipant {
+  id        String   @id @default(uuid())
+  event_id  String
+  event     Event    @relation(fields: [event_id], references: [id], onDelete: Cascade)
+  user_id   String
+  user      User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  joined_at DateTime @default(now())
+
+  @@unique([event_id, user_id])
+  @@map("event_participants")
+}
+
+enum LobbyStatus {
+  OPEN
+  FULL
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum ParticipantStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WAITLIST
+  LEFT
+}
+
+enum SkillLevel {
+  ANY
+  BEGINNER
+  AMATEUR
+  PRO
+}
+
+model PickupLobby {
+  id              String             @id @default(uuid())
+  creatorId       String             @map("creator_id")
+  creator         User               @relation("CreatedLobbies", fields: [creatorId], references: [id], onDelete: Cascade)
+  sportType       String             @map("sport_type") // 'FOOTBALL' | 'VOLLEYBALL' | 'BASKETBALL' | 'STREETBALL' | 'TENNIS' | 'WORKOUT'
+  title           String
+  description     String?
+  skillLevel      SkillLevel         @default(ANY) @map("skill_level")
+  groundId        String?            @map("ground_id")
+  ground          Ground?            @relation(fields: [groundId], references: [id], onDelete: SetNull)
+  customLat       Float?             @map("custom_lat")
+  customLng       Float?             @map("custom_lng")
+  customAddress   String?            @map("custom_address")
+  bookingId       String?            @unique @map("booking_id")
+  booking         Booking?           @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  startTime       DateTime           @map("start_time")
+  endTime         DateTime           @map("end_time")
+  targetPlayers   Int                @map("target_players")
+  inviteCode      String             @unique @default(cuid()) @map("invite_code")
+  status          LobbyStatus        @default(OPEN)
+  isGameVerified  Boolean?           @map("is_game_verified")
+  participants    LobbyParticipant[]
+  messages        LobbyMessage[]
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  @@map("pickup_lobbies")
+}
+
+model LobbyParticipant {
+  id         String            @id @default(uuid())
+  lobbyId    String            @map("lobby_id")
+  lobby      PickupLobby       @relation(fields: [lobbyId], references: [id], onDelete: Cascade)
+  userId     String            @map("user_id")
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status     ParticipantStatus @default(PENDING)
+  joinedVia  String            @default("MAP") @map("joined_via") // "CREATOR" | "INVITE_LINK" | "MAP"
+  attended   Boolean?
+  createdAt  DateTime          @default(now()) @map("created_at")
+  updatedAt  DateTime          @updatedAt @map("updated_at")
+
+  @@unique([lobbyId, userId])
+  @@map("lobby_participants")
+}
+
+model LobbyMessage {
+  id         String      @id @default(uuid())
+  lobbyId    String      @map("lobby_id")
+  lobby      PickupLobby @relation(fields: [lobbyId], references: [id], onDelete: Cascade)
+  userId     String      @map("user_id")
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text       String
+  createdAt  DateTime    @default(now()) @map("created_at")
+
+  @@map("lobby_messages")
+}
+
+model InAppNotification {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type       String   // "JOIN_REQUEST" | "REQUEST_APPROVED" | "REQUEST_REJECTED" | "LOBBY_FULL" | "VERIFY_GAME"
+  title      String
+  message    String
+  lobbyId    String?  @map("lobby_id")
+  isRead     Boolean  @default(false) @map("is_read")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("in_app_notifications")
+}
+
 
 

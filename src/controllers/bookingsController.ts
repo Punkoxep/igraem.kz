@@ -1,15 +1,26 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/prisma';
-import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { v4 as uuidv4 } from 'uuid';
 import jwt from 'jsonwebtoken';
 import { ENV } from '../config/env';
 import { getLocalNow } from '../utils/dateUtils';
 import { NotificationService } from '../services/notificationService';
+import { InAppNotificationService } from '../services/inAppNotificationService';
 
 export class BookingsController {
   /**
-   * Helper to check if a user has any overlapping confirmed booking or approved team membership.
+   * Проверка наслоения бронирований для конкретного пользователя.
+   * 
+   * Предотвращает одновременное нахождение пользователя в двух играх (как в роли организатора,
+   * так и в роли утвержденного участника команды).
+   * 
+   * @param userId - ID пользователя
+   * @param bookingDate - Дата в формате YYYY-MM-DD
+   * @param startTime - Время начала слота HH:mm
+   * @param endTime - Время окончания слота HH:mm
+   * @param excludeBookingId - ID текущей брони при редактировании/продлении
+   * @returns true, если найдено пересечение по времени
    */
   public static async checkUserHasOverlap(
     userId: string,
@@ -36,8 +47,18 @@ export class BookingsController {
 
     return !!overlap;
   }
+
   /**
-   * Host creates a new booking slot for a sports ground
+   * Создание нового бронирования слота спортивной площадки организатором (Хостом).
+   * 
+   * Бизнес-правила:
+   * 1. Валидация блокировок: проверяется глобальный бан пользователя и бан на конкретной площадке (`UserBan`).
+   * 2. Контроль наслоений: отклоняет создание при пересечении с другими бронями, школьными часами (Passage Mode)
+   *    или одобренными турнирами/мероприятиями.
+   * 3. Генерация инвайтов: формирует криптографический `invite_token` для приглашения сокомандников по ссылке.
+   * 
+   * @route POST /api/v1/bookings
+   * @access Private (Authenticated User)
    */
   public static async createBooking(req: AuthenticatedRequest, res: Response) {
     try {
@@ -139,31 +160,45 @@ export class BookingsController {
       }
 
       // Check School Hours reservation rule with day-of-week selection
-      if (ground.is_school_court) {
+      const isSchoolCourt = ground.is_school_court !== false || (ground.name && ground.name.toLowerCase().includes('школ'));
+      if (isSchoolCourt) {
         const schoolStart = ground.school_hours_start || '08:00';
-        const schoolEnd = ground.school_hours_end || '15:00';
-        const schoolDays = ground.school_days || 'MON_FRI';
+        const schoolEnd = ground.school_hours_end || '17:00';
+        const schoolDays = (ground.school_days || 'MON_FRI').toUpperCase();
 
         // Determine day of week (0 = Sun, 1 = Mon, ..., 6 = Sat)
-        const bookingDateObj = new Date(`${normalizedBookingDate}T00:00:00`);
-        const dayOfWeek = bookingDateObj.getDay();
+        const [bY, bM, bD] = normalizedBookingDate.split('-').map(Number);
+        const dayOfWeek = new Date(bY, bM - 1, bD).getDay();
 
         let isSchoolDay = false;
-        if (schoolDays === 'NONE' || schoolDays === 'VACATION') {
+        if (schoolDays === 'NONE' || schoolDays === 'VACATION' || schoolDays === 'КАНИКУЛЫ') {
           isSchoolDay = false; // School break / holidays — all days free!
-        } else if (schoolDays === 'ALL') {
+        } else if (schoolDays === 'ALL' || schoolDays === '7-DAY' || schoolDays === 'EVERYDAY') {
           isSchoolDay = true;
-        } else if (schoolDays === 'MON_SAT') {
+        } else if (schoolDays === 'MON_SAT' || schoolDays === '6-DAY' || schoolDays === '6-ДНЕВКА') {
           isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6; // Mon - Sat
         } else {
-          // MON_FRI default (5-day week)
-          isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5; // Mon - Fri
+          // MON_FRI default (5-day week: Mon - Fri: 1..5)
+          isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
         }
 
-        if (isSchoolDay && (start_time < schoolEnd && end_time > schoolStart)) {
+        const toMinutes = (timeStr: string) => {
+          const [h, m] = (timeStr || '00:00').split(':').map(Number);
+          return (h || 0) * 60 + (m || 0);
+        };
+
+        const reqStartMin = toMinutes(start_time);
+        const reqEndMin = toMinutes(end_time);
+        const schoolStartMin = toMinutes(schoolStart);
+        const schoolEndMin = toMinutes(schoolEnd);
+
+        // Strict Interval: overlaps if reqStartMin < schoolEndMin && reqEndMin > schoolStartMin
+        // For slot 17:00 - 18:00 (reqStartMin = 1020, reqEndMin = 1080) with schoolEnd = 17:00 (1020):
+        // reqStartMin < schoolEndMin (1020 < 1020) is FALSE -> NOT a school hour, booking is allowed!
+        if (isSchoolDay && reqStartMin < schoolEndMin && reqEndMin > schoolStartMin) {
           return res.status(400).json({
             success: false,
-            message: 'В это время (в учебный день) площадка зарезервирована под уроки физкультуры и школьные занятия',
+            message: 'Данное время зарезервировано для школьных занятий',
           });
         }
       }
@@ -305,7 +340,14 @@ export class BookingsController {
   }
 
   /**
-   * Get user's bookings (hosted & joined as guest)
+   * Получение истории и текущих бронирований текущего пользователя.
+   * 
+   * Агрегирует сессии, где пользователь является хостом (создателем)
+   * либо гостем/сокомандником (`BookingGuest`).
+   * Включает антикеширующие заголовки `Cache-Control` для моментальной синхронизации UI.
+   * 
+   * @route GET /api/v1/bookings/my
+   * @access Private (Authenticated User)
    */
   public static async getMyBookings(req: AuthenticatedRequest, res: Response) {
     try {
@@ -315,27 +357,33 @@ export class BookingsController {
 
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
+      const currentUserId = req.user.id;
+      const userPhone = req.user.phone_number;
+      const userIin = req.user.iin;
+
+      // 1. Hosted bookings
       const hostedBookings = await prisma.booking.findMany({
         where: {
-          host_user_id: req.user.id,
+          host_user_id: currentUserId,
           status: { notIn: ['cancelled', 'CANCELLED'] },
         },
         include: {
           ground: true,
-          host_user: { select: { id: true, full_name: true, phone_number: true, avatar_url: true } },
+          host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
           guests: {
             where: { status: 'approved' },
             include: {
-              user: { select: { id: true, full_name: true, phone_number: true, avatar_url: true } },
+              user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
             },
           },
         },
         orderBy: { booking_date: 'desc' },
       });
 
+      // 2. Joined as guest in bookingGuest strictly by user_id
       const joinedGuestSlots = await prisma.bookingGuest.findMany({
         where: {
-          user_id: req.user.id,
+          user_id: currentUserId,
           status: 'approved', // Exclude 'left' or 'cancelled'
           booking: {
             status: { notIn: ['cancelled', 'CANCELLED'] },
@@ -345,10 +393,42 @@ export class BookingsController {
           booking: {
             include: {
               ground: true,
-              host_user: { select: { id: true, full_name: true, phone_number: true, avatar_url: true } },
+              host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
               guests: {
                 where: { status: 'approved' },
-                include: { user: { select: { id: true, full_name: true, phone_number: true, avatar_url: true } } },
+                include: { user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } } },
+              },
+            },
+          },
+        },
+        orderBy: { created_at: 'desc' },
+      });
+
+      // 3. Fallback: approved JoinRequests for this user (user_id first, then phone/IIN)
+      const orJoinConditions: any[] = [{ user_id: currentUserId }];
+      if (userPhone) {
+        orJoinConditions.push({ user_phone: userPhone });
+      }
+      if (userIin) {
+        orJoinConditions.push({ user_iin: userIin });
+      }
+
+      const approvedJoinRequests = await prisma.joinRequest.findMany({
+        where: {
+          status: { in: ['APPROVED', 'approved', 'ACCEPTED', 'accepted'] },
+          OR: orJoinConditions,
+          booking: {
+            status: { notIn: ['cancelled', 'CANCELLED'] },
+          },
+        },
+        include: {
+          booking: {
+            include: {
+              ground: true,
+              host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
+              guests: {
+                where: { status: 'approved' },
+                include: { user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } } },
               },
             },
           },
@@ -362,20 +442,45 @@ export class BookingsController {
         is_participant: false,
         isHost: true,
         is_host: true,
-        participantsCount: 1 + b.guests.length,
+        participantsCount: 1 + (b.guests?.length || 0),
       }));
 
-      const joinedFormatted = joinedGuestSlots
-        .filter((g) => g.booking && g.status === 'approved')
-        .map((g) => ({
-          ...g.booking,
-          isParticipant: true,
-          is_participant: true,
-          isHost: false,
-          is_host: false,
-          guestId: g.id,
-          participantsCount: 1 + g.booking.guests.length,
-        }));
+      const seenJoinedBookingIds = new Set<string>();
+      const joinedFormatted: any[] = [];
+
+      for (const g of joinedGuestSlots) {
+        if (g.booking && g.status === 'approved' && g.booking.host_user_id !== currentUserId) {
+          if (!seenJoinedBookingIds.has(g.booking.id)) {
+            seenJoinedBookingIds.add(g.booking.id);
+            joinedFormatted.push({
+              ...g.booking,
+              isParticipant: true,
+              is_participant: true,
+              isHost: false,
+              is_host: false,
+              guestId: g.id,
+              participantsCount: 1 + (g.booking.guests?.length || 0),
+            });
+          }
+        }
+      }
+
+      for (const jr of approvedJoinRequests) {
+        if (jr.booking && jr.booking.host_user_id !== currentUserId) {
+          if (!seenJoinedBookingIds.has(jr.booking.id)) {
+            seenJoinedBookingIds.add(jr.booking.id);
+            joinedFormatted.push({
+              ...jr.booking,
+              isParticipant: true,
+              is_participant: true,
+              isHost: false,
+              is_host: false,
+              joinRequestId: jr.id,
+              participantsCount: 1 + (jr.booking.guests?.length || 0),
+            });
+          }
+        }
+      }
 
       return res.json({
         success: true,
@@ -390,8 +495,13 @@ export class BookingsController {
   }
 
   /**
-   * GET /api/v1/bookings/my-active
-   * Get list of active ongoing/upcoming bookings for current user (excludes left games)
+   * Получение списка только активных и предстоящих бронирований текущего пользователя.
+   * 
+   * Фильтрует прошедшие, отмененные или сессии, из которых пользователь вышел (`leaveBooking`).
+   * Используется на главном экране и в дашборде игрока для быстрого доступа к открытию дверей (IoT).
+   * 
+   * @route GET /api/v1/bookings/my-active
+   * @access Private (Authenticated User)
    */
   public static async getMyActiveBookings(req: AuthenticatedRequest, res: Response) {
     try {
@@ -400,18 +510,22 @@ export class BookingsController {
       res.setHeader('Expires', '0');
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
+      const currentUserId = req.user.id;
+      const userPhone = req.user.phone_number;
+      const userIin = req.user.iin;
+
       const hostedBookings = await prisma.booking.findMany({
         where: {
-          host_user_id: req.user.id,
+          host_user_id: currentUserId,
           status: 'confirmed',
         },
         include: {
           ground: true,
-          host_user: { select: { id: true, full_name: true, phone_number: true, avatar_url: true } },
+          host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
           guests: {
             where: { status: 'approved' },
             include: {
-              user: { select: { id: true, full_name: true, phone_number: true, avatar_url: true } },
+              user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
             },
           },
         },
@@ -420,7 +534,7 @@ export class BookingsController {
 
       const joinedGuestSlots = await prisma.bookingGuest.findMany({
         where: {
-          user_id: req.user.id,
+          user_id: currentUserId,
           status: 'approved', // Strictly exclude 'left'
           booking: {
             status: 'confirmed',
@@ -430,10 +544,41 @@ export class BookingsController {
           booking: {
             include: {
               ground: true,
-              host_user: { select: { id: true, full_name: true, phone_number: true, avatar_url: true } },
+              host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
               guests: {
                 where: { status: 'approved' },
-                include: { user: { select: { id: true, full_name: true, phone_number: true, avatar_url: true } } },
+                include: { user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } } },
+              },
+            },
+          },
+        },
+        orderBy: { created_at: 'desc' },
+      });
+
+      const orJoinConditions: any[] = [{ user_id: currentUserId }];
+      if (userPhone) {
+        orJoinConditions.push({ user_phone: userPhone });
+      }
+      if (userIin) {
+        orJoinConditions.push({ user_iin: userIin });
+      }
+
+      const approvedJoinRequests = await prisma.joinRequest.findMany({
+        where: {
+          status: { in: ['APPROVED', 'approved', 'ACCEPTED', 'accepted'] },
+          OR: orJoinConditions,
+          booking: {
+            status: 'confirmed',
+          },
+        },
+        include: {
+          booking: {
+            include: {
+              ground: true,
+              host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
+              guests: {
+                where: { status: 'approved' },
+                include: { user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } } },
               },
             },
           },
@@ -447,20 +592,45 @@ export class BookingsController {
         is_participant: false,
         isHost: true,
         is_host: true,
-        participantsCount: 1 + b.guests.length,
+        participantsCount: 1 + (b.guests?.length || 0),
       }));
 
-      const joinedFormatted = joinedGuestSlots
-        .filter((g) => g.booking && g.status === 'approved')
-        .map((g) => ({
-          ...g.booking,
-          isParticipant: true,
-          is_participant: true,
-          isHost: false,
-          is_host: false,
-          guestId: g.id,
-          participantsCount: 1 + g.booking.guests.length,
-        }));
+      const seenJoinedBookingIds = new Set<string>();
+      const joinedFormatted: any[] = [];
+
+      for (const g of joinedGuestSlots) {
+        if (g.booking && g.status === 'approved' && g.booking.host_user_id !== currentUserId) {
+          if (!seenJoinedBookingIds.has(g.booking.id)) {
+            seenJoinedBookingIds.add(g.booking.id);
+            joinedFormatted.push({
+              ...g.booking,
+              isParticipant: true,
+              is_participant: true,
+              isHost: false,
+              is_host: false,
+              guestId: g.id,
+              participantsCount: 1 + (g.booking.guests?.length || 0),
+            });
+          }
+        }
+      }
+
+      for (const jr of approvedJoinRequests) {
+        if (jr.booking && jr.booking.host_user_id !== currentUserId) {
+          if (!seenJoinedBookingIds.has(jr.booking.id)) {
+            seenJoinedBookingIds.add(jr.booking.id);
+            joinedFormatted.push({
+              ...jr.booking,
+              isParticipant: true,
+              is_participant: true,
+              isHost: false,
+              is_host: false,
+              joinRequestId: jr.id,
+              participantsCount: 1 + (jr.booking.guests?.length || 0),
+            });
+          }
+        }
+      }
 
       return res.json({
         success: true,
@@ -473,9 +643,14 @@ export class BookingsController {
   }
 
   /**
-   * Participant leaves/opts-out from a shared booking session
-   * POST /api/v1/bookings/:id/leave
-   * DELETE /api/v1/bookings/:id/participants/me
+   * Выход участника из совместной сессии игры (Opt-out).
+   * 
+   * Меняет статус гостя в `BookingGuest` / `JoinRequest` на 'LEFT'/'REJECTED',
+   * освобождая место в лимите участников для других желающих без отмены всей сессии.
+   * 
+   * @route POST /api/v1/bookings/:id/leave
+   * @route DELETE /api/v1/bookings/:id/participants/me
+   * @access Private (Participant)
    */
   public static async leaveBooking(req: AuthenticatedRequest, res: Response) {
     try {
@@ -504,7 +679,7 @@ export class BookingsController {
         });
       }
 
-      // 1. Remove/delete from bookingGuest
+      // 1. Remove/delete from bookingGuest strictly by user_id
       await prisma.bookingGuest.deleteMany({
         where: {
           booking_id: bookingId,
@@ -512,14 +687,19 @@ export class BookingsController {
         },
       });
 
-      // 2. Mark any JoinRequest as CANCELLED
+      // 2. Mark any JoinRequest as CANCELLED (by user_id first, then iin/phone)
+      const userFilters: any[] = [{ user_id: user.id }];
+      if (user.iin) {
+        userFilters.push({ user_iin: user.iin });
+      }
+      if (user.phone_number) {
+        userFilters.push({ user_phone: user.phone_number });
+      }
+
       await prisma.joinRequest.updateMany({
         where: {
           booking_id: bookingId,
-          OR: [
-            { user_iin: user.iin },
-            { user_phone: user.phone_number },
-          ],
+          OR: userFilters,
         },
         data: {
           status: 'CANCELLED',
@@ -551,9 +731,17 @@ export class BookingsController {
   }
 
   /**
-   * Complete an active booking (Host completes session, Participant leaves session)
-   * POST /api/v1/bookings/:id/complete
-   * POST /api/v1/bookings/:id/finish
+   * Завершение активного бронирования или сеанса игры.
+   * 
+   * Двойная модель поведения:
+   * - Если запрос отправлен Хостом/Админом: переводит всю сессию в статус 'COMPLETED',
+   *   фиксируя фактическое время завершения и освобождая корт.
+   * - Если запрос отправлен Гостем/Участником: помечает выход конкретного игрока ('LEFT'),
+   *   не затрагивая сессию остальных участников.
+   * 
+   * @route POST /api/v1/bookings/:id/complete
+   * @route POST /api/v1/bookings/:id/finish
+   * @access Private (Host or Participant)
    */
   public static async completeBooking(req: AuthenticatedRequest, res: Response) {
     try {
@@ -569,7 +757,7 @@ export class BookingsController {
         return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
       }
 
-      const isHost = booking.host_user_id === req.user.id || req.user.role === 'admin';
+      const isHost = booking.host_user_id === req.user.id || isAdmin(req.user);
 
       if (isHost) {
         // Organizer: Complete the entire booking for everyone and free the slot
@@ -648,7 +836,15 @@ export class BookingsController {
   }
 
   /**
-   * Extend active booking by 1 hour (POST /api/v1/bookings/:id/extend)
+   * Продление активного бронирования на +1 час.
+   * 
+   * Бизнес-правила:
+   * 1. Доступно только создателю бронирования (Хосту) либо администраторам.
+   * 2. Валидирует, что следующий часовой интервал не занят другой бронью, школьным расписанием или мероприятием.
+   * 3. Проверяет непревышение общего графика работы площадки (`operating_schedule`).
+   * 
+   * @route POST /api/v1/bookings/:id/extend
+   * @access Private (Host or Admin)
    */
   public static async extendBooking(req: AuthenticatedRequest, res: Response) {
     try {
@@ -666,7 +862,7 @@ export class BookingsController {
       }
 
       // Check ownership (creator / host only)
-      if (booking.host_user_id !== req.user.id && req.user.role !== 'admin') {
+      if (booking.host_user_id !== req.user.id && !isAdmin(req.user)) {
         return res.status(403).json({
           success: false,
           message: 'Только организатор (создатель) бронирования может продлевать сеанс',
@@ -782,7 +978,13 @@ export class BookingsController {
   }
 
   /**
-   * Generate / get dynamic invitation link token for a booking
+   * Получение персональной инвайт-ссылки на бронирование.
+   * 
+   * Доступно исключительно создателю брони (Хосту). Возвращает токен и относительный URL,
+   * по которому приглашенные друзья могут моментально присоединиться без модерации заявки.
+   * 
+   * @route GET /api/v1/bookings/:id/invite-link
+   * @access Private (Host only)
    */
   public static async getInviteLink(req: AuthenticatedRequest, res: Response) {
     try {
@@ -810,7 +1012,13 @@ export class BookingsController {
   }
 
   /**
-   * Get details of an invitation by token (Scenario 1 view)
+   * Получение информации о бронировании по инвайт-токену (Сценарий 1: карточка приглашения).
+   * 
+   * Общедоступный эндпоинт. Рассчитывает текущую заполненность площадки (Хост + Гости)
+   * и количество оставшихся свободных мест (лимит 15 игроков).
+   * 
+   * @route GET /api/v1/invitations/:token
+   * @access Public
    */
   public static async getInvitationByToken(req: Request, res: Response) {
     try {
@@ -856,8 +1064,13 @@ export class BookingsController {
   }
 
   /**
-   * Accept Pre-invitation Link (Scenario 1: friend joins slot)
-   * Max 15 capacity limit!
+   * Принятие инвайт-приглашения авторизованным пользователем (Сценарий 1: присоединение сокомандника).
+   * 
+   * Проверяет лимит участников (макс. 15), отсутствие активного бана у пользователя
+   * и создает запись `BookingGuest` со статусом 'approved'.
+   * 
+   * @route POST /api/v1/invitations/:token/accept
+   * @access Private (Authenticated User)
    */
   public static async acceptInvitation(req: AuthenticatedRequest, res: Response) {
     try {
@@ -935,9 +1148,14 @@ export class BookingsController {
   }
 
   /**
-   * Spontaneous Guest Check-in via Door Static QR (Scenario 2)
-   * Scans static door QR code token during active session.
-   * Max 15 capacity check!
+   * Спонтанный чекин гостя по статическому QR-коду на двери площадки (Сценарий 2).
+   * 
+   * Срабатывает, когда игрок сканирует QR-код на калитке/двери во время уже идущей игры.
+   * Находит активную в данный момент сессию, проверяет лимит 15 человек и регистрирует игрока
+   * в качестве спонтанного гостя (`is_spontaneous: true`).
+   * 
+   * @route POST /api/v1/bookings/spontaneous-checkin
+   * @access Private (Authenticated User)
    */
   public static async spontaneousQrCheckIn(req: AuthenticatedRequest, res: Response) {
     try {
@@ -1176,9 +1394,21 @@ export class BookingsController {
   }
 
   /**
-   * GET /api/v1/bookings/occupied
-   * GET /api/v1/grounds/:id/slots
-   * Returns all active/confirmed bookings on a ground and date with isOccupied and isMyBooking flags
+   * Получение списка занятых слотов на площадке для календаря и расписания.
+   * 
+   * Тройная модель определения занятости слота:
+   * 1. Пользовательские брони: статусы `confirmed`, `active`, `upcoming`, `pending`.
+   * 2. Школьные часы (Passage Mode): для школьных кортов в учебные дни (`MON_FRI`, `MON_SAT`)
+   *    слоты между `school_hours_start` и `school_hours_end` маркируются как недоступные для аренды.
+   *    В режиме каникул (`VACATION`) корт свободен весь день.
+   * 3. Одобренные мероприятия/турниры (`Event` со статусом `APPROVED`).
+   * 
+   * Опционально принимает `Authorization: Bearer <token>` для разметки флага `isMyBooking`
+   * (является ли текущий пользователь хостом или участником).
+   * 
+   * @route GET /api/v1/bookings/occupied
+   * @route GET /api/v1/grounds/:id/slots
+   * @access Public (Optional Auth)
    */
   public static async getOccupiedSlots(req: Request, res: Response) {
     try {
@@ -1255,15 +1485,22 @@ export class BookingsController {
       });
 
       // Calculate School Schedule parameters
-      const isSchoolCourt = ground ? ground.is_school_court : true;
+      const isSchoolCourt = ground ? (ground.is_school_court !== false || ground.name.toLowerCase().includes('школ')) : true;
       const schoolHoursStart = ground?.school_hours_start || '08:00';
-      const schoolHoursEnd = ground?.school_hours_end || '15:00';
+      const schoolHoursEnd = ground?.school_hours_end || '17:00';
       const schoolDaysMode = ground?.school_days || '5-day';
+
+      const toMinutes = (timeStr: string) => {
+        const [h, m] = (timeStr || '00:00').split(':').map(Number);
+        return (h || 0) * 60 + (m || 0);
+      };
+      const schoolStartMin = toMinutes(schoolHoursStart);
+      const schoolEndMin = toMinutes(schoolHoursEnd);
 
       let isSchoolDay = false;
       if (normalizedDate && isSchoolCourt) {
-        const dateObj = new Date(`${normalizedDate}T00:00:00`);
-        const dayOfWeek = dateObj.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+        const [dY, dM, dD] = normalizedDate.split('-').map(Number);
+        const dayOfWeek = new Date(dY, dM - 1, dD).getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
 
         const sDays = (schoolDaysMode || '').toUpperCase();
         if (sDays === 'NONE' || sDays === 'VACATION' || sDays === 'КАНИКУЛЫ') {
@@ -1273,7 +1510,7 @@ export class BookingsController {
         } else if (sDays === '6-DAY' || sDays === 'MON_SAT' || sDays === '6-ДНЕВКА') {
           isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6; // Mon - Sat
         } else {
-          // '5-day' or 'MON_FRI' (default)
+          // '5-day' or 'MON_FRI' (default: Mon - Fri: 1..5)
           isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5; // Mon - Fri
         }
       }
@@ -1288,8 +1525,8 @@ export class BookingsController {
         const participantsCount = 1 + approvedGuestsCount;
         const isFull = participantsCount >= 15;
 
-        // Check if this booking falls into school hours
-        const isSchoolHour = isSchoolCourt && isSchoolDay && (b.start_time < schoolHoursEnd && b.end_time > schoolHoursStart);
+        // Check if this booking falls into school hours (strictly in minutes)
+        const isSchoolHour = isSchoolCourt && isSchoolDay && (toMinutes(b.start_time) < schoolEndMin && toMinutes(b.end_time) > schoolStartMin);
 
         return {
           id: b.id,
@@ -1347,11 +1584,13 @@ export class BookingsController {
       ];
 
       const computedSlots = STANDARD_SLOTS.map((timeRange, index) => {
-        const [sTime, eTime] = timeRange.split('–').map((t) => t.trim());
-        const isSchoolHour = isSchoolCourt && isSchoolDay && (sTime < schoolHoursEnd && eTime > schoolHoursStart);
+        const [sTime, eTime] = timeRange.split(/[-–—]/).map((t) => t.trim());
+        const sMin = toMinutes(sTime);
+        const eMin = toMinutes(eTime);
+        const isSchoolHour = isSchoolCourt && isSchoolDay && (sMin < schoolEndMin && eMin > schoolStartMin);
 
         const matchingBooking = bookings.find(
-          (b) => sTime < b.end_time && eTime > b.start_time
+          (b) => toMinutes(sTime) < toMinutes(b.end_time) && toMinutes(eTime) > toMinutes(b.start_time)
         );
         const isOccupied = Boolean(matchingBooking);
         const isAvailable = !isSchoolHour && !isOccupied;
@@ -1408,7 +1647,14 @@ export class BookingsController {
   }
 
   /**
-   * Send a request to join an occupied slot (JoinRequest PENDING)
+   * Отправка заявки на присоединение к занятому слоту (Matchmaking: JoinRequest PENDING).
+   * 
+   * Позволяет стороннему игроку запросить участие в открытой игре.
+   * Проверяет вместимость слота (<15), отсутствие активных банов у заявителя
+   * и отсутствие пересекающихся броней на это же время.
+   * 
+   * @route POST /api/v1/bookings/:id/join
+   * @access Private (Authenticated User)
    */
   public static async requestJoinSlot(req: AuthenticatedRequest, res: Response) {
     try {
@@ -1434,27 +1680,31 @@ export class BookingsController {
         return res.status(400).json({ success: false, message: 'Вы являетесь хозяином этого слота' });
       }
 
-      const applicantIin = user_iin || req.user.iin;
-      let applicantName = user_name || req.user?.full_name;
-      const applicantPhone = user_phone || req.user?.phone_number;
+      const applicantIin = user_iin || req.user?.iin || null;
+      let applicantName = user_name || req.user?.full_name || '';
+      const applicantPhone = user_phone || req.user?.phone_number || null;
 
-      // Ensure valid name: if missing or containing '?', look up authentic User record by IIN/phone
+      // Ensure valid name: if missing or containing '?', look up authentic User record
       if (!applicantName || applicantName.includes('?')) {
-        const foundUser = await prisma.user.findFirst({
-          where: {
-            OR: [
-              { iin: applicantIin },
-              { phone_number: applicantPhone },
-            ],
-          },
-        });
-        if (foundUser && foundUser.full_name) {
-          applicantName = foundUser.full_name;
+        const userOrConditions: any[] = [];
+        if (req.user?.id) userOrConditions.push({ id: req.user.id });
+        if (applicantIin) userOrConditions.push({ iin: applicantIin });
+        if (applicantPhone) userOrConditions.push({ phone_number: applicantPhone });
+
+        if (userOrConditions.length > 0) {
+          const foundUser = await prisma.user.findFirst({
+            where: {
+              OR: userOrConditions,
+            },
+          });
+          if (foundUser && foundUser.full_name) {
+            applicantName = foundUser.full_name;
+          }
         }
       }
 
       if (!applicantName || applicantName.includes('?')) {
-        applicantName = 'Участник';
+        applicantName = req.user?.full_name || req.user?.email || 'Участник';
       }
 
       // Check capacity limit (1 Host + up to 14 guests = 15 total)
@@ -1472,14 +1722,19 @@ export class BookingsController {
         return res.status(400).json({ success: false, message: 'Вы уже являетесь участником этой игры' });
       }
 
-      // Check existing join requests for this user on this booking
+      // Check existing join requests for this user on this booking (by user_id first, then iin/phone)
+      const orConditions: any[] = [{ user_id: req.user.id }];
+      if (applicantIin) {
+        orConditions.push({ user_iin: applicantIin });
+      }
+      if (applicantPhone) {
+        orConditions.push({ user_phone: applicantPhone });
+      }
+
       const existingRequests = await prisma.joinRequest.findMany({
         where: {
           booking_id: booking.id,
-          OR: [
-            { user_iin: applicantIin },
-            { user_phone: applicantPhone },
-          ],
+          OR: orConditions,
         },
         orderBy: { created_at: 'desc' },
       });
@@ -1530,6 +1785,7 @@ export class BookingsController {
         joinRequest = await prisma.joinRequest.update({
           where: { id: existingRequest.id },
           data: {
+            user_id: req.user.id,
             status: initialStatus,
             user_name: applicantName,
             user_phone: applicantPhone,
@@ -1541,6 +1797,7 @@ export class BookingsController {
         joinRequest = await prisma.joinRequest.create({
           data: {
             booking_id: booking.id,
+            user_id: req.user.id,
             user_iin: applicantIin,
             user_name: applicantName,
             user_phone: applicantPhone,
@@ -1633,7 +1890,7 @@ export class BookingsController {
         return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
       }
 
-      if (booking.host_user_id !== req.user.id && req.user.role !== 'admin') {
+      if (booking.host_user_id !== req.user.id && !isAdmin(req.user)) {
         return res.status(403).json({ success: false, message: 'Только хозяин слота может изменять настройки поиска игроков' });
       }
 
@@ -1714,7 +1971,7 @@ export class BookingsController {
         return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
       }
 
-      if (booking.host_user_id !== req.user.id && req.user.role !== 'admin') {
+      if (booking.host_user_id !== req.user.id && !isAdmin(req.user)) {
         return res.status(403).json({ success: false, message: 'У вас нет прав для просмотра заявок этого слота' });
       }
 
@@ -2009,21 +2266,27 @@ export class BookingsController {
     try {
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
+      const currentUserId = req.user.id;
       const userIin = req.user.iin;
       const userPhone = req.user.phone_number;
 
+      const orConditions: any[] = [{ user_id: currentUserId }];
+      if (userIin) {
+        orConditions.push({ user_iin: userIin });
+      }
+      if (userPhone) {
+        orConditions.push({ user_phone: userPhone });
+      }
+
       const requests = await prisma.joinRequest.findMany({
         where: {
-          OR: [
-            { user_iin: userIin },
-            { user_phone: userPhone },
-          ],
+          OR: orConditions,
         },
         include: {
           booking: {
             include: {
               ground: true,
-              host_user: { select: { id: true, full_name: true, phone_number: true } },
+              host_user: { select: { id: true, full_name: true, phone_number: true, email: true } },
               guests: true,
             },
           },
@@ -2074,17 +2337,26 @@ export class BookingsController {
   }
 
   /**
-   * Host approves (APPROVED) or rejects (REJECTED) a join request
+   * Рассмотрение заявки на присоединение к игре хостом (Одобрить/Отклонить).
+   * 
+   * При статусе 'APPROVED':
+   * - Создается/обновляется запись `BookingGuest` со статусом 'approved'.
+   * - Заявитель получает доступ к сеансу и коду замка двери.
+   * При статусе 'REJECTED':
+   * - Заявка переводится в статус отклоненной, место остается свободным.
+   * 
+   * @route POST /api/v1/join-requests/:requestId/respond
+   * @access Private (Host only)
    */
   public static async respondJoinRequest(req: AuthenticatedRequest, res: Response) {
     try {
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
-      const requestId = req.params.requestId || req.params.id;
+      const { requestId } = req.params;
       const { status } = req.body; // 'APPROVED' | 'REJECTED'
 
-      if (!status || !['APPROVED', 'REJECTED'].includes(status)) {
-        return res.status(400).json({ success: false, message: 'Укажите статус: APPROVED или REJECTED' });
+      if (!['APPROVED', 'REJECTED', 'approved', 'rejected'].includes(status)) {
+        return res.status(400).json({ success: false, message: 'Некорректный статус ответа' });
       }
 
       const joinRequest = await prisma.joinRequest.findUnique({
@@ -2110,7 +2382,7 @@ export class BookingsController {
         });
       }
 
-      if (joinRequest.booking.host_user_id !== req.user.id && req.user.role !== 'admin') {
+      if (joinRequest.booking.host_user_id !== req.user.id && !isAdmin(req.user)) {
         return res.status(403).json({ success: false, message: 'Только хозяин слота может принимать или отклонять заявки' });
       }
 
@@ -2123,14 +2395,16 @@ export class BookingsController {
             message: 'Все места заняты (максимум 15 человек)',
           });
         }
-        const candidateUser = await prisma.user.findFirst({
+        const candidateOrConditions: any[] = [];
+        if (joinRequest.user_id) candidateOrConditions.push({ id: joinRequest.user_id });
+        if (joinRequest.user_iin) candidateOrConditions.push({ iin: joinRequest.user_iin });
+        if (joinRequest.user_phone) candidateOrConditions.push({ phone_number: joinRequest.user_phone });
+
+        const candidateUser = candidateOrConditions.length > 0 ? await prisma.user.findFirst({
           where: {
-            OR: [
-              { iin: joinRequest.user_iin },
-              { phone_number: joinRequest.user_phone },
-            ],
+            OR: candidateOrConditions,
           },
-        });
+        }) : null;
 
         if (candidateUser) {
           const hasOverlap = await BookingsController.checkUserHasOverlap(
@@ -2155,23 +2429,27 @@ export class BookingsController {
         data: { status },
       });
 
-      // Find applicant user
-      const applicantUser = await prisma.user.findFirst({
+      // Find applicant user (by user_id first, then iin/phone)
+      const applicantOrConditions: any[] = [];
+      if (joinRequest.user_id) applicantOrConditions.push({ id: joinRequest.user_id });
+      if (joinRequest.user_iin) applicantOrConditions.push({ iin: joinRequest.user_iin });
+      if (joinRequest.user_phone) applicantOrConditions.push({ phone_number: joinRequest.user_phone });
+
+      const applicantUser = applicantOrConditions.length > 0 ? await prisma.user.findFirst({
         where: {
-          OR: [
-            { iin: joinRequest.user_iin },
-            { phone_number: joinRequest.user_phone },
-          ],
+          OR: applicantOrConditions,
         },
-      });
+      }) : null;
+
+      const applicantUserId = applicantUser ? applicantUser.id : joinRequest.user_id;
 
       // If approved, automatically add or reactivate applicant as an approved guest in BookingGuest
-      if (status === 'APPROVED' && applicantUser) {
+      if (status === 'APPROVED' && applicantUserId) {
         const existingGuest = await prisma.bookingGuest.findUnique({
           where: {
             booking_id_user_id: {
               booking_id: joinRequest.booking_id,
-              user_id: applicantUser.id,
+              user_id: applicantUserId,
             },
           },
         });
@@ -2188,7 +2466,7 @@ export class BookingsController {
           await prisma.bookingGuest.create({
             data: {
               booking_id: joinRequest.booking_id,
-              user_id: applicantUser.id,
+              user_id: applicantUserId,
               type: 'invited',
               status: 'approved',
               checked_in_at: new Date(),
@@ -2220,7 +2498,14 @@ export class BookingsController {
   }
 
   /**
-   * Host cancels a booking slot (status: 'CANCELLED')
+   * Отмена бронирования создателем (Хостом) или Администратором.
+   * 
+   * Переводит бронь в статус 'CANCELLED', освобождая слот на площадке в календаре.
+   * Ограничение прав: доступно только автору бронирования или пользователям с ролью Admin.
+   * 
+   * @route POST /api/v1/bookings/:id/cancel
+   * @route DELETE /api/v1/bookings/:id
+   * @access Private (Host or Admin)
    */
   public static async cancelBooking(req: AuthenticatedRequest, res: Response) {
     try {
@@ -2237,7 +2522,7 @@ export class BookingsController {
         return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
       }
 
-      if (booking.host_user_id !== req.user.id && req.user.role !== 'admin') {
+      if (booking.host_user_id !== req.user.id && !isAdmin(req.user)) {
         return res.status(403).json({
           success: false,
           message: 'Только хозяин бронирования может отменить этот слот',
@@ -2282,6 +2567,40 @@ export class BookingsController {
         },
       });
 
+      // 4. Cancel any pickup lobby associated with this booking and notify participants
+      const linkedLobbies = await prisma.pickupLobby.findMany({
+        where: { bookingId: id },
+        include: { participants: true },
+      });
+
+      if (linkedLobbies.length > 0) {
+        await prisma.pickupLobby.updateMany({
+          where: {
+            bookingId: id,
+            status: { in: ['OPEN', 'FULL', 'IN_PROGRESS'] },
+          },
+          data: {
+            status: 'CANCELLED',
+          },
+        });
+
+        for (const lobby of linkedLobbies) {
+          const approvedUserIds = lobby.participants
+            .filter((p) => p.status === 'APPROVED' && p.userId !== req.user!.id)
+            .map((p) => p.userId);
+
+          if (approvedUserIds.length > 0) {
+            await InAppNotificationService.broadcastNotification({
+              userIds: approvedUserIds,
+              type: 'REQUEST_REJECTED',
+              title: 'Сбор отменен',
+              message: `Бронирование площадки для сбора «${lobby.title}» было отменено организатором.`,
+              lobbyId: lobby.id,
+            });
+          }
+        }
+      }
+
       return res.json({
         success: true,
         message: 'Бронирование успешно отменено. Доступ к замку аннулирован, а слот освобожден.',
@@ -2310,7 +2629,7 @@ export class BookingsController {
         return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
       }
 
-      if (booking.host_user_id !== req.user.id && req.user.role !== 'admin') {
+      if (booking.host_user_id !== req.user.id && !isAdmin(req.user)) {
         return res.status(403).json({
           success: false,
           message: 'Только хозяин бронирования может удалять участников',
@@ -2332,23 +2651,21 @@ export class BookingsController {
       });
 
       // Revoke any corresponding JoinRequest for that user on this booking
-      if (bookingGuest.user) {
-        const userFilters: any[] = [];
-        if (bookingGuest.user.iin) {
+      if (bookingGuest.user_id) {
+        const userFilters: any[] = [{ user_id: bookingGuest.user_id }];
+        if (bookingGuest.user?.iin) {
           userFilters.push({ user_iin: bookingGuest.user.iin });
         }
-        if (bookingGuest.user.phone_number) {
+        if (bookingGuest.user?.phone_number) {
           userFilters.push({ user_phone: bookingGuest.user.phone_number });
         }
-        if (userFilters.length > 0) {
-          await prisma.joinRequest.updateMany({
-            where: {
-              booking_id: bookingId,
-              OR: userFilters,
-            },
-            data: { status: 'REMOVED' },
-          });
-        }
+        await prisma.joinRequest.updateMany({
+          where: {
+            booking_id: bookingId,
+            OR: userFilters,
+          },
+          data: { status: 'REMOVED' },
+        });
       }
 
       return res.json({
@@ -2362,7 +2679,18 @@ export class BookingsController {
   }
 
   /**
-   * Helper method for No-Show Auto-Ban Engine (Background Cron Worker)
+   * Фоновый воркер фиксации неявок и автобана (No-Show Auto-Ban Engine).
+   * 
+   * Бизнес-логика:
+   * 1. Находит подтвержденные брони текущего дня, где дверь не открывалась (`is_door_opened === false`).
+   * 2. Вычисляет льготный период явки (10 минут) от наиболее позднего момента:
+   *    начала слота либо фактического времени создания брони (для броней "на сейчас").
+   * 3. При истечении 10 минут:
+   *    - Переводит бронь в статус 'cancelled_no_show', освобождая площадку.
+   *    - Применяет "Admin Immunity": если хост имеет роль Admin, штрафной бан пропускается.
+   *    - Для обычных пользователей накладывает 24-часовой бан (`banned_until`) с записью в `UserBan`.
+   * 
+   * @returns Количество обработанных и отмененных броней с неявкой
    */
   public static async processNoShowAutoBans() {
     const now = new Date();
@@ -2401,9 +2729,10 @@ export class BookingsController {
         });
 
         // Admin Immunity Check
-        const isAdmin = b.host_user.role === 'admin' || b.host_user.role === 'superadmin';
+        const hostRoles = (b.host_user as any).roles || [b.host_user.role];
+        const isAdminHost = hostRoles.some((r: string) => r && (r.toLowerCase() === 'admin' || r.toLowerCase() === 'superadmin'));
 
-        if (!isAdmin) {
+        if (!isAdminHost) {
           await prisma.user.update({
             where: { id: b.host_user_id },
             data: {
@@ -2436,9 +2765,10 @@ export class BookingsController {
   }
 
   /**
-   * 10-Minute No-Show Auto-Ban Engine
-   * Finds confirmed bookings past 10 minutes from start_time where is_door_opened === false.
-   * Cancels booking (status = 'cancelled_no_show') and bans host user for 24 hours.
+   * HTTP-триггер для ручного вызова или внешнего cron-монитора проверки неявок.
+   * 
+   * @route GET /api/v1/bookings/check-noshows
+   * @access Public / System Cron
    */
   public static async checkNoShows(req: Request, res: Response) {
     try {

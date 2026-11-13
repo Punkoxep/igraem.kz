@@ -2,6 +2,7 @@ import { ENV } from '../config/env';
 
 export interface TTLockUnlockResponse {
   success: boolean;
+  simulated?: boolean;
   mode: 'online_cloud' | 'offline_passcode' | 'offline_ekey';
   message: string;
   offlinePasscode?: string;
@@ -23,19 +24,37 @@ export class TTLockService {
   private static tokenFetchPromise: Promise<string | null> | null = null;
 
   /**
-   * Fetch or return cached OAuth2 Access Token from TTLock Cloud API.
-   * Caches token in-memory for its entire validity period (minus 5 mins safety margin).
-   * Deduplicates concurrent token requests to prevent quota burn.
+   * Получение или возврат кэшированного OAuth2 Access Token от TTLock Cloud API.
+   * 
+   * Архитектурные особенности:
+   * 1. Кэширование в памяти с защитным буфером в 5 минут до истечения срока (`expires_in`).
+   * 2. Дедупликация конкурентных запросов (`tokenFetchPromise`): при одновременных вызовах
+   *    выполняется ровно один сетевой запрос, предотвращая исчерпание лимитов квоты API.
+   * 3. Отказоустойчивый перебор региональных эндпоинтов (глобальный `api.ttlock.com`,
+   *    европейский `euapi.ttlock.com`, китайский `cnapi.ttlock.com`).
+   * 
+   * @param forceRefresh - Принудительно инвалидировать кэш и запросить свежий токен
+   * @returns OAuth2 access token или null при сетевой недоступности
    */
-  public static async getAccessToken(): Promise<string | null> {
+  public static async getAccessToken(forceRefresh: boolean = false): Promise<string | null> {
     if (ENV.TTLOCK_MOCK) {
       console.log(`[TTLockService] TTLOCK_MOCK is true. Returning MOCK_ACCESS_TOKEN.`);
       return 'MOCK_ACCESS_TOKEN';
     }
 
+    if (forceRefresh) {
+      this.cachedAccessToken = null;
+      this.tokenExpiresAt = 0;
+    }
+
+    // If static token provided in ENV and not forced refresh, use it
+    if (!forceRefresh && ENV.TTLOCK_ACCESS_TOKEN && !this.cachedAccessToken) {
+      this.cachedAccessToken = ENV.TTLOCK_ACCESS_TOKEN;
+    }
+
     // Return cached token if valid for at least another 5 minutes (300 000 ms)
-    if (this.cachedAccessToken && Date.now() < this.tokenExpiresAt - 300000) {
-      console.log(`[TTLockService] Using cached OAuth access token (valid until ${new Date(this.tokenExpiresAt).toISOString()}).`);
+    if (!forceRefresh && this.cachedAccessToken && (this.tokenExpiresAt === 0 || Date.now() < this.tokenExpiresAt - 300000)) {
+      console.log(`[TTLockService] Using cached OAuth access token.`);
       return this.cachedAccessToken;
     }
 
@@ -109,15 +128,38 @@ export class TTLockService {
   }
 
   /**
-   * Remote unlock attempt via TTLock Cloud API.
-   * Executed EXCLUSIVELY upon explicit user unlock action.
-   * If gateway is offline or network fails, automatically triggers offline fallback mode (passcode/eKey).
+   * Дистанционное открытие замка площадки через TTLock Cloud API.
+   * 
+   * Архитектура доступа:
+   * 1. Запуск происходит ИСКЛЮЧИТЕЛЬНО по явному действию авторизованного пользователя
+   *    (нажатие кнопки открытия в активной брони при нахождении в геозоне).
+   * 2. Выполняет запрос к шлюзу Wi-Fi/5G (`/v3/lock/unlock`).
+   * 3. При недоступности шлюза (`isGatewayOnline === false`), сетевой ошибке или сбое TTLock API
+   *    автоматически активирует резервный автономный режим (`offline_passcode`), возвращая
+   *    пользователю клавиатурный PIN-код или Bluetooth eKey без блокировки доступа.
+   * 
+   * @param lockId - Идентификатор замка TTLock
+   * @param isGatewayOnline - Текущий онлайн-статус Wi-Fi шлюза площадки
+   * @returns Результат открытия с указанием режима ('online_cloud' | 'offline_passcode')
    */
   public static async unlockLock(
     lockId: string,
-    isGatewayOnline: boolean = true
+    isGatewayOnline: boolean = true,
+    userEmail?: string | null
   ): Promise<TTLockUnlockResponse> {
     const effectiveLockId = (lockId && !lockId.includes('ВАШ')) ? lockId : '34275770';
+
+    // QA Test Safety Fuse: Never send real hardware HTTP commands for QA test accounts
+    if (userEmail && userEmail.toLowerCase().startsWith('qa_test_')) {
+      console.log(`[TTLockService] QA Test Safety Fuse engaged for ${userEmail}. Real hardware request simulated.`);
+      return {
+        success: true,
+        simulated: true,
+        mode: 'online_cloud',
+        message: 'Замок успешно разблокирован (Симуляция для QA-тестов)',
+        rawResponse: { errcode: 0, errmsg: 'QA Test Simulated Success', lockId: effectiveLockId },
+      };
+    }
 
     console.log(`[TTLockService] Attempting unlock for lockId: ${effectiveLockId}, Gateway Online: ${isGatewayOnline}, TTLOCK_MOCK: ${ENV.TTLOCK_MOCK}`);
 
@@ -196,8 +238,15 @@ export class TTLockService {
   }
 
   /**
-   * Generates Offline Backup credentials (Keyboard PIN passcode & Bluetooth eKey)
-   * when Wi-Fi gateway connection fails.
+   * Алгоритмическая генерация резервных автономных учетных данных (Keyboard PIN & Bluetooth eKey).
+   * 
+   * Срабатывает при сбоях связи со шлюзом Wi-Fi. Формирует 6-значный одноразовый PIN-код,
+   * детерминированно привязанный к сиду `lockId` и текущему 30-минутному временному окну (`timeFactor`),
+   * что позволяет пользователю вручную ввести пароль на цифровой клавиатуре замка.
+   * 
+   * @param lockId - Идентификатор замка
+   * @param reason - Причина активации резервного режима (сбой шлюза, тайм-аут API)
+   * @returns Ответ с временным PIN-кодом и eKey
    */
   private static generateOfflineFallback(lockId: string, reason: string): TTLockUnlockResponse {
     const pinSeed = parseInt(lockId.replace(/\D/g, '').substring(0, 4) || '1234', 10);
@@ -216,7 +265,10 @@ export class TTLockService {
   }
 
   /**
-   * Returns cached Gateway List without polling external TTLock API.
+   * Получение списка зарегистрированных Wi-Fi/G2 шлюзов.
+   * 
+   * Предоставляет данные из локальной БД/кэша, предотвращая фоновый поллинг внешнего API TTLock
+   * для исключения блокировок по квоте запросов.
    */
   public static async getGatewayList(): Promise<{ success: boolean; list: any[]; rawResponse?: any; error?: string }> {
     return {
@@ -229,7 +281,10 @@ export class TTLockService {
   }
 
   /**
-   * Checks Gateway Status using cached/local DB data without polling external TTLock API.
+   * Проверка текущего статуса шлюза без выполнения внешнего сетевого запроса к TTLock.
+   * 
+   * @param gatewayId - ID шлюза
+   * @param currentDbStatus - Статус шлюза, зафиксированный в БД
    */
   public static async checkGatewayStatus(gatewayId: string, currentDbStatus: string): Promise<GatewayStatusResult> {
     return {
@@ -241,8 +296,9 @@ export class TTLockService {
   }
 
   /**
-   * Get Lock Status details (battery, state, connectivity).
-   * Returns cached/default status instantly to preserve TTLock API quota.
+   * Получение параметров состояния замка (уровень заряда батареи, статус запирания, шлюз).
+   * 
+   * @param lockId - Идентификатор замка (по умолчанию '34275770')
    */
   public static async getLockStatus(lockId: string = '34275770'): Promise<{
     lockId: number | string;

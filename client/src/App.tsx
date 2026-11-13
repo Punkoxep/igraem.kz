@@ -1,4 +1,9 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+/**
+ * @file App.tsx
+ * @description Корневой компонент клиентского приложения Igraem.kz: карта, фильтрация площадок, бронирование, профиль и турниры.
+ */
+
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { AuthScreen } from './components/AuthScreen';
 import { Header } from './components/Header';
 import { MapView } from './components/MapView';
@@ -18,11 +23,17 @@ import { BannedUserScreen } from './components/BannedUserScreen';
 import { ResetPasswordScreen } from './components/ResetPasswordScreen';
 import { BookingBlockedModal } from './components/BookingBlockedModal';
 
-import { CityName, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests } from './types';
+import { CityName, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, InAppNotification } from './types';
 import { INITIAL_VENUES } from './data/venuesData';
 import { Language } from './i18n/translations';
-import { api, UserProfile } from './services/api';
-import { CheckCircle2, AlertCircle, Info } from 'lucide-react';
+import { api, UserProfile, SportEvent } from './services/api';
+import { isFeatureEnabled } from './config/features';
+import { EventDetailModal } from './components/events/EventDetailModal';
+import { AdminEventsModal } from './components/events/AdminEventsModal';
+import { CreateLobbyModal } from './components/lobbies/CreateLobbyModal';
+import { LobbyDetailModal } from './components/lobbies/LobbyDetailModal';
+import { GameInviteModal } from './components/lobbies/GameInviteModal';
+import { CheckCircle2, AlertCircle, Info, Users, Bell, X, ChevronRight } from 'lucide-react';
 
 export const App: React.FC = () => {
   // Auth state
@@ -36,8 +47,16 @@ export const App: React.FC = () => {
     blockedUntil?: string | null;
   }>({ isOpen: false });
 
-  // Global Auth Modal State & Pending Booking Session
-  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  // Global Auth Modal State & Pending Booking Session (auto-opens on first visit if not authenticated)
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const token = api.getToken();
+      const urlParams = new URLSearchParams(window.location.search);
+      const isReset = urlParams.has('token') || window.location.pathname.includes('reset-password');
+      return !token && !isReset;
+    }
+    return false;
+  });
   const [pendingBooking, setPendingBooking] = useState<{
     venue: Venue;
     dateStr: string;
@@ -125,6 +144,10 @@ export const App: React.FC = () => {
   // Filters - Football active by default
   const [selectedSport, setSelectedSport] = useState<SportType>('football');
   const [selectedDate, setSelectedDate] = useState<string>('Сегодня');
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
   const [selectedTimeSlots, setSelectedTimeSlots] = useState<string[]>([]);
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
 
@@ -139,6 +162,254 @@ export const App: React.FC = () => {
 
   // Browser GPS Geolocation state
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
+
+  // Event URL and modal states
+  const [urlEventId, setUrlEventId] = useState<string | null>(null);
+  const [urlInviteCode, setUrlInviteCode] = useState<string | null>(null);
+  const [isUrlEventModalOpen, setIsUrlEventModalOpen] = useState<boolean>(false);
+  const [isAdminEventsUrlModalOpen, setIsAdminEventsUrlModalOpen] = useState<boolean>(false);
+
+  // Approved events on selectedDate for map badges
+  const [approvedEventsToday, setApprovedEventsToday] = useState<SportEvent[]>([]);
+
+  const fetchApprovedEvents = useCallback(async () => {
+    try {
+      const res = await api.getApprovedEvents(selectedDateStr);
+      if (res.success && Array.isArray(res.data)) {
+        setApprovedEventsToday(res.data);
+      } else {
+        setApprovedEventsToday([]);
+      }
+    } catch (err) {
+      console.warn('[App] Error fetching approved events:', err);
+      setApprovedEventsToday([]);
+    }
+  }, [selectedDateStr]);
+
+  useEffect(() => {
+    fetchApprovedEvents();
+  }, [fetchApprovedEvents]);
+
+  const tournamentVenueIds = useMemo(() => {
+    const showEvents = isFeatureEnabled('events_tournaments', userProfile);
+    if (!showEvents) return new Set<string>();
+    return new Set(approvedEventsToday.map((e) => e.ground_id));
+  }, [approvedEventsToday, userProfile]);
+
+  // Matchmaking / Pickup Lobbies state
+  const [lobbies, setLobbies] = useState<PickupLobby[]>([]);
+  const [selectedLobbyId, setSelectedLobbyId] = useState<string | null>(null);
+  const [isLobbyDetailModalOpen, setIsLobbyDetailModalOpen] = useState(false);
+  const [isCreateLobbyModalOpen, setIsCreateLobbyModalOpen] = useState(false);
+  const [createLobbyVenue, setCreateLobbyVenue] = useState<Venue | null>(null);
+  const [customPickedPoint, setCustomPickedPoint] = useState<{ lat: number; lng: number; address?: string } | null>(null);
+  const [isPickingMapPoint, setIsPickingMapPoint] = useState(false);
+  const [urlInviteCodeModal, setUrlInviteCodeModal] = useState<string | null>(null);
+
+  const fetchLobbies = useCallback(async () => {
+    try {
+      const res = await api.getLobbies({
+        sportType: selectedSport === 'all' ? undefined : selectedSport,
+        date: selectedDateStr,
+      });
+      if (res.success && Array.isArray(res.data)) {
+        setLobbies(res.data);
+      } else {
+        setLobbies([]);
+      }
+    } catch (err) {
+      console.warn('[App] Error fetching lobbies:', err);
+      setLobbies([]);
+    }
+  }, [selectedSport, selectedDateStr]);
+
+  useEffect(() => {
+    fetchLobbies();
+    const interval = setInterval(fetchLobbies, 8000);
+    return () => clearInterval(interval);
+  }, [fetchLobbies]);
+
+  // Web Notification permission helper
+  const requestNotificationPermission = useCallback(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        Notification.requestPermission().catch((err) => {
+          console.warn('[App] Notification permission request error:', err);
+        });
+      }
+    }
+  }, []);
+
+  // Realtime Notifications state (Polling + Web Notification API)
+  const [realtimeNotification, setRealtimeNotification] = useState<InAppNotification | null>(null);
+  const knownNotificationIdsRef = useRef<Set<string>>(new Set());
+  const isInitialNotificationFetchRef = useRef<boolean>(true);
+  const notificationToastTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      knownNotificationIdsRef.current.clear();
+      isInitialNotificationFetchRef.current = true;
+      setRealtimeNotification(null);
+      return;
+    }
+
+    const pollNotifications = async () => {
+      try {
+        const res = await api.getNotifications(1, 10);
+        if (res.success && Array.isArray(res.data)) {
+          const list: InAppNotification[] = res.data;
+
+          if (isInitialNotificationFetchRef.current) {
+            // При первом старте сессии сохраняем текущие ID в Set, чтобы не спамить историческими тостами
+            list.forEach((n) => knownNotificationIdsRef.current.add(n.id));
+            isInitialNotificationFetchRef.current = false;
+            return;
+          }
+
+          // Находим новые непрочитанные уведомления
+          const newUnread = list.filter(
+            (n) => !n.isRead && !knownNotificationIdsRef.current.has(n.id)
+          );
+
+          // Обновляем известный набор ID
+          list.forEach((n) => knownNotificationIdsRef.current.add(n.id));
+
+          if (newUnread.length > 0) {
+            const latest = newUnread[0];
+            setRealtimeNotification(latest);
+
+            if (notificationToastTimerRef.current) {
+              clearTimeout(notificationToastTimerRef.current);
+            }
+            notificationToastTimerRef.current = setTimeout(() => {
+              setRealtimeNotification(null);
+            }, 6000);
+
+            // Браузерный Web Notification API (активен даже если вкладка свернута)
+            if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+              try {
+                const push = new Notification(latest.title, {
+                  body: latest.message,
+                  icon: '/favicon.ico',
+                  tag: latest.id,
+                });
+                push.onclick = () => {
+                  window.focus();
+                  if (latest.lobbyId) {
+                    setSelectedLobbyId(latest.lobbyId);
+                    setIsLobbyDetailModalOpen(true);
+                  }
+                  push.close();
+                };
+              } catch (pushErr) {
+                console.warn('[App] Web Notification trigger error:', pushErr);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        // Фоновый опрос: сетевые сбои не нарушают UI
+      }
+    };
+
+    pollNotifications();
+    const interval = setInterval(pollNotifications, 8000);
+
+    return () => {
+      clearInterval(interval);
+      if (notificationToastTimerRef.current) {
+        clearTimeout(notificationToastTimerRef.current);
+      }
+    };
+  }, [isAuthenticated]);
+
+  // Direct Event URL check (/events/:id, /events/:id/join, /admin/events)
+  useEffect(() => {
+    const checkEventUrls = () => {
+      if (typeof window === 'undefined') return;
+      const path = window.location.pathname;
+      const params = new URLSearchParams(window.location.search);
+
+      // Matchmaking direct links (/game/invite/:code, /lobbies/invite/:code, /game/:id, /lobbies/:id)
+      const inviteMatch = path.match(/^\/(?:game|lobbies)\/invite\/([a-zA-Z0-9_-]+)/);
+      if (inviteMatch) {
+        setUrlInviteCodeModal(inviteMatch[1]);
+        return;
+      }
+
+      const lobbyMatch = path.match(/^\/(?:game|lobbies)\/([a-zA-Z0-9_-]+)/);
+      if (lobbyMatch && lobbyMatch[1] !== 'invite') {
+        setSelectedLobbyId(lobbyMatch[1]);
+        setIsLobbyDetailModalOpen(true);
+        return;
+      }
+
+      const eventMatch = path.match(/^\/events\/([a-zA-Z0-9_-]+)(\/join)?/);
+      if (eventMatch) {
+        const id = eventMatch[1];
+        const code = params.get('code');
+        setUrlEventId(id);
+        setUrlInviteCode(code);
+        setIsUrlEventModalOpen(true);
+        return;
+      }
+
+      if (path === '/admin' || path === '/dashboard' || path === '/test-dashboard') {
+        const token = api.getToken();
+        if (!token) {
+          window.location.replace('/');
+          return;
+        }
+        if (userProfile) {
+          const userRoles: string[] = Array.isArray(userProfile.roles)
+            ? userProfile.roles.map((r: string) => r.toLowerCase())
+            : [(userProfile.role || '').toLowerCase()];
+          const isAdmin = userRoles.includes('admin') || userRoles.includes('superadmin');
+          if (!isAdmin) {
+            showToast('Доступ запрещен: требуются права администратора', 'error');
+            window.location.replace('/');
+            return;
+          }
+        }
+        return;
+      }
+
+      if (path === '/admin/events') {
+        if (!userProfile) return;
+        const userRoles: string[] = Array.isArray(userProfile.roles)
+          ? userProfile.roles.map((r: string) => r.toLowerCase())
+          : [(userProfile.role || '').toLowerCase()];
+        const isAdmin = userRoles.includes('admin') || userRoles.includes('superadmin');
+        const isTester = userRoles.includes('tester');
+        if (isAdmin || isTester) {
+          setIsAdminEventsUrlModalOpen(true);
+        } else {
+          setIsAdminEventsUrlModalOpen(false);
+          showToast('Доступ к разделу «Организация мероприятий» закрыт: требуются права администратора или тестировщика', 'error');
+          window.history.replaceState({}, '', '/');
+        }
+        return;
+      }
+    };
+
+    checkEventUrls();
+    window.addEventListener('popstate', checkEventUrls);
+    return () => window.removeEventListener('popstate', checkEventUrls);
+  }, [userProfile]);
+
+  // Auto-join event when authenticated user enters with invite code
+  useEffect(() => {
+    if (isAuthenticated && urlEventId && urlInviteCode) {
+      api.joinEventByCode(urlEventId, urlInviteCode).then((res) => {
+        if (res.success) {
+          showToast('Вы успешно присоединились к турниру!', 'success');
+        }
+      }).catch((err) => {
+        console.warn('[App] Auto-join invite error:', err);
+      });
+    }
+  }, [isAuthenticated, urlEventId, urlInviteCode]);
 
   // Requests state (clean empty array by default, loaded from API)
   const [myRequests, setMyRequests] = useState<MyRequestItem[]>([]);
@@ -186,16 +457,17 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Direct URL check on mount for guest
+  // Direct URL check & Auto-open auth modal on mount for unauthenticated users
   useEffect(() => {
     const token = api.getToken();
     if (!token && typeof window !== 'undefined') {
-      const path = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-      if (path === '/bookings' || path === '/requests' || path === '/favorites' || path === '/profile') {
-        openAuthModal();
+      const urlParams = new URLSearchParams(window.location.search);
+      const isReset = urlParams.has('token') || window.location.pathname.includes('reset-password');
+      if (!isReset) {
+        setIsAuthModalOpen(true);
       }
     }
-  }, [openAuthModal]);
+  }, []);
 
   // Fetch grounds from API
   const fetchGrounds = useCallback(async () => {
@@ -224,7 +496,7 @@ export const App: React.FC = () => {
           occupiedSlots: g.occupied_slots || [],
           isSchoolCourt: g.is_school_court !== undefined ? Boolean(g.is_school_court) : true,
           schoolHoursStart: g.school_hours_start || '08:00',
-          schoolHoursEnd: g.school_hours_end || '15:00',
+          schoolHoursEnd: g.school_hours_end || '17:00',
           schoolDays: g.school_days || '5-day',
         }));
         setVenues(mappedVenues);
@@ -565,15 +837,74 @@ export const App: React.FC = () => {
       if (selectedSport !== 'all' && venue.sport !== selectedSport) return false;
       
       if (selectedTimeSlots.length > 0) {
-        const hasMatchingSlot = venue.slots.some(
-          (slot) => slot.isAvailable && selectedTimeSlots.includes(slot.time)
-        );
-        if (!hasMatchingSlot) return false;
+        const toMinutes = (timeStr: string) => {
+          const [h, m] = (timeStr || '00:00').split(':').map(Number);
+          return (h || 0) * 60 + (m || 0);
+        };
+
+        // School hours parameters
+        const isSchoolCourt = venue.isSchoolCourt !== false;
+        const schoolStartMin = toMinutes(venue.schoolHoursStart || '08:00');
+        const schoolEndMin = toMinutes(venue.schoolHoursEnd || '17:00');
+        const sDays = (venue.schoolDays || '5-day').toUpperCase();
+
+        const [dY, dM, dD] = selectedDateStr.split('-').map(Number);
+        const dayOfWeek = new Date(dY, dM - 1, dD).getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+
+        let isSchoolDay = false;
+        if (isSchoolCourt) {
+          if (sDays === 'NONE' || sDays === 'VACATION' || sDays === 'КАНИКУЛЫ') {
+            isSchoolDay = false;
+          } else if (sDays === '7-DAY' || sDays === 'ALL' || sDays === 'EVERYDAY') {
+            isSchoolDay = true;
+          } else if (sDays === '6-DAY' || sDays === 'MON_SAT' || sDays === '6-ДНЕВКА') {
+            isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6;
+          } else {
+            // Default 5-day: Mon - Fri
+            isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
+          }
+        }
+
+        const occupied = venue.occupiedSlots || [];
+
+        // Partial match condition (OR / Intersect):
+        // Venue is visible on map if AT LEAST ONE selected slot is free:
+        // 1. Slot does not intersect school schedule
+        // 2. Slot does not intersect any confirmed booking on selectedDateStr
+        const hasAnyFreeSlot = selectedTimeSlots.some((slotStr) => {
+          const parts = slotStr.split(/[-–—]/).map((p) => p.trim());
+          const sMin = toMinutes(parts[0]);
+          const eMin = toMinutes(parts[1]);
+
+          // School hours check
+          if (isSchoolCourt && isSchoolDay && (sMin < schoolEndMin && eMin > schoolStartMin)) {
+            return false;
+          }
+
+          // Confirmed booking check
+          const hasBookingConflict = occupied.some((b: any) => {
+            if (b.booking_date && b.booking_date !== selectedDateStr) return false;
+            const bStart = toMinutes(b.start_time);
+            const bEnd = toMinutes(b.end_time);
+            return sMin < bEnd && eMin > bStart;
+          });
+
+          return !hasBookingConflict;
+        });
+
+        if (!hasAnyFreeSlot) return false;
       }
 
       return true;
     });
-  }, [venues, currentCity, selectedSport, selectedTimeSlots]);
+  }, [venues, currentCity, selectedSport, selectedDateStr, selectedTimeSlots]);
+
+  // Deselect venue if filtered out of view
+  useEffect(() => {
+    if (selectedVenue && !filteredVenues.some((v) => v.id === selectedVenue.id)) {
+      setSelectedVenue(null);
+    }
+  }, [filteredVenues, selectedVenue]);
 
   const favoriteVenues = useMemo(() => {
     return venues.filter((v) => favoriteIds.includes(v.id));
@@ -584,6 +915,7 @@ export const App: React.FC = () => {
     setUserPhone(user.phone_number || '');
     setIsAuthenticated(true);
     setIsAuthModalOpen(false);
+    requestNotificationPermission();
 
     // If there was a pending booking, resume and execute it
     if (pendingBooking) {
@@ -700,6 +1032,7 @@ export const App: React.FC = () => {
       showToast('Бронирование успешно отменено', 'success');
       await fetchMyBookings();
       await fetchGrounds();
+      await fetchLobbies();
     } catch (err: any) {
       console.error('[App] cancelBooking error:', err);
       showToast(err.message || 'Не удалось отменить бронирование', 'error');
@@ -837,6 +1170,21 @@ export const App: React.FC = () => {
     );
   }
 
+  // Full-Screen Auth Gateway: Mandatory authentication without guest mode
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-3 sm:p-4">
+        <div className="w-full max-w-[420px] max-h-[95vh] bg-white rounded-3xl overflow-hidden shadow-2xl flex flex-col animate-fade-in border border-slate-100">
+          <AuthScreen
+            onSuccess={handleAuthSuccess}
+            currentLang={currentLang}
+            onLanguageChange={handleLanguageChange}
+          />
+        </div>
+      </div>
+    );
+  }
+
   // Screen 6: Venue Opened Screen
   if (openedVenueBooking) {
     return (
@@ -872,6 +1220,10 @@ export const App: React.FC = () => {
         currentCity={currentCity}
         onSelectCity={setCurrentCity}
         currentLang={currentLang}
+        onOpenLobby={(id) => {
+          setSelectedLobbyId(id);
+          setIsLobbyDetailModalOpen(true);
+        }}
       />
 
       <main className="flex-1 relative flex flex-col min-h-0 overflow-hidden w-full">
@@ -887,13 +1239,47 @@ export const App: React.FC = () => {
               onOpenVenue={handleOpenVenue}
               userCoords={userCoords}
               onUpdateUserCoords={setUserCoords}
+              tournamentVenueIds={tournamentVenueIds}
+              lobbies={lobbies}
+              onSelectLobby={(l) => {
+                setSelectedLobbyId(l.id);
+                setIsLobbyDetailModalOpen(true);
+              }}
+              isPickingMapPoint={isPickingMapPoint}
+              onMapPointPicked={(coords) => {
+                setCustomPickedPoint(coords);
+                setIsPickingMapPoint(false);
+              }}
+              onCancelPickMapPoint={() => setIsPickingMapPoint(false)}
             />
+
+            {/* Floating button: Собрать игру / найти команду */}
+            <div className="absolute bottom-[66px] right-4 z-20 pointer-events-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isAuthenticated) {
+                    openAuthModal();
+                    return;
+                  }
+                  requestNotificationPermission();
+                  setCreateLobbyVenue(null);
+                  setIsCreateLobbyModalOpen(true);
+                }}
+                className="px-4 py-2.5 bg-slate-900/90 hover:bg-slate-900 text-white rounded-2xl shadow-xl flex items-center gap-2 text-xs font-bold transition-all active:scale-95 border border-slate-700/60 backdrop-blur-xs cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-[#00B050] animate-pulse" />
+                <Users className="w-4 h-4 text-[#00B050]" />
+                <span>Собрать игру 👥</span>
+              </button>
+            </div>
 
             <div className="absolute bottom-0 left-0 right-0 w-full z-10 bg-white shadow-md pointer-events-auto">
               <FilterBar
                 selectedSport={selectedSport}
                 onSelectSport={setSelectedSport}
                 selectedDate={selectedDate}
+                selectedTimeSlots={selectedTimeSlots}
                 selectedTimeSlotsCount={selectedTimeSlots.length}
                 onOpenDateModal={() => setIsDateModalOpen(true)}
                 currentLang={currentLang}
@@ -909,6 +1295,7 @@ export const App: React.FC = () => {
               onOpenVenue={handleOpenVenue}
               onSelectVenueForBooking={handleSelectVenueForBooking}
               onRefreshBookings={fetchMyBookings}
+              userProfile={userProfile}
             />
           </div>
         )}
@@ -959,10 +1346,14 @@ export const App: React.FC = () => {
         isOpen={isDateModalOpen}
         onClose={() => setIsDateModalOpen(false)}
         selectedDate={selectedDate}
+        selectedDateStr={selectedDateStr}
         selectedTimeSlots={selectedTimeSlots}
-        onApply={(date, timeSlots) => {
-          setSelectedDate(date);
+        onApply={(dateLabel, timeSlots, fullDateStr) => {
+          setSelectedDate(dateLabel);
           setSelectedTimeSlots(timeSlots);
+          if (fullDateStr) {
+            setSelectedDateStr(fullDateStr);
+          }
         }}
       />
 
@@ -976,12 +1367,131 @@ export const App: React.FC = () => {
         onBook={handleCreateBooking}
         isFavorite={selectedVenue ? favoriteIds.includes(selectedVenue.id) : false}
         onToggleFavorite={handleToggleFavorite}
+        filterSlots={selectedTimeSlots}
+        filterDateStr={selectedDateStr}
+        venues={venues}
+        lobbies={lobbies}
+        onOpenCreateLobby={(v) => {
+          setSelectedVenue(null);
+          if (!isAuthenticated) {
+            openAuthModal();
+            return;
+          }
+          requestNotificationPermission();
+          setCreateLobbyVenue(v);
+          setIsCreateLobbyModalOpen(true);
+        }}
+        onOpenLobbyDetail={(lobId) => {
+          setSelectedVenue(null);
+          setSelectedLobbyId(lobId);
+          setIsLobbyDetailModalOpen(true);
+        }}
+        onOpenEventDetail={(ev) => {
+          setSelectedVenue(null);
+          setUrlEventId(ev.id);
+          setIsUrlEventModalOpen(true);
+        }}
         onRequireAuth={(pending) => {
           if (pending) {
             openAuthModal(pending);
           } else {
             openAuthModal();
           }
+        }}
+      />
+
+      {/* Create Lobby Modal */}
+      <CreateLobbyModal
+        isOpen={isCreateLobbyModalOpen}
+        isPickingOnMap={isPickingMapPoint}
+        onClose={() => {
+          setIsCreateLobbyModalOpen(false);
+          setCreateLobbyVenue(null);
+          setIsPickingMapPoint(false);
+        }}
+        venues={venues}
+        selectedVenue={createLobbyVenue}
+        defaultDateStr={selectedDateStr}
+        customPoint={customPickedPoint}
+        onPickOnMap={() => {
+          setIsPickingMapPoint(true);
+        }}
+        onSuccess={(newLob) => {
+          fetchLobbies();
+          setIsCreateLobbyModalOpen(false);
+          setIsPickingMapPoint(false);
+          setSelectedLobbyId(newLob.id);
+          setIsLobbyDetailModalOpen(true);
+        }}
+      />
+
+      {/* Lobby Detail Modal */}
+      <LobbyDetailModal
+        isOpen={isLobbyDetailModalOpen}
+        onClose={() => {
+          setIsLobbyDetailModalOpen(false);
+          setSelectedLobbyId(null);
+          if (typeof window !== 'undefined' && window.location.pathname.startsWith('/game')) {
+            window.history.replaceState({}, '', '/');
+          }
+        }}
+        lobbyId={selectedLobbyId}
+        currentUser={userProfile}
+        userCoords={userCoords}
+        onLobbyUpdated={() => fetchLobbies()}
+      />
+
+      {/* Game Invite 1-Click Modal */}
+      <GameInviteModal
+        isOpen={Boolean(urlInviteCodeModal)}
+        onClose={() => {
+          setUrlInviteCodeModal(null);
+          if (typeof window !== 'undefined' && window.location.pathname.startsWith('/game/invite')) {
+            window.history.replaceState({}, '', '/');
+          }
+        }}
+        inviteCode={urlInviteCodeModal}
+        onJoinedSuccess={(lob) => {
+          setUrlInviteCodeModal(null);
+          fetchLobbies();
+          setSelectedLobbyId(lob.id);
+          setIsLobbyDetailModalOpen(true);
+          showToast('Вы успешно вступили в команду!', 'success');
+        }}
+      />
+
+      {/* Global Event Detail Modal (opened via URL /events/:id or from components) */}
+      <EventDetailModal
+        isOpen={isUrlEventModalOpen}
+        onClose={() => {
+          setIsUrlEventModalOpen(false);
+          setUrlEventId(null);
+          setUrlInviteCode(null);
+          if (typeof window !== 'undefined' && window.location.pathname.startsWith('/events')) {
+            window.history.replaceState({}, '', '/');
+          }
+        }}
+        eventId={urlEventId}
+        inviteCode={urlInviteCode}
+        currentUser={userProfile}
+        onJoined={() => {
+          showToast('Вы успешно присоединились к мероприятию!', 'success');
+        }}
+      />
+
+      {/* Admin Events Management Modal (opened via URL /admin/events or ProfileTab) */}
+      <AdminEventsModal
+        isOpen={isAdminEventsUrlModalOpen}
+        onClose={() => {
+          setIsAdminEventsUrlModalOpen(false);
+          if (typeof window !== 'undefined' && window.location.pathname === '/admin/events') {
+            window.history.replaceState({}, '', '/');
+          }
+        }}
+        venues={venues}
+        onOpenEventDetail={(ev) => {
+          setUrlEventId(ev.id);
+          setIsUrlEventModalOpen(true);
         }}
       />
 
@@ -1029,24 +1539,66 @@ export const App: React.FC = () => {
         currentLang={currentLang}
       />
 
-      {/* Global Auth Modal Overlay */}
-      {isAuthModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4 animate-fade-in"
-          onClick={closeAuthModal}
+      {/* Realtime In-App Push Notification Toast (Top Right) */}
+      {realtimeNotification && (
+        <aside
+          aria-label="Всплывающее уведомление"
+          className="fixed top-4 right-4 sm:top-5 sm:right-6 z-[10000] w-[calc(100vw-2rem)] sm:w-96 max-w-sm animate-fade-in"
         >
           <div
-            className="w-full max-w-[420px] max-h-[92vh] bg-white rounded-3xl overflow-hidden shadow-2xl flex flex-col animate-fade-in"
-            onClick={(e) => e.stopPropagation()}
+            onClick={() => {
+              if (realtimeNotification.lobbyId) {
+                setSelectedLobbyId(realtimeNotification.lobbyId);
+                setIsLobbyDetailModalOpen(true);
+              }
+              api.markNotificationRead(realtimeNotification.id).catch(console.error);
+              setRealtimeNotification(null);
+            }}
+            className="bg-white/95 backdrop-blur-md border border-emerald-500/40 rounded-2xl p-4 shadow-2xl hover:shadow-emerald-500/10 transition-all cursor-pointer group flex flex-col gap-2 relative overflow-hidden"
           >
-            <AuthScreen
-              onSuccess={handleAuthSuccess}
-              onClose={closeAuthModal}
-              currentLang={currentLang}
-              onLanguageChange={handleLanguageChange}
-            />
+            {/* Top accent line */}
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-[#00B050] to-emerald-400" />
+
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-7 h-7 rounded-xl bg-emerald-50 text-[#00B050] flex items-center justify-center text-sm shrink-0 border border-emerald-100">
+                  {realtimeNotification.type.includes('LOBBY') ? '👥' : realtimeNotification.type.includes('JOIN') ? '👋' : '🔔'}
+                </span>
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#00B050]">
+                    Новое уведомление
+                  </span>
+                  <h4 className="text-xs font-bold text-slate-800 truncate">
+                    {realtimeNotification.title}
+                  </h4>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRealtimeNotification(null);
+                }}
+                className="w-6 h-6 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition-colors shrink-0"
+                title="Закрыть"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed break-words pl-9">
+              {realtimeNotification.message}
+            </p>
+
+            {realtimeNotification.lobbyId && (
+              <div className="flex items-center justify-end gap-1 text-[11px] font-bold text-[#00B050] group-hover:text-[#009643] transition-colors pt-1 border-t border-slate-100/80">
+                <span>Открыть сбор</span>
+                <ChevronRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            )}
           </div>
-        </div>
+        </aside>
       )}
 
       {/* Global Toast Notification */}

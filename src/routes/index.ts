@@ -6,7 +6,13 @@ import { LocksController } from '../controllers/locksController';
 import { AdminController } from '../controllers/adminController';
 import { NotificationsController } from '../controllers/notificationsController';
 import { IssuesController } from '../controllers/issuesController';
-import { authenticateJwt, requireAdmin, requireAdminOrSchool } from '../middlewares/authMiddleware';
+import { EventsController } from '../controllers/eventsController';
+import { AdminEventsController } from '../controllers/adminEventsController';
+import { LobbiesController } from '../controllers/lobbiesController';
+import { InAppNotificationsController } from '../controllers/inAppNotificationsController';
+import { authenticateJwt, requireAdmin, requireAdminOrSchool, requireAdminTester } from '../middlewares/authMiddleware';
+import { requireFeature } from '../middlewares/featureMiddleware';
+import { FEATURES, isFeatureEnabled } from '../config/features';
 import { validateIIN } from '../utils/iinValidator';
 
 const router = Router();
@@ -48,6 +54,7 @@ router.post('/iin/validate', (req, res) => {
 });
 
 // --- Sports Grounds Routes ---
+router.get('/grounds/available', GroundsController.getAvailableGrounds as any);
 router.get('/grounds', GroundsController.getAllGrounds as any);
 router.post('/grounds', authenticateJwt, requireAdmin, GroundsController.createGround as any);
 router.put('/grounds/:id', GroundsController.updateGround as any);
@@ -150,14 +157,30 @@ router.all('/ttlock/callback', (req, res) => {
 // --- Hybrid Door Entry Access Control (TTLock) ---
 router.get('/locks/status', LocksController.getLockStatus as any);
 router.get('/locks/:lockId/status', LocksController.getLockStatus as any);
+router.post('/locks/open', authenticateJwt, LocksController.unlockByAppButton as any);
 router.post('/locks/unlock', authenticateJwt, LocksController.unlockByAppButton as any);
 router.post('/locks/:id/unlock', authenticateJwt, LocksController.unlockByAppButton as any);
 router.post('/bookings/:id/unlock', authenticateJwt, LocksController.unlockByAppButton as any);
 router.post('/ttlock/unlock', authenticateJwt, LocksController.unlockByAppButton as any);
 router.post('/open-door', authenticateJwt, LocksController.unlockByAppButton as any);
 router.post('/locks/unlock-button', authenticateJwt, LocksController.unlockByAppButton as any);
-router.post('/locks/unlock-qr', authenticateJwt, LocksController.unlockByDoorQr as any);
+router.post('/locks/unlock-qr', LocksController.unlockByDoorQr as any);
 router.get('/locks/active-access', authenticateJwt, LocksController.getActiveAccess as any);
+
+// --- Events & Tournaments Routes (Feature Gated: events_tournaments) ---
+router.post('/events/apply', authenticateJwt, requireFeature('events_tournaments'), EventsController.apply as any);
+router.get(['/events', '/events/approved'], EventsController.getApprovedEvents as any);
+router.get('/events/ground/:groundId', EventsController.getGroundEvents as any);
+router.get('/events/my/organized', authenticateJwt, requireFeature('events_tournaments'), EventsController.getMyOrganized as any);
+router.get('/events/my/participating', authenticateJwt, requireFeature('events_tournaments'), EventsController.getMyParticipating as any);
+router.get('/events/:id', EventsController.getById as any);
+router.post('/events/:id/join', authenticateJwt, requireFeature('events_tournaments'), EventsController.join as any);
+
+// --- Admin Events & Tournaments Management ---
+router.get('/admin/events', authenticateJwt, requireAdminTester, AdminEventsController.listEvents as any);
+router.patch('/admin/events/:id', authenticateJwt, requireAdminTester, AdminEventsController.updateEvent as any);
+router.put('/admin/events/:id', authenticateJwt, requireAdminTester, AdminEventsController.updateEvent as any);
+router.delete('/admin/events/:id/participants/:userId', authenticateJwt, requireAdminTester, AdminEventsController.removeParticipant as any);
 
 // --- Admin & Gateway Health Monitoring Routes (Strict RBAC Protected) ---
 router.get('/admin/locks/status', authenticateJwt, requireAdmin, LocksController.getLockStatus as any);
@@ -176,6 +199,9 @@ router.get('/admin/analytics/akimat', authenticateJwt, requireAdmin, AdminContro
 router.get('/admin/analytics/overview', authenticateJwt, requireAdmin, AdminController.getAnalyticsOverview as any);
 router.get('/admin/analytics/venues/:venueId/heatmap', authenticateJwt, requireAdmin, AdminController.getVenueHeatmap as any);
 router.get('/admin/analytics/venues/:venueId/players', authenticateJwt, requireAdmin, AdminController.getVenuePlayersAnalytics as any);
+router.get('/admin/grounds/:groundId/slots/:slotTime/bookings', authenticateJwt, requireAdmin, AdminController.getSlotBookings as any);
+router.get('/admin/venues/:venueId/slots/:slotTime/bookings', authenticateJwt, requireAdmin, AdminController.getSlotBookings as any);
+router.post('/admin/bookings/:id/cancel', authenticateJwt, requireAdmin, AdminController.adminCancelBooking as any);
 router.post('/admin/grounds', authenticateJwt, requireAdmin, GroundsController.createGround as any);
 router.put('/admin/grounds/:id', authenticateJwt, requireAdmin, GroundsController.updateGround as any);
 router.put('/admin/courts/:id', authenticateJwt, requireAdmin, GroundsController.updateGround as any);
@@ -189,16 +215,57 @@ router.patch('/admin/users/:id/status', authenticateJwt, requireAdmin, AdminCont
 router.post('/admin/users/:id/status', authenticateJwt, requireAdmin, AdminController.updateUserStatus as any);
 router.patch('/admin/users/:id/role', authenticateJwt, requireAdmin, AdminController.updateUserRole as any);
 router.post('/admin/users/:id/role', authenticateJwt, requireAdmin, AdminController.updateUserRole as any);
+router.patch('/admin/users/:id/roles', authenticateJwt, requireAdmin, AdminController.updateUserRoles as any);
+router.post('/admin/users/:id/roles', authenticateJwt, requireAdmin, AdminController.updateUserRoles as any);
 router.post('/admin/users/:id/reset-password', authenticateJwt, requireAdmin, AdminController.adminResetPassword as any);
 router.patch('/admin/users/:id/email', authenticateJwt, requireAdmin, AdminController.updateUserEmail as any);
 router.post('/admin/users/:id/email', authenticateJwt, requireAdmin, AdminController.updateUserEmail as any);
 router.post('/admin/users/:userId/ban', authenticateJwt, requireAdmin, AdminController.banUser as any);
 router.post('/admin/users/:userId/unban', authenticateJwt, requireAdmin, AdminController.unbanUser as any);
 
+// --- Feature Flags Endpoints ---
+router.get('/features', (req: any, res: any) => {
+  const user = req.user ? { roles: req.user.roles || (req.user.role ? [req.user.role] : ['user']) } : undefined;
+  const featuresList = Object.values(FEATURES).map((f) => ({
+    ...f,
+    isEnabled: isFeatureEnabled(f.key, user),
+  }));
+  return res.json({ success: true, data: featuresList });
+});
+
+router.get('/tournaments', authenticateJwt, requireFeature('events_tournaments'), (req: any, res: any) => {
+  return res.json({
+    success: true,
+    message: 'Доступ к модулю турниров открыт для тестировщиков и администраторов',
+    data: [],
+  });
+});
+
 // --- Issue Reports & User Complaints Routes ---
 router.post('/issues', authenticateJwt, IssuesController.createIssue as any);
 router.get('/admin/issues', authenticateJwt, requireAdmin, IssuesController.getAdminIssues as any);
 router.patch('/admin/issues/:id', authenticateJwt, requireAdmin, IssuesController.updateAdminIssueStatus as any);
 router.post('/admin/issues/:id/status', authenticateJwt, requireAdmin, IssuesController.updateAdminIssueStatus as any);
+
+// --- Pickup Games / Matchmaking (Lobbies) Routes ---
+router.post('/lobbies', authenticateJwt, LobbiesController.createLobby as any);
+router.get('/lobbies', LobbiesController.getLobbies as any);
+router.get('/lobbies/:id', LobbiesController.getLobbyById as any);
+router.post('/lobbies/invite/:inviteCode', authenticateJwt, LobbiesController.joinByInviteCode as any);
+router.post('/lobbies/:id/request', authenticateJwt, LobbiesController.requestJoin as any);
+router.patch('/lobbies/:id/participants/:userId', authenticateJwt, LobbiesController.respondParticipant as any);
+router.post('/lobbies/:id/cancel', authenticateJwt, LobbiesController.cancelLobby as any);
+router.post('/lobbies/:id/verify', authenticateJwt, LobbiesController.verifyGame as any);
+router.get('/lobbies/:id/messages', authenticateJwt, LobbiesController.getMessages as any);
+router.post('/lobbies/:id/messages', authenticateJwt, LobbiesController.postMessage as any);
+router.post('/lobbies/:id/leave', authenticateJwt, LobbiesController.leaveLobby as any);
+
+// --- In-App Notifications Routes ---
+router.get('/in-app-notifications', authenticateJwt, InAppNotificationsController.getMyNotifications as any);
+router.patch('/in-app-notifications/read-all', authenticateJwt, InAppNotificationsController.markAllAsRead as any);
+router.patch('/in-app-notifications/:id/read', authenticateJwt, InAppNotificationsController.markAsRead as any);
+router.get('/notifications', authenticateJwt, InAppNotificationsController.getMyNotifications as any);
+router.patch('/notifications/read-all', authenticateJwt, InAppNotificationsController.markAllAsRead as any);
+router.patch('/notifications/:id/read', authenticateJwt, InAppNotificationsController.markAsRead as any);
 
 export default router;

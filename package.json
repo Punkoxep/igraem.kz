@@ -7,6 +7,9 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "test:qa": "vitest run tests/qa/smoke.test.ts",
+    "qa": "npx prisma validate && tsc --noEmit && npm --prefix client run build && vitest run tests/qa/smoke.test.ts",
+    "qa:full": "vitest run tests/qa/full_qa.test.ts",
     "client:install": "npm --prefix client install",
     "client:dev": "npm --prefix client run dev",
     "client:build": "npm --prefix client run build",
@@ -36,11 +39,15 @@
     "@types/jsonwebtoken": "^9.0.6",
     "@types/node": "^20.12.12",
     "@types/node-cron": "^3.0.11",
+    "@types/supertest": "^7.2.1",
     "@types/uuid": "^9.0.8",
     "@types/web-push": "^3.6.3",
+    "playwright-core": "^1.65.0",
     "prisma": "^5.14.0",
+    "supertest": "^7.3.2",
     "ts-node": "^10.9.2",
     "ts-node-dev": "^2.0.0",
-    "typescript": "^5.4.5"
+    "typescript": "^5.4.5",
+    "vitest": "^4.1.12"
   }
 }

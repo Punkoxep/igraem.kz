@@ -1,0 +1,167 @@
+/**
+ * @file NotificationBell.tsx
+ * @description Центр внутриигровых уведомлений (колокольчик) в шапке сайта.
+ */
+
+import React, { useState, useEffect, useRef } from 'react';
+import { Bell, CheckCheck, X, ExternalLink, Loader2 } from 'lucide-react';
+import { InAppNotification } from '../../types';
+import { api } from '../../services/api';
+
+interface NotificationBellProps {
+  onOpenLobby?: (lobbyId: string) => void;
+}
+
+export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<InAppNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  const fetchNotifications = async () => {
+    try {
+      const res = await api.getNotifications(1, 15);
+      if (res.success && res.data) {
+        setNotifications(res.data);
+        setUnreadCount(res.unreadCount || 0);
+      }
+    } catch {
+      // Ignored for unauthenticated users
+    }
+  };
+
+  useEffect(() => {
+    fetchNotifications();
+    const interval = setInterval(fetchNotifications, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.markAllNotificationsRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      setUnreadCount(0);
+    } catch (err) {
+      console.error('[NotificationBell] Mark all read error:', err);
+    }
+  };
+
+  const handleNotificationClick = async (notif: InAppNotification) => {
+    if (!notif.isRead) {
+      api.markNotificationRead(notif.id).catch(console.error);
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notif.id ? { ...n, isRead: true } : n))
+      );
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+    }
+
+    if (notif.lobbyId && onOpenLobby) {
+      setIsOpen(false);
+      onOpenLobby(notif.lobbyId);
+    }
+  };
+
+  const getIconForType = (type: string) => {
+    if (type.includes('LOBBY')) return '👥';
+    if (type.includes('JOIN')) return '👋';
+    if (type.includes('EVENT') || type.includes('TOURNAMENT')) return '🏆';
+    if (type.includes('LOCK')) return '🔓';
+    return '🔔';
+  };
+
+  return (
+    <div className="relative" ref={popoverRef}>
+      {/* Bell Button */}
+      <button
+        type="button"
+        onClick={() => {
+          setIsOpen(!isOpen);
+          if (!isOpen) fetchNotifications();
+        }}
+        className="relative w-9 h-9 rounded-2xl bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 flex items-center justify-center border border-slate-200/80 shadow-2xs transition-all active:scale-95 cursor-pointer"
+        title="Уведомления"
+      >
+        <Bell className="w-4 h-4 text-slate-600" />
+        {unreadCount > 0 && (
+          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-[#00B050] text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1 shadow-xs border-2 border-white animate-pulse">
+            {unreadCount > 9 ? '9+' : unreadCount}
+          </span>
+        )}
+      </button>
+
+      {/* Popover Dropdown */}
+      {isOpen && (
+        <>
+          <div className="fixed inset-0 z-[9998]" onClick={() => setIsOpen(false)} />
+          <div className="fixed top-16 right-4 w-[calc(100vw-2rem)] sm:w-96 max-w-sm z-[9999] bg-white border border-slate-200/90 rounded-3xl shadow-2xl overflow-hidden animate-fade-in flex flex-col max-h-[80vh]">
+            {/* Header */}
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-800">Уведомления</span>
+                {unreadCount > 0 && (
+                  <span className="text-[10px] font-bold bg-[#E8F8F0] text-[#00B050] px-2 py-0.5 rounded-full border border-[#00B050]/20">
+                    +{unreadCount} новых
+                  </span>
+                )}
+              </div>
+              {notifications.some((n) => !n.isRead) && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllRead}
+                  className="text-[11px] font-semibold text-[#00B050] hover:text-[#009643] flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  Прочитать все
+                </button>
+              )}
+            </div>
+
+            {/* List */}
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+              {notifications.length === 0 ? (
+                <div className="py-12 text-center text-slate-400 text-xs">
+                  <Bell className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                  У вас пока нет уведомлений
+                </div>
+              ) : (
+                notifications.map((notif) => (
+                  <div
+                    key={notif.id}
+                    onClick={() => handleNotificationClick(notif)}
+                    className={`p-3.5 sm:p-4 flex items-start gap-3 cursor-pointer transition-colors ${
+                      notif.isRead ? 'bg-white hover:bg-slate-50/80' : 'bg-emerald-50/40 hover:bg-emerald-50/70'
+                    }`}
+                  >
+                    <div className="w-8 h-8 rounded-xl bg-white border border-slate-200 shadow-2xs flex items-center justify-center text-base shrink-0 mt-0.5">
+                      {getIconForType(notif.type)}
+                    </div>
+                    <div className="min-w-0 flex-1 break-words">
+                      <div className="flex items-center justify-between gap-1 mb-0.5">
+                        <span className="text-xs font-bold text-slate-800 truncate">
+                          {notif.title}
+                        </span>
+                        <span className="text-[10px] text-slate-400 shrink-0 ml-1">
+                          {new Date(notif.createdAt).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 leading-snug break-words">
+                        {notif.message}
+                      </p>
+                    </div>
+                    {!notif.isRead && (
+                      <span className="w-2 h-2 rounded-full bg-[#00B050] shrink-0 mt-1.5" />
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};

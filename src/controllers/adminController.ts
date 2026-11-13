@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../config/prisma';
+import { InAppNotificationService } from '../services/inAppNotificationService';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -290,6 +291,235 @@ export class AdminController {
   }
 
   /**
+   * GET /api/v1/admin/grounds/:groundId/slots/:slotTime/bookings
+   * GET /api/v1/admin/venues/:venueId/slots/:slotTime/bookings
+   * Get detailed bookings and users for a specific time slot on a ground
+   */
+  public static async getSlotBookings(req: Request, res: Response) {
+    try {
+      const groundId = (req.params.groundId || req.params.venueId || req.params.id) as string;
+      const { slotTime } = req.params;
+      const { date } = req.query;
+
+      const ground = await prisma.ground.findUnique({
+        where: { id: groundId },
+        select: { id: true, name: true, type: true, address: true },
+      });
+
+      if (!ground) {
+        return res.status(404).json({ success: false, message: 'Площадка не найдена' });
+      }
+
+      // Parse slot hour
+      let hourNum: number | null = null;
+      if (slotTime) {
+        const decoded = decodeURIComponent(slotTime).trim();
+        const match = decoded.match(/(\d{1,2}):\d{2}/) || decoded.match(/^(\d{1,2})$/);
+        if (match) {
+          hourNum = parseInt(match[1], 10);
+        }
+      }
+
+      if (hourNum === null || isNaN(hourNum)) {
+        return res.status(400).json({ success: false, message: 'Некорректный формат времени слота' });
+      }
+
+      const slotStartStr = String(hourNum).padStart(2, '0') + ':00';
+      const slotEndStr = String(hourNum + 1).padStart(2, '0') + ':00';
+      const formattedSlotTime = `${slotStartStr} – ${slotEndStr}`;
+
+      const whereClause: any = {
+        ground_id: groundId,
+      };
+
+      if (date && typeof date === 'string' && date.trim()) {
+        whereClause.booking_date = date.trim();
+      }
+
+      const allGroundBookings = await prisma.booking.findMany({
+        where: whereClause,
+        include: {
+          host_user: {
+            select: {
+              id: true,
+              full_name: true,
+              phone_number: true,
+              email: true,
+              iin: true,
+              is_banned: true,
+              banned_until: true,
+              role: true,
+            },
+          },
+          guests: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  full_name: true,
+                  phone_number: true,
+                  email: true,
+                  iin: true,
+                  is_banned: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: { created_at: 'desc' },
+      });
+
+      // Match bookings that overlap with this slot hour
+      const matchedBookings = allGroundBookings.filter((b) => {
+        try {
+          const bStartH = parseInt(b.start_time.split(':')[0], 10);
+          const bEndH = parseInt(b.end_time.split(':')[0], 10);
+          return hourNum! >= bStartH && hourNum! < bEndH;
+        } catch {
+          return false;
+        }
+      });
+
+      const formattedBookings = matchedBookings.map((b) => ({
+        id: b.id,
+        booking_date: b.booking_date,
+        start_time: b.start_time,
+        end_time: b.end_time,
+        time_slot: `${b.start_time} – ${b.end_time}`,
+        status: b.status,
+        status_label:
+          b.status === 'confirmed'
+            ? 'Подтверждена'
+            : b.status === 'completed'
+            ? 'Завершена'
+            : b.status === 'cancelled'
+            ? 'Отменена'
+            : b.status === 'cancelled_no_show'
+            ? 'Отменена (Неявка)'
+            : b.status,
+        total_price: b.total_price,
+        created_at: b.created_at,
+        is_door_opened: b.is_door_opened,
+        user: {
+          id: b.host_user?.id,
+          full_name: b.host_user?.full_name || 'Не указано',
+          phone: b.host_user?.phone_number || 'Не указан',
+          email: b.host_user?.email || 'Не указан',
+          iin: b.host_user?.iin || 'Не указан',
+          is_banned: b.host_user?.is_banned || false,
+          banned_until: b.host_user?.banned_until,
+          role: b.host_user?.role || 'USER',
+        },
+        guests_count: b.guests.length,
+        guests: b.guests.map((g) => ({
+          id: g.user.id,
+          full_name: g.user.full_name,
+          phone: g.user.phone_number,
+          email: g.user.email,
+          iin: g.user.iin || 'Не указан',
+          is_banned: g.user.is_banned,
+        })),
+      }));
+
+      return res.json({
+        success: true,
+        data: {
+          ground,
+          slot_time: formattedSlotTime,
+          start_hour: slotStartStr,
+          end_hour: slotEndStr,
+          total_bookings: formattedBookings.length,
+          bookings: formattedBookings,
+        },
+      });
+    } catch (error: any) {
+      console.error('[AdminController.getSlotBookings]', error);
+      return res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  /**
+   * POST /api/v1/admin/bookings/:id/cancel
+   * Admin cancels a booking
+   */
+  public static async adminCancelBooking(req: Request, res: Response) {
+    try {
+      const { id } = req.params;
+
+      const booking = await prisma.booking.findUnique({
+        where: { id },
+        include: { host_user: true, ground: true },
+      });
+
+      if (!booking) {
+        return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
+      }
+
+      await prisma.booking.update({
+        where: { id },
+        data: {
+          status: 'cancelled',
+          payment_status: 'refunded',
+        },
+      });
+
+      // Cancel join requests
+      await prisma.joinRequest.updateMany({
+        where: { booking_id: id, status: { in: ['PENDING', 'APPROVED', 'pending', 'approved'] } },
+        data: { status: 'CANCELLED' },
+      });
+
+      // Cancel guests
+      await prisma.bookingGuest.updateMany({
+        where: { booking_id: id },
+        data: { status: 'cancelled' },
+      });
+
+      // Cancel any linked pickup lobbies and notify participants
+      const linkedLobbies = await prisma.pickupLobby.findMany({
+        where: { bookingId: id },
+        include: { participants: true },
+      });
+
+      if (linkedLobbies.length > 0) {
+        await prisma.pickupLobby.updateMany({
+          where: {
+            bookingId: id,
+            status: { in: ['OPEN', 'FULL', 'IN_PROGRESS'] },
+          },
+          data: {
+            status: 'CANCELLED',
+          },
+        });
+
+        for (const lobby of linkedLobbies) {
+          const approvedUserIds = lobby.participants
+            .filter((p) => p.status === 'APPROVED')
+            .map((p) => p.userId);
+
+          if (approvedUserIds.length > 0) {
+            await InAppNotificationService.broadcastNotification({
+              userIds: approvedUserIds,
+              type: 'REQUEST_REJECTED',
+              title: 'Сбор отменен',
+              message: `Бронирование площадки для сбора «${lobby.title}» было отменено администрацией.`,
+              lobbyId: lobby.id,
+            });
+          }
+        }
+      }
+
+      return res.json({
+        success: true,
+        message: `Бронирование #${id.slice(0, 8)} успешно отменено.`,
+      });
+    } catch (error: any) {
+      console.error('[AdminController.adminCancelBooking]', error);
+      return res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  /**
    * GET /api/v1/admin/analytics/venues/:venueId/players
    * Unique players statistics (by IIN) and average team size for a venue
    */
@@ -337,10 +567,11 @@ export class AdminController {
         });
 
         b.joinRequests.forEach((r) => {
-          if (r.status === 'APPROVED' && r.user_iin) {
-            const existing = playerMap.get(r.user_iin) || { iin: r.user_iin, name: r.user_name, phone: r.user_phone, gender: 'male', role: 'Одобренный гость', gamesCount: 0 };
+          if (r.status === 'APPROVED' && (r.user_iin || r.user_id)) {
+            const key = r.user_id || r.user_iin || r.id;
+            const existing = playerMap.get(key) || { iin: r.user_iin || '—', name: r.user_name, phone: r.user_phone || '—', gender: 'male', role: 'Одобренный гость', gamesCount: 0 };
             existing.gamesCount += 1;
-            playerMap.set(r.user_iin, existing);
+            playerMap.set(key, existing);
           }
         });
 
@@ -616,6 +847,7 @@ export class AdminController {
           iin: true,
           email: true,
           role: true,
+          roles: true,
           is_blocked: true,
           is_banned: true,
           banned_until: true,
@@ -631,13 +863,18 @@ export class AdminController {
           u.is_blocked || (u.is_banned && (!u.banned_until || new Date(u.banned_until) > now))
         );
 
-        // Normalize role to 'ADMIN' | 'SCHOOL' | 'USER'
+        const userRoles: string[] = Array.isArray(u.roles) && u.roles.length > 0
+          ? u.roles.map((r: string) => r.toLowerCase())
+          : [(u.role || 'user').toLowerCase()];
+
+        // Normalize highest-level role for legacy views: 'ADMIN' | 'SCHOOL' | 'TESTER' | 'USER'
         let normalizedRole = 'USER';
-        const roleLower = (u.role || '').toLowerCase();
-        if (roleLower === 'admin' || roleLower === 'superadmin') {
+        if (userRoles.includes('admin') || userRoles.includes('superadmin')) {
           normalizedRole = 'ADMIN';
-        } else if (roleLower === 'school' || roleLower === 'teacher') {
+        } else if (userRoles.includes('school') || userRoles.includes('teacher')) {
           normalizedRole = 'SCHOOL';
+        } else if (userRoles.includes('tester')) {
+          normalizedRole = 'TESTER';
         } else {
           normalizedRole = 'USER';
         }
@@ -651,6 +888,7 @@ export class AdminController {
           iin: u.iin,
           email: u.email || '',
           role: normalizedRole,
+          roles: userRoles,
           rawRole: u.role,
           status: isCurrentlyBlocked ? 'BLOCKED' : 'ACTIVE',
           is_blocked: isCurrentlyBlocked,
@@ -738,17 +976,31 @@ export class AdminController {
   }
 
   /**
+   * PATCH /api/v1/admin/users/:id/roles
    * PATCH /api/v1/admin/users/:id/role
+   * POST /api/v1/admin/users/:id/roles
    * POST /api/v1/admin/users/:id/role
-   * Update user role (ADMIN, SCHOOL, USER)
+   * Update user roles (array of 'admin' | 'school' | 'tester' | 'user')
    */
-  public static async updateUserRole(req: Request, res: Response) {
+  public static async updateUserRoles(req: Request, res: Response) {
     try {
       const userId = req.params.id || (req.params as any).userId;
-      const { role } = req.body;
+      const { roles, role } = req.body;
 
-      if (!role) {
-        return res.status(400).json({ success: false, message: 'Укажите новую роль (ADMIN, SCHOOL, USER)' });
+      let inputRoles: string[] = [];
+      if (Array.isArray(roles)) {
+        inputRoles = roles;
+      } else if (typeof roles === 'string') {
+        inputRoles = roles.split(',').map((r) => r.trim());
+      } else if (role) {
+        inputRoles = [role];
+      }
+
+      if (inputRoles.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Укажите хотя бы одну роль для пользователя (ADMIN, SCHOOL, TESTER, USER)',
+        });
       }
 
       const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -756,41 +1008,67 @@ export class AdminController {
         return res.status(404).json({ success: false, message: 'Пользователь не найден' });
       }
 
-      let dbRole = 'client';
-      const roleUpper = role.trim().toUpperCase();
-      if (roleUpper === 'ADMIN') {
-        dbRole = 'admin';
-      } else if (roleUpper === 'SCHOOL' || roleUpper === 'TEACHER') {
-        dbRole = 'school';
-      } else {
-        dbRole = 'client';
+      const normalizedRolesSet = new Set<string>();
+
+      for (const r of inputRoles) {
+        const rLower = String(r).trim().toLowerCase();
+        if (rLower === 'admin' || rLower === 'superadmin') {
+          normalizedRolesSet.add('admin');
+        } else if (rLower === 'school' || rLower === 'teacher') {
+          normalizedRolesSet.add('school');
+        } else if (rLower === 'tester') {
+          normalizedRolesSet.add('tester');
+        } else if (rLower === 'user' || rLower === 'client' || rLower === 'player') {
+          normalizedRolesSet.add('user');
+        }
       }
+
+      // Always ensure at least 'user' role is present
+      if (normalizedRolesSet.size === 0) {
+        normalizedRolesSet.add('user');
+      }
+
+      const finalRoles = Array.from(normalizedRolesSet);
+      const primaryRole = finalRoles.includes('admin')
+        ? 'admin'
+        : (finalRoles.includes('school') ? 'school' : (finalRoles.includes('tester') ? 'tester' : 'client'));
 
       const updatedUser = await prisma.user.update({
         where: { id: userId },
-        data: { role: dbRole },
+        data: {
+          roles: finalRoles,
+          role: primaryRole,
+        },
       });
 
-      const roleLabels: Record<string, string> = {
-        admin: 'Admin (Администратор)',
-        school: 'School (Школа)',
-        client: 'User (Пользователь)',
+      const roleDisplayNames: Record<string, string> = {
+        admin: '🔴 Admin',
+        school: '🏫 School',
+        tester: '🧪 Tester',
+        user: '🟢 User',
       };
+
+      const labels = finalRoles.map((r) => roleDisplayNames[r] || r).join(', ');
 
       return res.json({
         success: true,
-        message: `Роль пользователя "${updatedUser.full_name}" успешно изменена на "${roleLabels[dbRole] || roleUpper}"`,
+        message: `Роли пользователя "${updatedUser.full_name}" успешно обновлены: ${labels}`,
         data: {
           id: updatedUser.id,
           full_name: updatedUser.full_name,
-          role: roleUpper === 'SCHOOL' ? 'SCHOOL' : (roleUpper === 'ADMIN' ? 'ADMIN' : 'USER'),
-          dbRole: updatedUser.role,
+          roles: updatedUser.roles,
+          role: updatedUser.roles[0] ? updatedUser.roles[0].toUpperCase() : 'USER',
         },
       });
     } catch (error: any) {
-      console.error('[AdminController.updateUserRole]', error);
+      console.error('[AdminController.updateUserRoles]', error);
       return res.status(500).json({ success: false, message: error.message });
     }
+  }
+
+  // Alias for backward compatibility
+  public static async updateUserRole(req: Request, res: Response) {
+    return AdminController.updateUserRoles(req, res);
   }
 
   /**

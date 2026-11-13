@@ -567,13 +567,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </p>
                 </div>
 
-                {/* Full Width Close Button */}
+                {/* Full Width Back to Login Button */}
                 <button
                   type="button"
                   onClick={() => {
-                    if (onClose) {
-                      onClose();
-                    }
                     setAuthView('login');
                     setErrorMsg('');
                     setSuccessMsg('');
@@ -581,7 +578,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   }}
                   className="w-full bg-[#00B050] hover:bg-[#009644] active:scale-[0.99] text-white font-bold py-3.5 rounded-xl transition-all text-base mt-6 cursor-pointer shadow-md shadow-[#00B050]/20"
                 >
-                  {t.backToLoginBtn || t.close || 'Закрыть'}
+                  {t.backToLoginBtn || 'Вернуться ко входу'}
                 </button>
               </div>
             ) : (

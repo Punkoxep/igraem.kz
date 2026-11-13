@@ -1,3 +1,8 @@
+/**
+ * @file ProfileTab.tsx
+ * @description Вкладка личного профиля пользователя: настройки, роли, доступ школы, принудительное открытие замка и переход к турнирам.
+ */
+
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   User as UserIcon,
@@ -19,12 +24,14 @@ import {
   Plus,
   Pencil,
   Bell,
-  FileText
+  FileText,
+  Trophy
 } from 'lucide-react';
 import { CityName, Venue } from '../types';
 import { Language, LANGUAGE_NAMES, translations } from '../i18n/translations';
 import { UserProfile, api } from '../services/api';
 import { registerServiceWorkerAndSubscribe, unsubscribePush, isPushSupported } from '../utils/webPush';
+import { AdminEventsModal } from './events/AdminEventsModal';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -34,18 +41,42 @@ const isStubOrEmptyEmail = (email?: string | null): boolean => {
   return trimmed.startsWith('unique_') || (trimmed.endsWith('@igraem.kz') && trimmed.startsWith('test_'));
 };
 
+/**
+ * Пропсы вкладки профиля пользователя.
+ */
 interface ProfileTabProps {
+  /** Профиль текущего авторизованного пользователя */
   userProfile?: UserProfile | null;
+  /** Номер телефона пользователя */
   userPhone: string;
+  /** Текущий выбранный город */
   currentCity: CityName;
+  /** Активный язык локализации интерфейса */
   currentLang: Language;
+  /** Обработчик переключения языка */
   onSelectLang: (lang: Language) => void;
+  /** Обработчик выхода из учетной записи */
   onLogout: () => void;
+  /** Коллбэк обновления данных профиля */
   onProfileUpdated?: (updatedProfile: UserProfile) => void;
+  /** Список бронирований для отображения статистики */
   bookings?: any[];
+  /** Список спортивных площадок для выбора корта при экстренном открытии */
   venues?: Venue[];
 }
 
+/**
+ * Компонент вкладки личного профиля пользователя (ProfileTab).
+ * 
+ * Включает в себя:
+ * 1. Управление учетными данными: привязка и верификация Email через Resend, привязка ИИН.
+ * 2. Web Push уведомления: регистрация Service Worker и подписка через VAPID-ключ сервера.
+ * 3. Локализация: переключение языка интерфейса (KZ / RU).
+ * 4. Привилегированные действия (RBAC):
+ *    - Доступ школы (`school` / `teacher`): открытие замка для уроков.
+ *    - Админ-панель (`admin` / `superadmin`): экстренное открытие любого замка (`Force Unlock`).
+ *    - Модерация турниров: доступ к кнопке и модалке `AdminEventsModal` открыт только при наличии роли `tester` или `admin` (`isTesterAdmin`).
+ */
 export const ProfileTab: React.FC<ProfileTabProps> = ({
   userProfile,
   userPhone,
@@ -83,6 +114,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   const [selectedGroundId, setSelectedGroundId] = useState<string>('');
   const [isForceUnlocking, setIsForceUnlocking] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [isAdminEventsModalOpen, setIsAdminEventsModalOpen] = useState(false);
 
   useEffect(() => {
     if (userProfile?.email !== undefined) {
@@ -567,12 +599,19 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
         </div>
       </div>
 
-      {/* BLOCK 5: Доступ школы / Панель администратора */}
+      {/* BLOCK 5: Привилегированный доступ (RBAC: Школа, Администратор, Тестировщик)
+          - `isSchool`: дает доступ учителям физкультуры открывать замок площадки в учебные часы.
+          - `isAdmin`: дает право экстренного принудительного открытия любого замка площадки через TTLock Cloud API.
+          - `isTesterAdmin`: открывает интерфейс модерации турниров и мероприятий исключительно для администраторов с ролью tester. */}
       {(() => {
-        const userRoleLower = (userProfile?.role || '').toLowerCase();
-        const isAdmin = userRoleLower === 'admin' || userRoleLower === 'superadmin';
-        const isSchool = userRoleLower === 'school' || userRoleLower === 'teacher';
-        const isPrivileged = isAdmin || isSchool;
+        const userRoles: string[] = Array.isArray(userProfile?.roles)
+          ? userProfile.roles.map((r: string) => r.toLowerCase())
+          : [(userProfile?.role || '').toLowerCase()];
+        const isAdmin = userRoles.includes('admin') || userRoles.includes('superadmin');
+        const isSchool = userRoles.includes('school') || userRoles.includes('teacher');
+        const isTester = userRoles.includes('tester');
+        const isTesterAdmin = isAdmin || isTester;
+        const isPrivileged = isAdmin || isSchool || isTester;
 
         if (!isPrivileged) return null;
 
@@ -600,6 +639,16 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               <Unlock className="w-4 h-4" />
               <span>Открыть замок</span>
             </button>
+            {isTesterAdmin && (
+              <button
+                type="button"
+                onClick={() => setIsAdminEventsModalOpen(true)}
+                className="w-full bg-amber-500 hover:bg-amber-600 active:scale-[0.99] text-white font-bold py-3.5 rounded-xl text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              >
+                <Trophy className="w-4 h-4" />
+                <span>Управление турнирами и мероприятиями</span>
+              </button>
+            )}
           </div>
         );
       })()}
@@ -988,6 +1037,13 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Admin Events Management Modal */}
+      <AdminEventsModal
+        isOpen={isAdminEventsModalOpen}
+        onClose={() => setIsAdminEventsModalOpen(false)}
+        venues={venues}
+      />
     </div>
   );
 };

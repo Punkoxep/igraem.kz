@@ -11,8 +11,9 @@ app.listen(PORT, () => {
   console.log(`📊 Admin & Test Dashboard (TTLock Mock, Gateways, IIN): http://localhost:${PORT}/admin`);
   console.log(`=======================================================`);
 
-  // Initialize TTLock Gateway Health Cron Monitoring, Automated No-Show Worker & 30-min Booking Reminders
+  // Initialize TTLock Gateway Health Cron Monitoring, Automated No-Show Worker, 30-min Booking Reminders & 08:01 Passage Mode Cron
   CronService.initGatewayMonitoring();
   CronService.initNoShowAutoCheck();
   CronService.initBookingRemindersCron();
+  CronService.initPassageModeCron();
 });

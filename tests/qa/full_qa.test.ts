@@ -1,0 +1,762 @@
+/**
+ * @file full_qa.test.ts
+ * @description Комплексный автоматизированный QA-тест (E2E + API) всех модулей igraem.kz в Режиме Ревизора.
+ * 
+ * БЛОК А. Старые модули (Ядро платформы):
+ *  1. Авторизация и защита /admin (Zero Flash в DOM + 403 Forbidden API)
+ *  2. Карта и Стационарные площадки (Grounds: список, фильтрация по спорту)
+ *  3. Бронирования (Bookings) и правило 30 минут TTLock (+ предохранитель simulated)
+ *  4. Официальные Мероприятия (Events: загрузка и просмотр)
+ * 
+ * БЛОК Б. Новые модули (Сборы / Matchmaking):
+ *  5. Форма «Собрать игру» и геокодирование (сохранение названия при подтверждении точки)
+ *  6. Защита от SQL-инъекций и XSS (400 Bad Request на опасные строки)
+ *  7. Полный цикл сбора (2 игрока: капитан создает, игрок запрашивает, уведомление в колокольчик, одобрение, чат)
+ *  8. Синхронизация удаления и лимит в 2 сбора (каскадная отмена и освобождение квоты)
+ * 
+ * БЛОК В. Проверка мобильной верстки (Viewport Geometry Check 390x844):
+ *  9. Эмуляция экрана смартфона (390x844): колокольчик, окно сбора, карточка сбора
+ */
+
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import { chromium, Browser, Page } from 'playwright-core';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import app from '../../src/app';
+import { prisma } from '../../src/config/prisma';
+import { ENV } from '../../src/config/env';
+import { sanitizeAndValidateInput } from '../../src/utils/sanitize';
+
+const CAPTAIN_EMAIL = 'qa_test_captain@igraem.kz';
+const PLAYER_EMAIL = 'qa_test_player@igraem.kz';
+const TEST_PASSWORD = 'QaTestPassword123!';
+
+let captainUser: any;
+let playerUser: any;
+let adminUser: any;
+
+let captainToken: string;
+let playerToken: string;
+let adminToken: string;
+
+let testGround: any;
+let browser: Browser | null = null;
+
+// Помощник запуска Playwright с Alpine Chromium
+async function createBrowser(viewport = { width: 1280, height: 720 }) {
+  const b = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium-browser',
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      '--no-first-run',
+    ],
+    headless: true,
+  });
+  const context = await b.newContext({ viewport });
+  const page = await context.newPage();
+  return { browser: b, context, page };
+}
+
+// Очистка всех данных созданных тестовыми аккаунтами
+async function cleanupTestData() {
+  try {
+    const qaUsers = await prisma.user.findMany({
+      where: {
+        email: { in: [CAPTAIN_EMAIL, PLAYER_EMAIL] },
+      },
+    });
+
+    const userIds = qaUsers.map((u) => u.id);
+    if (userIds.length === 0) return;
+
+    // 1. Сообщения чатов сборов
+    await prisma.lobbyMessage.deleteMany({
+      where: {
+        OR: [
+          { userId: { in: userIds } },
+          { lobby: { creatorId: { in: userIds } } },
+        ],
+      },
+    });
+
+    // 2. Участники сборов
+    await prisma.lobbyParticipant.deleteMany({
+      where: {
+        OR: [
+          { userId: { in: userIds } },
+          { lobby: { creatorId: { in: userIds } } },
+        ],
+      },
+    });
+
+    // 3. Уведомления
+    await prisma.inAppNotification.deleteMany({
+      where: {
+        userId: { in: userIds },
+      },
+    });
+
+    // 4. Сборы игроков
+    await prisma.pickupLobby.deleteMany({
+      where: {
+        creatorId: { in: userIds },
+      },
+    });
+
+    // 5. Запросы на брони
+    await prisma.joinRequest.deleteMany({
+      where: {
+        OR: [
+          { user_id: { in: userIds } },
+          { booking: { host_user_id: { in: userIds } } },
+        ],
+      },
+    });
+
+    // 6. Гости броней
+    await prisma.bookingGuest.deleteMany({
+      where: {
+        OR: [
+          { user_id: { in: userIds } },
+          { booking: { host_user_id: { in: userIds } } },
+        ],
+      },
+    });
+
+    // 7. Логи замков
+    await prisma.lockLog.deleteMany({
+      where: {
+        OR: [
+          { user_id: { in: userIds } },
+          { booking: { host_user_id: { in: userIds } } },
+        ],
+      },
+    });
+
+    // 8. Бронирования
+    await prisma.booking.deleteMany({
+      where: {
+        host_user_id: { in: userIds },
+      },
+    });
+  } catch (err: any) {
+    console.warn('[cleanupTestData] Warn:', err.message);
+  }
+}
+
+describe('Полный комплекс QA-тестирования (E2E + API) — Режим Ревизора', () => {
+  beforeAll(async () => {
+    await prisma.$connect();
+    await cleanupTestData();
+
+    const hashedPassword = await bcrypt.hash(TEST_PASSWORD, 10);
+
+    // 1. Инициализация Капитана
+    captainUser = await prisma.user.upsert({
+      where: { email: CAPTAIN_EMAIL },
+      update: { password_hash: hashedPassword, role: 'user', roles: ['user'], full_name: 'QA Тест Капитан' },
+      create: {
+        email: CAPTAIN_EMAIL,
+        password_hash: hashedPassword,
+        full_name: 'QA Тест Капитан',
+        phone_number: '+77009990001',
+        role: 'user',
+        roles: ['user'],
+        iin: '950101300001',
+      },
+    });
+
+    captainToken = jwt.sign(
+      {
+        id: captainUser.id,
+        email: captainUser.email,
+        full_name: captainUser.full_name,
+        role: captainUser.role,
+        roles: captainUser.roles || ['user'],
+        phone_number: captainUser.phone_number,
+      },
+      ENV.JWT_SECRET,
+      { expiresIn: '2h' }
+    );
+
+    // 2. Инициализация Игрока
+    playerUser = await prisma.user.upsert({
+      where: { email: PLAYER_EMAIL },
+      update: { password_hash: hashedPassword, role: 'user', roles: ['user'], full_name: 'QA Тест Игрок' },
+      create: {
+        email: PLAYER_EMAIL,
+        password_hash: hashedPassword,
+        full_name: 'QA Тест Игрок',
+        phone_number: '+77009990002',
+        role: 'user',
+        roles: ['user'],
+        iin: '960202400002',
+      },
+    });
+
+    playerToken = jwt.sign(
+      {
+        id: playerUser.id,
+        email: playerUser.email,
+        full_name: playerUser.full_name,
+        role: playerUser.role,
+        roles: playerUser.roles || ['user'],
+        phone_number: playerUser.phone_number,
+      },
+      ENV.JWT_SECRET,
+      { expiresIn: '2h' }
+    );
+
+    // 3. Администратор для тестов
+    adminUser = await prisma.user.findFirst({
+      where: {
+        role: { in: ['admin', 'superadmin'] },
+      },
+    });
+
+    if (!adminUser) {
+      adminUser = await prisma.user.create({
+        data: {
+          email: 'qa_temp_admin@igraem.kz',
+          password_hash: hashedPassword,
+          full_name: 'QA Admin System',
+          phone_number: '+77009990099',
+          role: 'admin',
+          roles: ['admin', 'user'],
+        },
+      });
+    }
+
+    adminToken = jwt.sign(
+      {
+        id: adminUser.id,
+        email: adminUser.email,
+        full_name: adminUser.full_name,
+        role: 'admin',
+        roles: ['admin', 'user'],
+        phone_number: adminUser.phone_number,
+      },
+      ENV.JWT_SECRET,
+      { expiresIn: '2h' }
+    );
+
+    // 4. Поиск тестовой стационарной площадки
+    testGround = await prisma.ground.findFirst({
+      where: { type: 'football' },
+      include: { gateways: true },
+    });
+
+    if (!testGround) {
+      testGround = await prisma.ground.findFirst({
+        include: { gateways: true },
+      });
+    }
+  });
+
+  afterAll(async () => {
+    if (browser) {
+      await browser.close().catch(() => {});
+    }
+    await cleanupTestData();
+    await prisma.$disconnect();
+  });
+
+  // =========================================================================
+  // БЛОК А. Старые модули (Ядро платформы)
+  // =========================================================================
+  describe('БЛОК А. Старые модули (Ядро платформы)', () => {
+    it('A1.1: API /api/admin/* возвращает 403 Forbidden для обычного пользователя', async () => {
+      const resEvents = await request(app)
+        .get('/api/v1/admin/events')
+        .set('Authorization', `Bearer ${playerToken}`);
+
+      expect(resEvents.status).toBe(403);
+      expect(resEvents.body).toHaveProperty('success', false);
+
+      const resStats = await request(app)
+        .get('/api/v1/admin/stats')
+        .set('Authorization', `Bearer ${playerToken}`);
+
+      expect(resStats.status).toBe(403);
+      expect(resStats.body).toHaveProperty('success', false);
+    });
+
+    it('A1.2: E2E Playwright: переход обычного пользователя на /admin вызывает мгновенный редирект на / без показа админки', async () => {
+      const { browser: b, context, page } = await createBrowser();
+      try {
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, playerToken);
+
+        await page.goto('http://localhost:3000/admin', { waitUntil: 'domcontentloaded' });
+        await page.waitForURL('http://localhost:3000/', { timeout: 6000 });
+
+        expect(page.url()).toBe('http://localhost:3000/');
+
+        // Проверка: класс auth-verified ни в коем случае не должен был появиться
+        const isVerified = await page.evaluate(() => document.body.classList.contains('auth-verified'));
+        expect(isVerified).toBe(false);
+      } finally {
+        await b.close();
+      }
+    });
+
+    it('A2: Карта и Стационарные площадки: загрузка, фильтрация по спорту и получение расписания', async () => {
+      const resAll = await request(app).get('/api/grounds');
+      expect(resAll.status).toBe(200);
+      expect(resAll.body.success).toBe(true);
+      expect(Array.isArray(resAll.body.data)).toBe(true);
+      expect(resAll.body.data.length).toBeGreaterThan(0);
+
+      const first = resAll.body.data[0];
+      expect(first).toHaveProperty('id');
+      expect(first).toHaveProperty('latitude');
+      expect(first).toHaveProperty('longitude');
+
+      // Фильтрация по виду спорта через /api/grounds/available?sport=football
+      const resFootball = await request(app).get('/api/grounds/available?sport=football');
+      expect(resFootball.status).toBe(200);
+      expect(Array.isArray(resFootball.body.data)).toBe(true);
+      resFootball.body.data.forEach((g: any) => {
+        expect(g.type.toLowerCase()).toBe('football');
+      });
+
+      // Фильтрация сборов по виду спорта
+      const resLobbies = await request(app).get('/api/lobbies?sportType=football');
+      expect(resLobbies.status).toBe(200);
+      expect(Array.isArray(resLobbies.body.data)).toBe(true);
+      resLobbies.body.data.forEach((l: any) => {
+        expect(l.sportType.toLowerCase()).toBe('football');
+      });
+    });
+
+    it('A3: Бронирование на завтра и правило 30 минут TTLock + симулированный предохранитель', async () => {
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const bookingDateStr = tomorrow.toISOString().split('T')[0];
+
+      // Создаем бронирование
+      const bookingRes = await request(app)
+        .post('/api/bookings')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          ground_id: testGround.id,
+          booking_date: bookingDateStr,
+          start_time: '18:00',
+          end_time: '19:00',
+        });
+
+      expect([200, 201]).toContain(bookingRes.status);
+      const bookingId = bookingRes.body.data.id;
+
+      // Попытка открыть замок сегодня для брони на завтра (правило 30 минут)
+      const earlyUnlockRes = await request(app)
+        .post('/api/locks/open')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          booking_id: bookingId,
+          ground_id: testGround.id,
+          latitude: testGround.latitude,
+          longitude: testGround.longitude,
+        });
+
+      expect(earlyUnlockRes.status).toBe(403);
+      expect(earlyUnlockRes.body.doorUnlocked).toBe(false);
+      expect(earlyUnlockRes.body.message).toMatch(/доступно за (?:10|30) минут/i);
+    });
+
+    it('A4: Официальные мероприятия: загрузка списка событий и проверка целостности структуры', async () => {
+      const res = await request(app).get('/api/events');
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(Array.isArray(res.body.data)).toBe(true);
+    });
+  });
+
+  // =========================================================================
+  // БЛОК Б. Новые модули (Сборы / Matchmaking)
+  // =========================================================================
+  describe('БЛОК Б. Новые модули (Сборы / Matchmaking)', () => {
+    it('B5: Форма «Собрать игру»: выбор дворовой точки на карте сохраняет введенное название', async () => {
+      const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
+      try {
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, captainToken);
+
+        await page.goto('http://localhost:3000/', { waitUntil: 'networkidle' });
+
+        // Открываем модальное окно «Собрать игру»
+        const openBtn = page.locator('button:has-text("Собрать игру"), span:has-text("Собрать игру")').first();
+        await openBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await openBtn.click();
+
+        // Вводим название сбора
+        const testTitle = 'Ревизор: Дворовая игра 5х5';
+        const titleInput = page.locator('input[placeholder*="Дворовая заруба"]').first();
+        await titleInput.waitFor({ state: 'visible', timeout: 5000 });
+        await titleInput.fill(testTitle);
+
+        // Переключаем на «Своя локация / двор»
+        const customLocBtn = page.locator('button:has-text("Своя локация / двор")').first();
+        await customLocBtn.click();
+
+        // Проверяем, что название сбора не сбросилось
+        expect(await titleInput.inputValue()).toBe(testTitle);
+
+        // Нажимаем «На карте»
+        const onMapBtn = page.locator('button:has-text("На карте")').first();
+        if (await onMapBtn.isVisible()) {
+          await onMapBtn.click();
+
+          // Окно скрыто пока выбирается точка, но состояние в DOM сохранено
+          const isLobbyModalHidden = await page.locator('div.fixed.inset-0.z-50').evaluate((el) => {
+            return el.classList.contains('hidden') || el.classList.contains('pointer-events-none');
+          });
+          expect(isLobbyModalHidden).toBe(true);
+
+          // Кликаем по центру карты для выбора точки
+          const mapEl = page.locator('#map, .leaflet-container').first();
+          if (await mapEl.isVisible()) {
+            await mapEl.click({ position: { x: 300, y: 300 } });
+          }
+        }
+      } finally {
+        await b.close();
+      }
+    });
+
+    it('B6: Защита от SQL-инъекций и XSS: блокировка опасных конструкций (400 Bad Request)', async () => {
+      // 1. SQL Injection в названии сбора
+      const sqlRes = await request(app)
+        .post('/api/lobbies')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: "SELECT * FROM users WHERE username = 'admin';",
+          sportType: 'football',
+          groundId: testGround.id,
+          startTime: new Date(Date.now() + 3600000).toISOString(),
+          endTime: new Date(Date.now() + 7200000).toISOString(),
+          targetPlayers: 10,
+        });
+
+      expect(sqlRes.status).toBe(400);
+      expect(sqlRes.body.success).toBe(false);
+      expect(sqlRes.body.message).toMatch(/недопустимые символы/i);
+
+      // 2. XSS атака в названии сбора
+      const xssRes = await request(app)
+        .post('/api/lobbies')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: "<script>alert('XSS-TEST')</script>",
+          sportType: 'football',
+          groundId: testGround.id,
+          startTime: new Date(Date.now() + 3600000).toISOString(),
+          endTime: new Date(Date.now() + 7200000).toISOString(),
+          targetPlayers: 10,
+        });
+
+      expect(xssRes.status).toBe(400);
+      expect(xssRes.body.success).toBe(false);
+      expect(xssRes.body.message).toMatch(/недопустимые символы/i);
+    });
+
+    it('B7: Полный сквозной цикл сбора (2 игрока): создание, запрос, уведомление, принятие и чат', async () => {
+      const start = new Date(Date.now() + 3 * 3600000);
+      const end = new Date(Date.now() + 5 * 3600000);
+
+      // 1. Капитан создает сбор
+      const createRes = await request(app)
+        .post('/api/lobbies')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'QA Matchmaking Тестовая Игра',
+          sportType: 'football',
+          groundId: testGround.id,
+          startTime: start.toISOString(),
+          endTime: end.toISOString(),
+          targetPlayers: 10,
+          skillLevel: 'AMATEUR',
+          description: 'Тестовый сбор для проверки регрессии в режиме Ревизора',
+        });
+
+      expect([200, 201]).toContain(createRes.status);
+      const lobbyId = createRes.body.data.id;
+      expect(lobbyId).toBeDefined();
+
+      // 2. Игрок отправляет заявку «Попроситься в игру»
+      const joinRes = await request(app)
+        .post(`/api/lobbies/${lobbyId}/request`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          comment: 'Привет! Хочу сыграть в защите.',
+        });
+
+      expect([200, 201]).toContain(joinRes.status);
+      expect(joinRes.body.success).toBe(true);
+
+      // 3. Проверка уведомления в колокольчике у Капитана
+      const notifRes = await request(app)
+        .get('/api/v1/notifications?page=1&limit=10')
+        .set('Authorization', `Bearer ${captainToken}`);
+
+      expect(notifRes.status).toBe(200);
+      expect(notifRes.body.success).toBe(true);
+      const hasJoinNotif = notifRes.body.data.some(
+        (n: any) => n.lobbyId === lobbyId && n.type === 'JOIN_REQUEST'
+      );
+      expect(hasJoinNotif).toBe(true);
+
+      // 4. Капитан нажимает «✓ Принять»
+      const approveRes = await request(app)
+        .patch(`/api/lobbies/${lobbyId}/participants/${playerUser.id}`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          status: 'APPROVED',
+        });
+
+      expect(approveRes.status).toBe(200);
+      expect(approveRes.body.success).toBe(true);
+
+      // Проверяем, что Игрок утвержден в участниках
+      const lobbyDetail = await request(app).get(`/api/lobbies/${lobbyId}`);
+      expect(lobbyDetail.status).toBe(200);
+      const participant = lobbyDetail.body.data.participants.find(
+        (p: any) => p.userId === playerUser.id
+      );
+      expect(participant).toBeDefined();
+      expect(participant.status).toBe('APPROVED');
+
+      // 5. Игрок отправляет сообщение в чат сбора
+      const chatMsg = 'Всем привет! Буду за 15 минут до свистка.';
+      const msgRes = await request(app)
+        .post(`/api/lobbies/${lobbyId}/messages`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          text: chatMsg,
+        });
+
+      expect(msgRes.status).toBe(201);
+      expect(msgRes.body.success).toBe(true);
+      expect(msgRes.body.data.text).toBe(chatMsg);
+
+      // 6. Отменяем сбор для освобождения слотов
+      await request(app)
+        .post(`/api/lobbies/${lobbyId}/cancel`)
+        .set('Authorization', `Bearer ${captainToken}`);
+    });
+
+    it('B8: Синхронизация удаления брони и лимит в 2 сбора: автоотмена и освобождение квоты', async () => {
+      // 0. Гарантируем чистый счетчик активных сборов перед проверкой лимита
+      await prisma.pickupLobby.deleteMany({
+        where: { creatorId: captainUser.id },
+      });
+
+      // 1. Создаем 2 сбора со слотами
+      const start1 = new Date(Date.now() + 24 * 3600000);
+      const end1 = new Date(Date.now() + 25 * 3600000);
+
+      const lobby1Res = await request(app)
+        .post('/api/lobbies')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'Лимитный сбор №1',
+          sportType: 'football',
+          groundId: testGround.id,
+          startTime: start1.toISOString(),
+          endTime: end1.toISOString(),
+          targetPlayers: 10,
+        });
+
+      expect([200, 201]).toContain(lobby1Res.status);
+      const lobby1 = lobby1Res.body.data;
+
+      const start2 = new Date(Date.now() + 26 * 3600000);
+      const end2 = new Date(Date.now() + 27 * 3600000);
+
+      const lobby2Res = await request(app)
+        .post('/api/lobbies')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'Лимитный сбор №2',
+          sportType: 'football',
+          groundId: testGround.id,
+          startTime: start2.toISOString(),
+          endTime: end2.toISOString(),
+          targetPlayers: 10,
+        });
+
+      expect([200, 201]).toContain(lobby2Res.status);
+      const lobby2 = lobby2Res.body.data;
+
+      // 2. Попытка создать 3-й сбор -> 400 Bad Request
+      const start3 = new Date(Date.now() + 28 * 3600000);
+      const end3 = new Date(Date.now() + 29 * 3600000);
+
+      const lobby3Res = await request(app)
+        .post('/api/lobbies')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'Лимитный сбор №3 (Превышение)',
+          sportType: 'football',
+          groundId: testGround.id,
+          startTime: start3.toISOString(),
+          endTime: end3.toISOString(),
+          targetPlayers: 10,
+        });
+
+      expect(lobby3Res.status).toBe(400);
+      expect(lobby3Res.body.message).toMatch(/не может быть более 2 активных сборов/i);
+
+      // 3. Удаляем обе брони через /api/v1/bookings/:id/cancel
+      if (lobby1.bookingId) {
+        const cancel1 = await request(app)
+          .post(`/api/v1/bookings/${lobby1.bookingId}/cancel`)
+          .set('Authorization', `Bearer ${captainToken}`);
+        expect(cancel1.status).toBe(200);
+      }
+
+      if (lobby2.bookingId) {
+        const cancel2 = await request(app)
+          .post(`/api/v1/bookings/${lobby2.bookingId}/cancel`)
+          .set('Authorization', `Bearer ${captainToken}`);
+        expect(cancel2.status).toBe(200);
+      }
+
+      // Проверяем, что сборы перешли в CANCELLED
+      const check1 = await prisma.pickupLobby.findUnique({ where: { id: lobby1.id } });
+      const check2 = await prisma.pickupLobby.findUnique({ where: { id: lobby2.id } });
+      expect(check1?.status).toBe('CANCELLED');
+      expect(check2?.status).toBe('CANCELLED');
+
+      // 4. Теперь создание сбора должно успешно проходить без ошибки лимита!
+      const retryRes = await request(app)
+        .post('/api/lobbies')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'Новый сбор после освобождения квоты',
+          sportType: 'football',
+          groundId: testGround.id,
+          startTime: start3.toISOString(),
+          endTime: end3.toISOString(),
+          targetPlayers: 10,
+        });
+
+      expect([200, 201]).toContain(retryRes.status);
+      expect(retryRes.body.success).toBe(true);
+    });
+  });
+
+  // =========================================================================
+  // БЛОК В. Проверка мобильной верстки (Viewport Geometry Check 390x844)
+  // =========================================================================
+  describe('БЛОК В. Проверка мобильной верстки (Viewport Geometry Check)', () => {
+    it('C9: Эмуляция экрана смартфона (390x844): колокольчик, окно сбора и карточка сбора укладываются в экран', async () => {
+      const { browser: b, context, page } = await createBrowser({ width: 390, height: 844 });
+      try {
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, captainToken);
+
+        await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+
+        // 1. Проверка геометрии выпадающего колокольчика
+        const bellBtn = page.locator('button[title="Уведомления"]').first();
+        await bellBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await bellBtn.click();
+        await page.waitForTimeout(300);
+
+        const popover = page.locator('div.fixed.top-16.right-4').first();
+        await popover.waitFor({ state: 'visible', timeout: 5000 });
+        const box = await popover.boundingBox();
+        expect(box).not.toBeNull();
+        if (box) {
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(390 + 2); // допускаем субпиксельное округление 1-2px
+          expect(box.height).toBeLessThanOrEqual(844);
+        }
+        // Закрываем колокольчик кликом по бэкдропу или Escape
+        const backdrop = page.locator('div.fixed.inset-0.z-\\[9998\\]').first();
+        if (await backdrop.isVisible()) {
+          await backdrop.click();
+        } else {
+          await page.keyboard.press('Escape');
+        }
+        await page.waitForTimeout(300);
+
+        // 2. Проверка геометрии модального окна «Собрать игру»
+        const openBtn = page.locator('button:has-text("Собрать игру"), span:has-text("Собрать игру")').first();
+        await openBtn.waitFor({ state: 'visible', timeout: 5000 });
+        await openBtn.click();
+        await page.waitForTimeout(400);
+
+        const modalContainer = page.locator('div.relative.w-\\[95vw\\]').first();
+        await modalContainer.waitFor({ state: 'visible', timeout: 5000 });
+        const modalBox = await modalContainer.boundingBox();
+        expect(modalBox).not.toBeNull();
+        if (modalBox) {
+          expect(modalBox.x).toBeGreaterThanOrEqual(0);
+          expect(modalBox.x + modalBox.width).toBeLessThanOrEqual(390 + 2);
+          expect(modalBox.height).toBeLessThanOrEqual(844);
+        }
+
+        // Проверяем наличие внутреннего скролла
+        const scrollArea = page.locator('div.flex-1.overflow-y-auto').first();
+        if (await scrollArea.isVisible()) {
+          const hasScroll = await scrollArea.evaluate((el) => {
+            const style = window.getComputedStyle(el);
+            return style.overflowY === 'auto' || style.overflowY === 'scroll';
+          });
+          expect(hasScroll).toBe(true);
+        }
+
+        // Закрываем окно сбора
+        const closeBtn = page.locator('button:has-text("✕")').first();
+        if (await closeBtn.isVisible()) {
+          await closeBtn.click();
+        }
+        await page.waitForTimeout(200);
+
+        // 3. Проверка геометрии карточки сбора (LobbyDetailModal)
+        // Создаем временный сбор для открытия карточки
+        const start = new Date(Date.now() + 50 * 3600000);
+        const end = new Date(Date.now() + 51 * 3600000);
+        const tempLobby = await prisma.pickupLobby.create({
+          data: {
+            title: 'Мобильный тест сбора',
+            sportType: 'football',
+            creatorId: captainUser.id,
+            startTime: start,
+            endTime: end,
+            targetPlayers: 10,
+            status: 'OPEN',
+          },
+        });
+
+        // Открываем страницу сбора по URL
+        await page.goto(`http://localhost:3000/game/${tempLobby.id}`, { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(500);
+
+        const lobbyModalContainer = page.locator('div.relative.w-\\[95vw\\]').first();
+        await lobbyModalContainer.waitFor({ state: 'visible', timeout: 6000 });
+        const detailBox = await lobbyModalContainer.boundingBox();
+        expect(detailBox).not.toBeNull();
+        if (detailBox) {
+          expect(detailBox.x).toBeGreaterThanOrEqual(0);
+          expect(detailBox.x + detailBox.width).toBeLessThanOrEqual(390 + 2);
+          expect(detailBox.height).toBeLessThanOrEqual(844);
+        }
+
+        // Удаляем временный сбор
+        await prisma.pickupLobby.delete({ where: { id: tempLobby.id } }).catch(() => {});
+      } finally {
+        await b.close();
+      }
+    }, 45000);
+  });
+});

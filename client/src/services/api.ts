@@ -1,3 +1,5 @@
+import { PickupLobby, LobbyMessage, InAppNotification } from '../types';
+
 const API_BASE_URL = '/api/v1';
 
 export interface UserBanInfo {
@@ -14,6 +16,7 @@ export interface UserProfile {
   full_name: string;
   email?: string;
   role: string;
+  roles?: string[];
   birth_date?: string;
   gender?: string;
   is_blocked?: boolean;
@@ -31,6 +34,50 @@ export interface AuthResponse {
     token: string;
     user: UserProfile;
   };
+}
+
+export interface SportEvent {
+  id: string;
+  title: string;
+  organization?: string | null;
+  description?: string | null;
+  banner_url?: string | null;
+  logo_url?: string | null;
+  contact_name: string;
+  contact_phone: string;
+  date: string;
+  start_time: string;
+  end_time: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'COMPLETED';
+  invite_code: string;
+  ground_id: string;
+  ground?: any;
+  organizer_id: string;
+  organizer?: {
+    id: string;
+    full_name: string;
+    phone_number?: string;
+    avatar_url?: string | null;
+    email?: string | null;
+  };
+  participants?: Array<{
+    id: string;
+    event_id: string;
+    user_id: string;
+    joined_at: string;
+    user: {
+      id: string;
+      full_name: string;
+      phone_number?: string;
+      avatar_url?: string | null;
+      email?: string | null;
+    };
+  }>;
+  _count?: {
+    participants: number;
+  };
+  created_at?: string;
+  updated_at?: string;
 }
 
 class ApiService {
@@ -206,6 +253,31 @@ class ApiService {
   // --- Grounds APIs ---
   public async getGrounds(): Promise<{ success: boolean; data: any[] }> {
     return this.request('/grounds');
+  }
+
+  public async getAvailableGrounds(params?: {
+    date?: string;
+    slots?: string[];
+    sport?: string;
+    city?: string;
+  }): Promise<{
+    success: boolean;
+    date: string;
+    slots: string[];
+    total: number;
+    totalChecked: number;
+    data: any[];
+    availableGroundIds: string[];
+    unavailableGroundIds: string[];
+  }> {
+    const query = new URLSearchParams();
+    if (params?.date) query.set('date', params.date);
+    if (params?.slots && params.slots.length > 0) query.set('slots', params.slots.join(','));
+    if (params?.sport && params.sport !== 'all') query.set('sport', params.sport);
+    if (params?.city) query.set('city', params.city);
+
+    const qs = query.toString();
+    return this.request(`/grounds/available${qs ? `?${qs}` : ''}`);
   }
 
   // --- Bookings APIs ---
@@ -447,6 +519,282 @@ class ApiService {
     return this.request(`/admin/issues/${issueId}`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    });
+  }
+
+  // --- Events & Tournaments APIs ---
+  public async applyForEvent(payload: {
+    title: string;
+    organization?: string;
+    description?: string;
+    banner_url?: string;
+    logo_url?: string;
+    contact_name: string;
+    contact_phone: string;
+    ground_id: string;
+    date: string;
+    start_time: string;
+    end_time: string;
+  }): Promise<{ success: boolean; message?: string; data?: SportEvent }> {
+    return this.request('/events/apply', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async getGroundEvents(
+    groundId: string,
+    date?: string
+  ): Promise<{ success: boolean; data: SportEvent[] }> {
+    const query = date ? `?date=${date}` : '';
+    return this.request(`/events/ground/${groundId}${query}`);
+  }
+
+  public async getApprovedEvents(
+    date?: string
+  ): Promise<{ success: boolean; data: SportEvent[] }> {
+    const query = date ? `?date=${date}` : '';
+    return this.request(`/events/approved${query}`);
+  }
+
+  public async getEventById(
+    id: string
+  ): Promise<{ success: boolean; message?: string; data: SportEvent }> {
+    return this.request(`/events/${id}`);
+  }
+
+  public async joinEventByCode(
+    id: string,
+    code: string
+  ): Promise<{ success: boolean; message?: string; data?: any }> {
+    return this.request(`/events/${id}/join`, {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  }
+
+  public async getMyOrganizedEvents(): Promise<{ success: boolean; data: SportEvent[] }> {
+    return this.request('/events/my/organized');
+  }
+
+  public async getMyParticipatingEvents(): Promise<{ success: boolean; data: SportEvent[] }> {
+    return this.request('/events/my/participating');
+  }
+
+  public async getAdminEvents(filters?: {
+    status?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{
+    success: boolean;
+    data: SportEvent[];
+    message?: string;
+    counts?: { total: number; pending: number; approved: number; rejected: number; completed: number };
+    pagination?: { total: number; page: number; limit: number; totalPages: number };
+  }> {
+    const params = new URLSearchParams();
+    if (filters?.status) params.append('status', filters.status);
+    if (filters?.page) params.append('page', String(filters.page));
+    if (filters?.limit) params.append('limit', String(filters.limit));
+    const query = params.toString() ? `?${params.toString()}` : '';
+    return this.request(`/admin/events${query}`);
+  }
+
+  public async updateAdminEvent(
+    id: string,
+    data: Partial<SportEvent> & { ground_id?: string }
+  ): Promise<{ success: boolean; message?: string; data?: SportEvent }> {
+    return this.request(`/admin/events/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
+  public async removeAdminEventParticipant(
+    eventId: string,
+    userId: string
+  ): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/admin/events/${eventId}/participants/${userId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async unlockEventLock(payload: string | {
+    eventId: string;
+    groundId?: string;
+    latitude?: number;
+    longitude?: number;
+  }): Promise<{ success: boolean; message?: string; doorUnlocked?: boolean }> {
+    const body = typeof payload === 'string' 
+      ? { event_id: payload } 
+      : {
+          event_id: payload.eventId,
+          ground_id: payload.groundId,
+          latitude: payload.latitude,
+          longitude: payload.longitude,
+        };
+    return this.request('/locks/open', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  // ==========================================
+  // Pickup Games / Matchmaking Methods
+  // ==========================================
+
+  public async getLobbies(filters?: {
+    sportType?: string;
+    skillLevel?: string;
+    onlyAvailable?: boolean;
+    date?: string;
+    groundId?: string;
+  }): Promise<{ success: boolean; data: PickupLobby[]; message?: string }> {
+    const params = new URLSearchParams();
+    if (filters?.sportType) params.append('sportType', filters.sportType);
+    if (filters?.skillLevel) params.append('skillLevel', filters.skillLevel);
+    if (filters?.onlyAvailable !== undefined) params.append('onlyAvailable', String(filters.onlyAvailable));
+    if (filters?.date) params.append('date', filters.date);
+    if (filters?.groundId) params.append('groundId', filters.groundId);
+    const query = params.toString() ? `?${params.toString()}` : '';
+    return this.request(`/lobbies${query}`);
+  }
+
+  public async getLobbyById(id: string): Promise<{ success: boolean; data: PickupLobby; message?: string }> {
+    return this.request(`/lobbies/${id}`);
+  }
+
+  public async createLobby(payload: {
+    sportType: string;
+    title: string;
+    description?: string;
+    skillLevel: string;
+    groundId?: string | null;
+    customLat?: number | null;
+    customLng?: number | null;
+    customAddress?: string | null;
+    startTime: string;
+    endTime: string;
+    targetPlayers: number;
+  }): Promise<{ success: boolean; data?: PickupLobby; inviteLink?: string; message?: string }> {
+    return this.request('/lobbies', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async joinLobbyByInvite(inviteCode: string): Promise<{
+    success: boolean;
+    message?: string;
+    data?: PickupLobby;
+    isWaitlist?: boolean;
+  }> {
+    return this.request(`/lobbies/invite/${inviteCode}`, {
+      method: 'POST',
+    });
+  }
+
+  public async requestJoinLobby(id: string): Promise<{ success: boolean; message?: string; data?: any }> {
+    return this.request(`/lobbies/${id}/request`, {
+      method: 'POST',
+    });
+  }
+
+  public async respondLobbyParticipant(
+    lobbyId: string,
+    userId: string,
+    action: 'APPROVE' | 'REJECT' | 'APPROVED' | 'REJECTED'
+  ): Promise<{ success: boolean; message?: string; data?: any }> {
+    const status = action === 'APPROVE' || action === 'APPROVED' ? 'APPROVED' : 'REJECTED';
+    return this.request(`/lobbies/${lobbyId}/participants/${userId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ status, action }),
+    });
+  }
+
+  public async cancelLobby(id: string): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/lobbies/${id}/cancel`, {
+      method: 'POST',
+    });
+  }
+
+  public async verifyLobbyGame(
+    id: string,
+    attendedUserIds: string[]
+  ): Promise<{ success: boolean; message?: string; data?: any }> {
+    return this.request(`/lobbies/${id}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ attendedUserIds }),
+    });
+  }
+
+  public async getLobbyMessages(
+    id: string
+  ): Promise<{ success: boolean; data: LobbyMessage[]; message?: string }> {
+    return this.request(`/lobbies/${id}/messages`);
+  }
+
+  public async sendLobbyMessage(
+    id: string,
+    text: string
+  ): Promise<{ success: boolean; data?: LobbyMessage; message?: string }> {
+    return this.request(`/lobbies/${id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    });
+  }
+
+  public async leaveLobby(id: string): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/lobbies/${id}/leave`, {
+      method: 'POST',
+    });
+  }
+
+  public async unlockLobbyLock(payload: {
+    lobbyId: string;
+    groundId?: string;
+    latitude?: number;
+    longitude?: number;
+  }): Promise<{ success: boolean; message?: string; doorUnlocked?: boolean }> {
+    return this.request('/locks/open', {
+      method: 'POST',
+      body: JSON.stringify({
+        lobby_id: payload.lobbyId,
+        ground_id: payload.groundId,
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+      }),
+    });
+  }
+
+  // ==========================================
+  // In-App Notifications Methods
+  // ==========================================
+
+  public async getNotifications(
+    page = 1,
+    limit = 20
+  ): Promise<{
+    success: boolean;
+    data: InAppNotification[];
+    unreadCount: number;
+    pagination?: { total: number; page: number; limit: number; totalPages: number };
+  }> {
+    return this.request(`/notifications?page=${page}&limit=${limit}`);
+  }
+
+  public async markNotificationRead(id: string): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/notifications/${id}/read`, {
+      method: 'PATCH',
+    });
+  }
+
+  public async markAllNotificationsRead(): Promise<{ success: boolean; message?: string }> {
+    return this.request('/notifications/read-all', {
+      method: 'PATCH',
     });
   }
 }

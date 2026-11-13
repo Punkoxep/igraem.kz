@@ -9,8 +9,8 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Dedicated route for Interactive Web Test & Admin Dashboard (TTLock Mock toggle, Gateways, IIN Validator, Akimat Dashboard)
-app.get(['/admin', '/dashboard', '/test-dashboard'], (req, res) => {
+// Dedicated route for Interactive Web Test & Admin Dashboard (TTLock Mock toggle, Gateways, IIN Validator, Akimat Dashboard, Events Moderation)
+app.get(['/admin', '/admin/events', '/dashboard', '/test-dashboard'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
@@ -26,7 +26,7 @@ app.all(['/ttlock/callback', '/api/v1/ttlock/callback'], (req, res) => {
 });
 
 // API Routes
-app.use('/api/v1', router);
+app.use(['/api/v1', '/api'], router);
 
 // SPA Fallback for non-API GET routes to serve React app
 app.get('*', (req, res, next) => {

@@ -28,9 +28,10 @@ export class LocksController {
     try {
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
-      const userRole = (req.user.role || '').toUpperCase();
-      const isAdmin = userRole === 'ADMIN' || userRole === 'SUPERADMIN' || req.user.role === 'admin' || req.user.role === 'superadmin';
-      const isSchool = userRole === 'SCHOOL' || userRole === 'TEACHER' || req.user.role === 'school' || req.user.role === 'teacher';
+      const roles = (req.user.roles || (req.user.role ? [req.user.role] : ['user'])).map((r) => r.toLowerCase());
+      const userRole = (req.user.role || req.user.roles?.[0] || 'user').toUpperCase();
+      const isAdmin = roles.includes('admin') || roles.includes('superadmin');
+      const isSchool = roles.includes('school') || roles.includes('teacher');
       const isPrivileged = isAdmin || isSchool;
 
       const booking_id = req.body.booking_id || req.body.bookingId || req.params.id;
@@ -42,6 +43,72 @@ export class LocksController {
       let booking = null;
       let ground = null;
 
+      const lobby_id = req.body.lobby_id || req.body.lobbyId;
+      let isLobbyUnlock = false;
+      let activeLobby: any = null;
+
+      // 1. Приоритетная проверка сбора игроков (PickupLobby): строгое ограничение за 30 мин для ВСЕХ
+      if (lobby_id) {
+        const targetLobby = await prisma.pickupLobby.findUnique({
+          where: { id: lobby_id },
+          include: {
+            ground: { include: { gateways: true } },
+            participants: true,
+          },
+        });
+
+        if (!targetLobby) {
+          return res.status(404).json({
+            success: false,
+            message: 'Сбор игроков не найден',
+          });
+        }
+
+        const isCreator = targetLobby.creatorId === req.user?.id;
+        const isApprovedParticipant = targetLobby.participants.some(
+          (p) => p.userId === req.user?.id && p.status === 'APPROVED'
+        );
+
+        if (!isCreator && !isApprovedParticipant && !isAdmin) {
+          return res.status(403).json({
+            success: false,
+            message: 'У вас нет доступа к разблокировке замка для этого сбора игроков',
+          });
+        }
+
+        if (targetLobby.status === 'CANCELLED') {
+          return res.status(400).json({
+            success: false,
+            message: 'Этот сбор игроков был отменен',
+          });
+        }
+
+        if (!targetLobby.ground) {
+          return res.status(400).json({
+            success: false,
+            message: 'Сбор организован на произвольной точке без электронного замка TTLock',
+          });
+        }
+
+        // ЖЕСТКАЯ ПРОВЕРКА ВРЕМЕНИ ДЛЯ СБОРОВ (30 МИНУТ ДО НАЧАЛА И ДО ОКОНЧАНИЯ ИГРЫ)
+        // Действует строго для всех категорий пользователей, включая создателя и администратора
+        const now = new Date();
+        const unlockWindowStart = new Date(new Date(targetLobby.startTime).getTime() - 30 * 60 * 1000);
+        const unlockWindowEnd = new Date(targetLobby.endTime);
+
+        if (now < unlockWindowStart || now > unlockWindowEnd) {
+          return res.status(403).json({
+            success: false,
+            doorUnlocked: false,
+            message: 'Замок можно открыть только за 30 минут до начала и до окончания игры',
+          });
+        }
+
+        activeLobby = targetLobby;
+        isLobbyUnlock = true;
+        ground = targetLobby.ground;
+      }
+
       if (booking_id) {
         booking = await prisma.booking.findUnique({
           where: { id: booking_id },
@@ -49,46 +116,197 @@ export class LocksController {
             ground: { include: { gateways: true } },
             guests: true,
             joinRequests: true,
+            pickupLobby: { include: { participants: true } },
           },
         });
         if (booking) {
           ground = booking.ground;
+
+          // Если бронь привязана к сбору игроков, жестко применяем правило 30 минут для ВСЕХ
+          if (booking.pickupLobby) {
+            const now = new Date();
+            const unlockWindowStart = new Date(new Date(booking.pickupLobby.startTime).getTime() - 30 * 60 * 1000);
+            const unlockWindowEnd = new Date(booking.pickupLobby.endTime);
+
+            if (now < unlockWindowStart || now > unlockWindowEnd) {
+              return res.status(403).json({
+                success: false,
+                doorUnlocked: false,
+                message: 'Замок можно открыть только за 30 минут до начала и до окончания игры',
+              });
+            }
+          }
         }
       }
 
+      let isEventUnlock = false;
+      let activeEvent: any = null;
+
+      const toMinutes = (timeStr: string) => {
+        const [h, m] = (timeStr || '00:00').split(':').map(Number);
+        return (h || 0) * 60 + (m || 0);
+      };
+
       if (!booking && !isPrivileged) {
-        // Auto-detect active booking for regular user right now
-        const activeBookings = await prisma.booking.findMany({
-          where: {
-            booking_date: currentDateStr,
-            status: 'confirmed',
-          },
-          include: {
-            ground: { include: { gateways: true } },
-            guests: true,
-            joinRequests: true,
-          },
-        });
-
-        booking = activeBookings.find((b) => {
-          if (currentTimeStr < b.start_time || currentTimeStr > b.end_time) return false;
-
-          const isHost = b.host_user_id === req.user?.id;
-          const isApprovedGuest = b.guests.some((g) => g.user_id === req.user?.id && g.status === 'approved');
-          const isApprovedJoinRequest = b.joinRequests.some(
-            (r) => (r.user_iin === req.user?.iin || r.user_phone === req.user?.phone_number) && r.status === 'APPROVED'
-          );
-
-          return isHost || isApprovedGuest || isApprovedJoinRequest;
-        });
-
-        if (!booking) {
-          return res.status(400).json({
-            success: false,
-            message: 'У вас нет активного забронированного сеанса в данный момент',
-          });
+        const userId = req.user?.id;
+        if (!userId) {
+          return res.status(401).json({ success: false, message: 'Пользователь не авторизован' });
         }
-        ground = booking.ground;
+
+        const event_id = req.body.event_id || req.body.eventId;
+
+        if (lobby_id && isLobbyUnlock) {
+          // Уже проверен и инициализирован с жестким правилом 30 минут
+        } else if (event_id) {
+          const targetEvent = await prisma.event.findUnique({
+            where: { id: event_id },
+            include: {
+              ground: { include: { gateways: true } },
+              participants: true,
+            },
+          });
+
+          if (!targetEvent) {
+            return res.status(404).json({
+              success: false,
+              message: 'Мероприятие не найдено',
+            });
+          }
+
+          const isOrganizer = targetEvent.organizer_id === userId;
+          const isParticipantUser = targetEvent.participants.some((p) => p.user_id === userId);
+
+          if (!isOrganizer && !isParticipantUser) {
+            return res.status(403).json({
+              success: false,
+              message: 'У вас нет доступа к разблокировке замка для этого мероприятия',
+            });
+          }
+
+          if (targetEvent.status !== 'APPROVED') {
+            return res.status(400).json({
+              success: false,
+              message: 'Мероприятие еще не одобрено администратором',
+            });
+          }
+
+          const currentMin = toMinutes(currentTimeStr);
+          const startMin = toMinutes(targetEvent.start_time);
+          const endMin = toMinutes(targetEvent.end_time);
+
+          if (currentMin < startMin - 30 || currentMin > endMin) {
+            return res.status(403).json({
+              success: false,
+              message: `Открытие замка для мероприятия доступно с ${targetEvent.start_time} (за 30 мин) до ${targetEvent.end_time}`,
+            });
+          }
+
+          activeEvent = targetEvent;
+          isEventUnlock = true;
+          ground = targetEvent.ground;
+        } else {
+          // Check any active approved tournaments/events for today where user is participant/organizer
+          const startOfDay = new Date(`${currentDateStr}T00:00:00.000Z`);
+          const endOfDay = new Date(`${currentDateStr}T23:59:59.999Z`);
+
+          const candidateEvents = await prisma.event.findMany({
+            where: {
+              status: 'APPROVED',
+              date: { gte: startOfDay, lte: endOfDay },
+              ...(targetGroundId ? { ground_id: targetGroundId } : {}),
+              OR: [
+                { organizer_id: userId },
+                { participants: { some: { user_id: userId } } },
+              ],
+            },
+            include: {
+              ground: { include: { gateways: true } },
+              participants: true,
+            },
+          });
+
+          const currentMin = toMinutes(currentTimeStr);
+
+          activeEvent = candidateEvents.find((ev) => {
+            const startMin = toMinutes(ev.start_time);
+            const endMin = toMinutes(ev.end_time);
+            return currentMin >= startMin - 30 && currentMin <= endMin;
+          });
+
+          if (activeEvent) {
+            isEventUnlock = true;
+            ground = activeEvent.ground;
+          }
+        }
+
+        if (!activeEvent && !isLobbyUnlock) {
+          const now = new Date();
+          const candidateLobbies = await prisma.pickupLobby.findMany({
+            where: {
+              status: { in: ['OPEN', 'FULL', 'IN_PROGRESS'] },
+              groundId: targetGroundId ? targetGroundId : { not: null },
+              startTime: { lte: new Date(now.getTime() + 30 * 60 * 1000) },
+              endTime: { gte: now },
+              OR: [
+                { creatorId: req.user?.id },
+                { participants: { some: { userId: req.user?.id, status: 'APPROVED' } } },
+              ],
+            },
+            include: {
+              ground: { include: { gateways: true } },
+              participants: true,
+            },
+          });
+
+          if (candidateLobbies.length > 0) {
+            activeLobby = candidateLobbies[0];
+            isLobbyUnlock = true;
+            ground = activeLobby.ground;
+          }
+        }
+
+        if (!activeEvent && !isLobbyUnlock) {
+          // Auto-detect active booking for regular user right now
+          const activeBookings = await prisma.booking.findMany({
+            where: {
+              booking_date: currentDateStr,
+              status: 'confirmed',
+            },
+            include: {
+              ground: { include: { gateways: true } },
+              guests: true,
+              joinRequests: true,
+              pickupLobby: { include: { participants: true } },
+            },
+          });
+
+          booking = activeBookings.find((b) => {
+            if (currentTimeStr < b.start_time || currentTimeStr > b.end_time) return false;
+
+            const isHost = b.host_user_id === req.user?.id;
+            const isApprovedGuest = b.guests.some((g) => g.user_id === req.user?.id && g.status === 'approved');
+            const isApprovedJoinRequest = b.joinRequests.some(
+              (r) =>
+                r.status === 'APPROVED' &&
+                ((Boolean(r.user_id) && r.user_id === req.user?.id) ||
+                  (Boolean(req.user?.iin) && Boolean(r.user_iin) && r.user_iin === req.user?.iin) ||
+                  (Boolean(req.user?.phone_number) && Boolean(r.user_phone) && r.user_phone === req.user?.phone_number))
+            );
+            const isLobbyApprovedPlayer =
+              b.pickupLobby?.creatorId === req.user?.id ||
+              b.pickupLobby?.participants.some((p) => p.userId === req.user?.id && p.status === 'APPROVED');
+
+            return isHost || isApprovedGuest || isApprovedJoinRequest || Boolean(isLobbyApprovedPlayer);
+          });
+
+          if (!booking) {
+            return res.status(400).json({
+              success: false,
+              message: 'У вас нет активного забронированного сеанса, турнира или сбора игроков в данный момент',
+            });
+          }
+          ground = booking.ground;
+        }
       }
 
       // If user is privileged (SCHOOL or ADMIN) and no booking was matched, find ground directly
@@ -120,19 +338,26 @@ export class LocksController {
         }
       }
 
-      if (!booking && !isPrivileged) {
-        return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
+      if (!booking && !isEventUnlock && !isLobbyUnlock && !isPrivileged) {
+        return res.status(404).json({ success: false, message: 'Бронирование, мероприятие или сбор игроков не найдены' });
       }
 
-      // Check access rights if not privileged
+      // Check access rights if not privileged and not event unlock
       if (booking && !isPrivileged) {
         const isHost = booking.host_user_id === req.user.id;
         const isApprovedGuest = booking.guests.some((g) => g.user_id === req.user?.id && g.status === 'approved');
         const isApprovedJoinRequest = booking.joinRequests.some(
-          (r) => (r.user_iin === req.user?.iin || r.user_phone === req.user?.phone_number) && r.status === 'APPROVED'
+          (r) =>
+            r.status === 'APPROVED' &&
+            ((Boolean(r.user_id) && r.user_id === req.user?.id) ||
+              (Boolean(req.user?.iin) && Boolean(r.user_iin) && r.user_iin === req.user?.iin) ||
+              (Boolean(req.user?.phone_number) && Boolean(r.user_phone) && r.user_phone === req.user?.phone_number))
         );
+        const isLobbyApprovedPlayer =
+          booking.pickupLobby?.creatorId === req.user?.id ||
+          booking.pickupLobby?.participants.some((p) => p.userId === req.user?.id && p.status === 'APPROVED');
 
-        if (!isHost && !isApprovedGuest && !isApprovedJoinRequest) {
+        if (!isHost && !isApprovedGuest && !isApprovedJoinRequest && !isLobbyApprovedPlayer) {
           return res.status(403).json({
             success: false,
             message: 'У вас нет доступа к этой брони для разблокировки замка',
@@ -178,8 +403,8 @@ export class LocksController {
         }
       }
 
-      // GPS Geolocation Check - strictly enforced for regular users, BYPASSED for SCHOOL and ADMIN
-      if (!isPrivileged) {
+      // GPS Geolocation Check - strictly enforced for regular bookings, BYPASSED for SCHOOL, ADMIN, and approved events
+      if (!isPrivileged && !isEventUnlock) {
         const rawLat = req.body.latitude ?? req.body.userLatitude ?? req.body.user_latitude ?? req.body.lat;
         const rawLon = req.body.longitude ?? req.body.userLongitude ?? req.body.user_longitude ?? req.body.lng;
 
@@ -211,7 +436,7 @@ export class LocksController {
           });
         }
       } else {
-        console.log(`[LocksController.unlockByAppButton] Geolocation & Active Booking bypassed for privileged user: ${req.user.full_name} (${userRole})`);
+        console.log(`[LocksController.unlockByAppButton] Geolocation & Regular Booking checks bypassed (isPrivileged=${isPrivileged}, isEventUnlock=${isEventUnlock}) for user: ${req.user.full_name}`);
       }
 
       const gateway = ground!.gateways?.[0];
@@ -219,7 +444,8 @@ export class LocksController {
 
       const unlockResult = await TTLockService.unlockLock(
         ground!.ttlock_lock_id,
-        isGatewayOnline
+        isGatewayOnline,
+        req.user?.email
       );
 
       await prisma.lockLog.create({
@@ -227,14 +453,30 @@ export class LocksController {
           booking_id: booking?.id || null,
           user_id: req.user.id,
           ground_id: ground!.id,
-          method: isSchool ? 'school_remote_unlock' : (isAdmin ? 'admin_remote_unlock' : 'app_button'),
+          method: isEventUnlock
+            ? 'event_remote_unlock'
+            : (isLobbyUnlock
+                ? 'lobby_remote_unlock'
+                : (isSchool
+                    ? 'school_remote_unlock'
+                    : (isAdmin ? 'admin_remote_unlock' : 'app_button'))),
           unlock_type: unlockResult.mode,
           success: unlockResult.success,
           details: isPrivileged
             ? `Дистанционное открытие замка (${userRole}): ${req.user.full_name} на площадке "${ground!.name}"`
-            : unlockResult.message,
+            : (isEventUnlock
+                ? `Турнир: ${activeEvent?.title}`
+                : (isLobbyUnlock ? `Сбор игроков: ${activeLobby?.title}` : unlockResult.message)),
         },
       });
+
+      if (!unlockResult.success) {
+        return res.status(500).json({
+          success: false,
+          doorUnlocked: false,
+          message: unlockResult.message || 'Ошибка связи с замком TTLock',
+        });
+      }
 
       if (booking) {
         await prisma.booking.update({
@@ -245,13 +487,19 @@ export class LocksController {
 
       return res.json({
         success: unlockResult.success,
+        simulated: unlockResult.simulated || false,
         doorUnlocked: true,
-        message: unlockResult.success
-          ? `Замок на площадке "${ground!.name}" успешно открыт`
-          : `Ошибка открытия замка: ${unlockResult.message}`,
+        message: isEventUnlock
+          ? `Замок успешно открыт (доступ на турнир «${activeEvent?.title}»)`
+          : (isLobbyUnlock
+              ? `Замок успешно открыт (доступ на сбор «${activeLobby?.title}»)`
+              : (unlockResult.success ? `Замок на площадке "${ground!.name}" успешно открыт` : `Ошибка открытия замка: ${unlockResult.message}`)),
+        mode: unlockResult.mode,
+        ground: ground!.name,
         data: {
           ...unlockResult,
           booking_id: booking?.id || null,
+          event_id: activeEvent?.id || null,
           ground_name: ground!.name,
         },
       });
@@ -269,9 +517,9 @@ export class LocksController {
     try {
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
-      const userRole = (req.user.role || '').toUpperCase();
-      const isAdmin = userRole === 'ADMIN' || userRole === 'SUPERADMIN' || req.user.role === 'admin' || req.user.role === 'superadmin';
-      const isSchool = userRole === 'SCHOOL' || userRole === 'TEACHER' || req.user.role === 'school' || req.user.role === 'teacher';
+      const roles = (req.user.roles || (req.user.role ? [req.user.role] : ['user'])).map((r) => r.toLowerCase());
+      const isAdmin = roles.includes('admin') || roles.includes('superadmin');
+      const isSchool = roles.includes('school') || roles.includes('teacher');
 
       if (isAdmin || isSchool) {
         const defaultGround = await prisma.ground.findFirst();
@@ -300,6 +548,7 @@ export class LocksController {
           ground: true,
           guests: true,
           joinRequests: true,
+          pickupLobby: { include: { participants: true } },
         },
       });
 
@@ -309,13 +558,53 @@ export class LocksController {
         const isHost = b.host_user_id === req.user?.id;
         const isApprovedGuest = b.guests.some((g) => g.user_id === req.user?.id && g.status === 'approved');
         const isApprovedJoinRequest = b.joinRequests.some(
-          (r) => (r.user_iin === req.user?.iin || r.user_phone === req.user?.phone_number) && r.status === 'APPROVED'
+          (r) =>
+            r.status === 'APPROVED' &&
+            ((Boolean(r.user_id) && r.user_id === req.user?.id) ||
+              (Boolean(req.user?.iin) && Boolean(r.user_iin) && r.user_iin === req.user?.iin) ||
+              (Boolean(req.user?.phone_number) && Boolean(r.user_phone) && r.user_phone === req.user?.phone_number))
         );
+        const isLobbyApprovedPlayer =
+          b.pickupLobby?.creatorId === req.user?.id ||
+          b.pickupLobby?.participants.some((p) => p.userId === req.user?.id && p.status === 'APPROVED');
 
-        return isHost || isApprovedGuest || isApprovedJoinRequest;
+        return isHost || isApprovedGuest || isApprovedJoinRequest || Boolean(isLobbyApprovedPlayer);
       });
 
       if (!currentActive) {
+        const now = new Date();
+        const activeLobby = await prisma.pickupLobby.findFirst({
+          where: {
+            status: { in: ['OPEN', 'FULL', 'IN_PROGRESS'] },
+            groundId: { not: null },
+            startTime: { lte: new Date(now.getTime() + 30 * 60 * 1000) },
+            endTime: { gte: now },
+            OR: [
+              { creatorId: req.user.id },
+              { participants: { some: { userId: req.user.id, status: 'APPROVED' } } },
+            ],
+          },
+          include: { ground: true },
+        });
+
+        if (activeLobby && activeLobby.ground) {
+          const role = activeLobby.creatorId === req.user.id ? 'Организатор сбора' : 'Игрок сбора';
+          const formatTime = (d: Date) => d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+          return res.json({
+            success: true,
+            hasAccess: true,
+            data: {
+              booking_id: activeLobby.bookingId || null,
+              lobby_id: activeLobby.id,
+              ground_id: activeLobby.ground.id,
+              ground_name: activeLobby.ground.name,
+              qr_code_token: activeLobby.ground.qr_code_token,
+              timeSlot: `${formatTime(activeLobby.startTime)} - ${formatTime(activeLobby.endTime)}`,
+              role,
+            },
+          });
+        }
+
         return res.json({
           success: true,
           hasAccess: false,
@@ -323,7 +612,9 @@ export class LocksController {
         });
       }
 
-      const role = currentActive.host_user_id === req.user.id ? 'Хозяин слота' : 'Участник команды';
+      const role = (currentActive as any).pickupLobby
+        ? ((currentActive as any).pickupLobby.creatorId === req.user.id ? 'Организатор сбора' : 'Игрок сбора')
+        : (currentActive.host_user_id === req.user.id ? 'Хозяин слота' : 'Участник команды');
 
       return res.json({
         success: true,
@@ -351,9 +642,10 @@ export class LocksController {
     try {
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
-      const userRole = (req.user.role || '').toUpperCase();
-      const isAdmin = userRole === 'ADMIN' || userRole === 'SUPERADMIN' || req.user.role === 'admin' || req.user.role === 'superadmin';
-      const isSchool = userRole === 'SCHOOL' || userRole === 'TEACHER' || req.user.role === 'school' || req.user.role === 'teacher';
+      const roles = (req.user.roles || (req.user.role ? [req.user.role] : ['user'])).map((r) => r.toLowerCase());
+      const userRole = (req.user.role || req.user.roles?.[0] || 'user').toUpperCase();
+      const isAdmin = roles.includes('admin') || roles.includes('superadmin');
+      const isSchool = roles.includes('school') || roles.includes('teacher');
       const isPrivileged = isAdmin || isSchool;
 
       const { qr_code_token, userLatitude, user_latitude, userLongitude, user_longitude } = req.body;
@@ -375,7 +667,7 @@ export class LocksController {
       if (isPrivileged) {
         const gateway = ground.gateways[0];
         const isGatewayOnline = gateway ? gateway.status === 'online' : true;
-        const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline);
+        const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline, req.user?.email);
 
         await prisma.lockLog.create({
           data: {
@@ -420,11 +712,21 @@ export class LocksController {
         });
       }
 
+      if (!req.user) {
+        return res.status(401).json({ success: false, message: 'Не авторизован' });
+      }
+
+      const currentUser = req.user;
+
       // CASE B: Ground is OCCUPIED by active booking
-      const isHost = currentBooking.host_user_id === req.user.id;
-      const isApprovedGuest = currentBooking.guests.some((g) => g.user_id === req.user?.id && g.status === 'approved');
+      const isHost = currentBooking.host_user_id === currentUser.id;
+      const isApprovedGuest = currentBooking.guests.some((g) => g.user_id === currentUser.id && g.status === 'approved');
       const isApprovedJoinRequest = currentBooking.joinRequests.some(
-        (r) => (r.user_iin === req.user?.iin || r.user_phone === req.user?.phone_number) && r.status === 'APPROVED'
+        (r) =>
+          r.status === 'APPROVED' &&
+          ((Boolean(r.user_id) && r.user_id === currentUser.id) ||
+            (Boolean(currentUser.iin) && Boolean(r.user_iin) && r.user_iin === currentUser.iin) ||
+            (Boolean(currentUser.phone_number) && Boolean(r.user_phone) && r.user_phone === currentUser.phone_number))
       );
 
       // If already authorized host/guest/approved request, unlock door physically!
@@ -468,12 +770,12 @@ export class LocksController {
 
         const gateway = ground.gateways[0];
         const isGatewayOnline = gateway ? gateway.status === 'online' : true;
-        const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline);
+        const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline, req.user?.email);
 
         await prisma.lockLog.create({
           data: {
             booking_id: currentBooking.id,
-            user_id: req.user.id,
+            user_id: currentUser.id,
             ground_id: ground.id,
             method: 'qr_scan_authorized',
             unlock_type: unlockResult.mode,
@@ -506,16 +808,20 @@ export class LocksController {
       }
 
       let existingReq = currentBooking.joinRequests.find(
-        (r) => r.user_iin === req.user?.iin || r.user_phone === req.user?.phone_number
+        (r) =>
+          (Boolean(r.user_id) && r.user_id === currentUser.id) ||
+          (Boolean(currentUser.iin) && Boolean(r.user_iin) && r.user_iin === currentUser.iin) ||
+          (Boolean(currentUser.phone_number) && Boolean(r.user_phone) && r.user_phone === currentUser.phone_number)
       );
 
       if (!existingReq) {
         existingReq = await prisma.joinRequest.create({
           data: {
             booking_id: currentBooking.id,
-            user_iin: req.user.iin,
-            user_name: req.user.full_name,
-            user_phone: req.user.phone_number,
+            user_id: currentUser.id,
+            user_iin: currentUser.iin || null,
+            user_name: currentUser.full_name || currentUser.email || 'Игрок',
+            user_phone: currentUser.phone_number || null,
             status: 'PENDING_SPONTANEOUS',
           },
         });
@@ -542,9 +848,9 @@ export class LocksController {
     try {
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
-      const role = (req.user.role || '').toLowerCase();
-      const isAdmin = role === 'admin' || role === 'superadmin';
-      const isSchool = role === 'school' || role === 'teacher';
+      const roles = (req.user.roles || (req.user.role ? [req.user.role] : ['user'])).map((r) => r.toLowerCase());
+      const isAdmin = roles.includes('admin') || roles.includes('superadmin');
+      const isSchool = roles.includes('school') || roles.includes('teacher');
 
       if (!isAdmin && !isSchool) {
         return res.status(403).json({ success: false, message: 'Доступ запрещен: требуются права администратора или школы' });
@@ -604,6 +910,7 @@ export class LocksController {
 
       return res.json({
         success: unlockResult.success,
+        simulated: unlockResult.simulated || false,
         doorUnlocked: true,
         message: unlockResult.success
           ? (isSchool ? `Замок на площадке "${ground.name}" успешно открыт` : `Замок на площадке "${ground.name}" успешно открыт администратором`)

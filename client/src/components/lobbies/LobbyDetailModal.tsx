@@ -26,6 +26,7 @@ import {
   LogOut,
   Lock,
   Info,
+  Phone,
 } from 'lucide-react';
 import { PickupLobby, LobbyParticipant, LobbyMessage } from '../../types';
 import { api, UserProfile } from '../../services/api';
@@ -39,6 +40,17 @@ interface LobbyDetailModalProps {
   currentUser: UserProfile | null;
   userCoords?: { lat: number; lng: number } | null;
   onLobbyUpdated?: (updatedLobby: PickupLobby) => void;
+}
+
+function formatParticipantName(fullName?: string | null): { main: string; patronymic: string | null } {
+  if (!fullName) return { main: 'Игрок', patronymic: null };
+  const parts = fullName.trim().split(/\s+/);
+  if (parts.length >= 3) {
+    const main = `${parts[0]} ${parts[1]}`;
+    const patronymic = parts.slice(2).join(' ');
+    return { main, patronymic };
+  }
+  return { main: fullName, patronymic: null };
 }
 
 export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
@@ -75,6 +87,9 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
 
   // Resolved address for custom points
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
+
+  // Selected participant for detail popup
+  const [selectedParticipant, setSelectedParticipant] = useState<LobbyParticipant | null>(null);
 
   useEffect(() => {
     return () => {
@@ -530,34 +545,68 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
           {activeTab === 'info' ? (
             <>
               {/* Timing & Location Bar */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700">
-                <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#00B050] shrink-0">
-                    <Calendar className="w-3.5 h-3.5" />
+              <div className="grid grid-cols-1 sm:grid-cols-[175px_1fr] gap-3 text-xs text-slate-700">
+                <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 sm:p-3 flex items-center gap-2.5 shrink-0">
+                  <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#00B050] shrink-0">
+                    <Calendar className="w-4 h-4" />
                   </div>
                   <div>
-                    <div className="font-semibold text-xs">{formattedDate}</div>
-                    <div className="text-slate-500 text-[10px]">{formattedTime}</div>
+                    <div className="font-semibold text-xs text-slate-900">{formattedDate}</div>
+                    <div className="text-slate-500 text-[11px] font-medium">{formattedTime}</div>
                   </div>
                 </div>
 
-                <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 flex items-start gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#00B050] shrink-0 mt-0.5">
-                    <MapPin className="w-3.5 h-3.5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-xs leading-snug break-words">
-                      {lobby.ground
-                        ? lobby.ground.name
-                        : resolvedAddress || (!isGenericAddress(lobby.customAddress) ? lobby.customAddress : null) || 'Дворовая площадка'}
+                {(() => {
+                  if (lobby.ground) {
+                    return (
+                      <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 sm:p-3 flex items-start gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#00B050] shrink-0 mt-0.5">
+                          <MapPin className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-gray-900 text-sm whitespace-normal break-words leading-snug">
+                            {lobby.ground.name}
+                          </div>
+                          <div className="text-xs font-medium text-emerald-700 mt-0.5 whitespace-normal break-words">
+                            📍 {lobby.ground.address}
+                          </div>
+                          <div className="text-[11px] text-gray-400 mt-0.5">
+                            Стационарный корт • Замок TTLock
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const rawAddr =
+                    resolvedAddress ||
+                    (!isGenericAddress(lobby.customAddress) ? lobby.customAddress : null) ||
+                    'Дворовая площадка';
+                  const match = rawAddr.match(/^(.*?)\s*\((.*?)\)$/);
+                  const streetPart = match ? match[1].trim() : rawAddr;
+                  const placeName = match ? match[2].trim() : null;
+
+                  return (
+                    <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 sm:p-3 flex items-start gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#00B050] shrink-0 mt-0.5">
+                        <MapPin className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-gray-900 text-sm whitespace-normal break-words leading-snug">
+                          {streetPart}
+                        </div>
+                        {placeName && (
+                          <div className="text-xs font-medium text-emerald-700 mt-0.5 whitespace-normal break-words">
+                            📍 {placeName}
+                          </div>
+                        )}
+                        <div className="text-[11px] text-gray-400 mt-0.5">
+                          Точка на карте • Своя локация
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-slate-500 text-[10px] leading-tight mt-0.5">
-                      {lobby.ground
-                        ? lobby.ground.address
-                        : 'Точка на карте • Своя локация'}
-                    </div>
-                  </div>
-                </div>
+                  );
+                })()}
               </div>
 
               {lobby.description && (
@@ -685,34 +734,45 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {/* Approved Participants */}
                   {approvedParticipants.map((p, idx) => {
                     const isSelf = p.userId === currentUser?.id;
                     const isHost = p.userId === lobby.creatorId;
+                    const nameParts = formatParticipantName(p.user?.full_name);
+                    const statusLabel = isHost
+                      ? 'Организатор'
+                      : isSelf
+                      ? 'Это вы'
+                      : 'В команде';
+
                     return (
                       <div
                         key={p.id}
-                        className={`p-2.5 rounded-2xl border flex items-center gap-2 transition-all ${
+                        onClick={() => setSelectedParticipant(p)}
+                        className={`p-2.5 rounded-2xl border flex items-center gap-2.5 transition-all cursor-pointer hover:shadow-xs active:scale-98 ${
                           isSelf
-                            ? 'bg-emerald-50/70 border-emerald-300'
-                            : 'bg-slate-50 border-slate-200'
+                            ? 'bg-emerald-50/70 border-emerald-300 hover:border-emerald-400'
+                            : 'bg-slate-50 hover:bg-slate-100/80 border-slate-200'
                         }`}
+                        title="Нажмите для просмотра информации об игроке"
                       >
-                        <div className="w-8 h-8 rounded-full bg-white border border-slate-200 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0 shadow-2xs">
+                        <div className="w-9 h-9 rounded-full bg-white border border-slate-200 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0 shadow-2xs">
                           {p.user?.full_name?.charAt(0) || idx + 1}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold text-slate-800 truncate flex items-center gap-1">
-                            <span>{p.user?.full_name || `Игрок #${idx + 1}`}</span>
+                          <div className="text-sm font-semibold text-gray-900 leading-tight break-words flex items-center gap-1.5 flex-wrap">
+                            <span>{nameParts.main}</span>
                             {isHost && (
-                              <span className="text-[9px] bg-slate-200 text-slate-700 px-1 rounded-sm shrink-0">
+                              <span className="text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0.2 rounded-sm shrink-0">
                                 Орг
                               </span>
                             )}
                           </div>
-                          <div className="text-[10px] text-slate-400">
-                            {isSelf ? 'Это вы' : 'В команде'}
+                          <div className="text-xs text-gray-500 leading-tight mt-0.5 break-words">
+                            {nameParts.patronymic
+                              ? `${nameParts.patronymic} • ${statusLabel}`
+                              : statusLabel}
                           </div>
                         </div>
                       </div>
@@ -723,10 +783,10 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                   {Array.from({ length: spotsLeft }).map((_, idx) => (
                     <div
                       key={`empty-${idx}`}
-                      className="p-2.5 rounded-2xl border border-dashed border-slate-300 bg-slate-50/50 flex items-center justify-center gap-1.5 text-slate-400 text-xs"
+                      className="py-2 px-3 rounded-xl border border-dashed border-slate-300 bg-slate-50/40 flex items-center justify-center gap-1.5 text-slate-400 text-xs"
                     >
-                      <span>+</span>
-                      <span className="text-[11px]">Свободный слот</span>
+                      <span className="font-bold text-slate-400">+</span>
+                      <span className="text-[11px] font-medium text-slate-500">Свободный слот</span>
                     </div>
                   ))}
                 </div>
@@ -977,6 +1037,69 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
           )}
         </div>
       </div>
+
+      {/* Selected Participant Mini-Modal */}
+      {selectedParticipant && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-fade-in">
+          <div className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-slate-100 p-5 text-center animate-scale-up">
+            <button
+              type="button"
+              onClick={() => setSelectedParticipant(null)}
+              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-16 h-16 rounded-full bg-emerald-100 text-[#00B050] border-2 border-emerald-300 flex items-center justify-center text-xl font-bold mx-auto mb-3 shadow-xs">
+              {selectedParticipant.user?.full_name?.charAt(0) || 'И'}
+            </div>
+
+            <h4 className="text-base font-bold text-slate-900 leading-snug mb-1">
+              {selectedParticipant.user?.full_name || 'Участник игры'}
+            </h4>
+
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold mb-4 bg-emerald-50 text-emerald-800 border border-emerald-200">
+              {selectedParticipant.userId === lobby.creatorId
+                ? '👑 Организатор сбора'
+                : selectedParticipant.joinedVia === 'INVITE_LINK'
+                ? '🔗 В команде по инвайт-ссылке'
+                : '🗺️ В команде (заявка с карты)'}
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-left space-y-2 mb-4">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">Статус в матче:</span>
+                <span className="font-semibold text-emerald-700">✓ Подтвержден</span>
+              </div>
+
+              {(isCreator || selectedParticipant.userId === currentUser?.id) && (
+                <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-200/70">
+                  <span className="text-slate-400">Номер телефона:</span>
+                  {selectedParticipant.user?.phone_number ? (
+                    <a
+                      href={`tel:${selectedParticipant.user.phone_number}`}
+                      className="font-bold text-[#00B050] hover:underline flex items-center gap-1"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>{selectedParticipant.user.phone_number}</span>
+                    </a>
+                  ) : (
+                    <span className="text-slate-400 italic">Не указан</span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSelectedParticipant(null)}
+              className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors cursor-pointer"
+            >
+              Закрыть
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

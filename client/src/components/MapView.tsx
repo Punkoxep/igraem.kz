@@ -4,7 +4,7 @@ import { Navigation, Loader2, MapPin, X, Check } from 'lucide-react';
 import { CityName, Venue, Booking, PickupLobby } from '../types';
 import { CITIES_CONFIG } from '../data/venuesData';
 import { formatDateDDMMYYYY } from '../utils/date';
-import { formatGeocodedAddress } from '../utils/geo';
+import { resolveFullLocationAddress, formatGeocodedAddress } from '../utils/geo';
 
 export const getSportIcon = (sport: string): string => {
   const s = (sport || '').toLowerCase();
@@ -251,22 +251,16 @@ export const MapView: React.FC<MapViewProps> = ({
       setIsGeocoding(true);
 
       try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=ru`
-        );
-        if (res.ok) {
-          const data = await res.json();
-          const readable = formatGeocodedAddress(data, lat, lng) || `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+        const readable = await resolveFullLocationAddress(lat, lng);
 
-          setPendingPickedPoint({ lat, lng, address: readable });
-          if (pickedPointMarkerRef.current) {
-            pickedPointMarkerRef.current.bindTooltip(readable, {
-              permanent: true,
-              direction: 'top',
-              offset: [0, -12],
-              className: 'custom-user-tooltip',
-            });
-          }
+        setPendingPickedPoint({ lat, lng, address: readable });
+        if (pickedPointMarkerRef.current) {
+          pickedPointMarkerRef.current.bindTooltip(readable, {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -12],
+            className: 'custom-user-tooltip',
+          });
         }
       } catch (err) {
         console.warn('[MapView] Reverse geocoding fetch error:', err);

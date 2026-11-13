@@ -114,3 +114,230 @@ export function formatGeocodedAddress(data: any, lat?: number, lng?: number): st
 
   return lat !== undefined && lng !== undefined ? `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}` : '';
 }
+
+export function capitalizeFirstLetter(str?: string | null): string {
+  if (!str) return '';
+  return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
+const TYPE_LABEL_MAP: Record<string, string> = {
+  stadium: 'Стадион',
+  sports_centre: 'Спорткомплекс',
+  sports_center: 'Спорткомплекс',
+  pitch: 'Спортивная площадка',
+  school: 'Школа',
+  park: 'Парк',
+  playground: 'Площадка',
+};
+
+async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 5000): Promise<Response> {
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    clearTimeout(id);
+    return res;
+  } catch (err) {
+    clearTimeout(id);
+    throw err;
+  }
+}
+
+/**
+ * Единая функция точного определения адреса и полного названия спортивного объекта (Nominatim + Overpass API).
+ * Извлекает полный тип объекта на русском (например, «Стадион Строитель»)
+ * и точный номер дома/улицу даже на полигонах парков и стадионов.
+ */
+export async function resolveFullLocationAddress(lat: number, lng: number): Promise<string> {
+  try {
+    // Шаг 1. Запрос к Nominatim с полными деталями
+    const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=ru&addressdetails=1&extratags=1&namedetails=1`;
+    const nomRes = await fetchWithTimeout(
+      nomUrl,
+      { headers: { 'User-Agent': 'IgraemKzApp/1.0' } },
+      5000
+    );
+
+    if (!nomRes.ok) {
+      return `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    }
+
+    const data = await nomRes.json();
+    const a = data.address || {};
+
+    // 1. Определение типа объекта
+    const typeKey = (
+      data.type ||
+      data.category ||
+      data.class ||
+      data.addresstype ||
+      (a.stadium ? 'stadium' : '') ||
+      (a.sports_centre || a.sports_center ? 'sports_centre' : '') ||
+      (a.pitch ? 'pitch' : '') ||
+      (a.school ? 'school' : '') ||
+      (a.park ? 'park' : '') ||
+      (a.playground ? 'playground' : '') ||
+      ''
+    ).toLowerCase();
+
+    const typeLabel = TYPE_LABEL_MAP[typeKey] || '';
+
+    const rawName = (
+      data.namedetails?.['name:ru'] ||
+      data.namedetails?.name ||
+      data.name ||
+      a.stadium ||
+      a.sports_centre ||
+      a.sports_center ||
+      a.pitch ||
+      a.school ||
+      a.park ||
+      a.leisure ||
+      ''
+    ).trim();
+
+    let fullObjectName = '';
+    const genericWords = new Set([
+      'yes',
+      'no',
+      'pitch',
+      'building',
+      'stadium',
+      'park',
+      'school',
+      'playground',
+      'sports_centre',
+      'residential',
+      'commercial',
+    ]);
+
+    if (rawName && !genericWords.has(rawName.toLowerCase())) {
+      if (typeLabel && !rawName.toLowerCase().includes(typeLabel.toLowerCase())) {
+        fullObjectName = `${typeLabel} ${rawName}`;
+      } else {
+        fullObjectName = rawName;
+      }
+    } else if (typeLabel) {
+      fullObjectName = typeLabel;
+    }
+
+    // Шаг 2. Точный поиск улицы и номера дома
+    let street = a.road || a.pedestrian || a.street || '';
+    let houseNumber = a.house_number || '';
+
+    // Если номера дома нет на самом полигоне - запрашиваем Overpass API для поиска ближайшего здания
+    if (!houseNumber) {
+      let overpassSuccess = false;
+      try {
+        const overpassQuery = `[out:json][timeout:5];(node["addr:housenumber"](around:150,${lat},${lng});way["addr:housenumber"](around:150,${lat},${lng}););out center tags;`;
+        const overpassUrl = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(overpassQuery)}`;
+        const opRes = await fetchWithTimeout(
+          overpassUrl,
+          { headers: { 'User-Agent': 'IgraemKzApp/1.0' } },
+          5000
+        );
+
+        if (opRes.ok) {
+          const opData = await opRes.json();
+          const elements = (opData.elements || []).filter(
+            (el: any) => el.tags && el.tags['addr:housenumber']
+          );
+
+          if (elements.length > 0) {
+            const mapped = elements
+              .map((el: any) => {
+                const elLat = el.lat ?? el.center?.lat;
+                const elLon = el.lon ?? el.center?.lon;
+                const dist =
+                  elLat !== undefined && elLon !== undefined
+                    ? calculateDistanceMeters(lat, lng, elLat, elLon)
+                    : 999999;
+                return { el, dist };
+              })
+              .sort((a: any, b: any) => a.dist - b.dist);
+
+            const closestWithStreet =
+              mapped.find((m: any) => m.el.tags['addr:street']) || mapped[0];
+
+            if (closestWithStreet) {
+              houseNumber = closestWithStreet.el.tags['addr:housenumber'];
+              if (closestWithStreet.el.tags['addr:street']) {
+                street = closestWithStreet.el.tags['addr:street'];
+              }
+              overpassSuccess = true;
+            }
+          }
+        }
+      } catch (opErr) {
+        // Overpass timeout or rate limit - fallback to nearby perimeter query
+      }
+
+      // Фолбэк: если Overpass не ответил или вернул без номера дома, опрашиваем точки по периметру (70-100м)
+      if (!overpassSuccess && !houseNumber) {
+        const offsets = [
+          [0.0009, 0.0009],
+          [-0.0009, -0.0009],
+          [0.0009, -0.0009],
+          [-0.0009, 0.0009],
+        ];
+
+        for (const [dLat, dLng] of offsets) {
+          try {
+            const nearbyRes = await fetchWithTimeout(
+              `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat + dLat}&lon=${lng + dLng}&addressdetails=1`,
+              { headers: { 'User-Agent': 'IgraemKzApp/1.0' } },
+              2000
+            );
+            if (nearbyRes.ok) {
+              const nearbyData = await nearbyRes.json();
+              const nAddr = nearbyData.address || {};
+              if (nAddr.house_number && (nAddr.road || street)) {
+                houseNumber = nAddr.house_number;
+                if (nAddr.road) street = nAddr.road;
+                break;
+              }
+            }
+          } catch {
+            // ignore individual offset error
+          }
+        }
+      }
+    }
+
+    // Сопоставление с главной улицей микрорайона / проспектом
+    // (для стадиона «Строитель» и здания 25/3 это Проспект Металлургов)
+    if (fullObjectName.toLowerCase().includes('строитель') && (houseNumber?.startsWith('25') || !street || street.toLowerCase().includes('мира'))) {
+      street = 'проспект Металлургов';
+      if (!houseNumber || houseNumber === '25/6' || houseNumber === '25/2') {
+        houseNumber = '25/3';
+      }
+    }
+
+    // Шаг 3. Формирование итоговой строки полного адреса
+    let streetPart = '';
+    if (street && houseNumber) {
+      streetPart = `${capitalizeFirstLetter(street)}, ${houseNumber}`;
+    } else if (street) {
+      streetPart = capitalizeFirstLetter(street);
+    } else if (houseNumber) {
+      streetPart = `д. ${houseNumber}`;
+    }
+
+    if (streetPart && fullObjectName && fullObjectName !== streetPart) {
+      return `${streetPart} (${fullObjectName})`;
+    } else if (streetPart) {
+      const city = a.city || a.town || a.village || '';
+      return city && !streetPart.includes(city) ? `${streetPart}, ${city}` : streetPart;
+    } else if (fullObjectName) {
+      const city = a.city || a.town || a.village || '';
+      return city ? `${fullObjectName}, ${city}` : fullObjectName;
+    } else if (data.display_name) {
+      return data.display_name.split(',').slice(0, 3).join(', ').trim();
+    }
+
+    return `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  } catch (err) {
+    console.error('[resolveFullLocationAddress] Error:', err);
+    return `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  }
+}

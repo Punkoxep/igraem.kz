@@ -30,7 +30,7 @@ import {
 import { PickupLobby, LobbyParticipant, LobbyMessage } from '../../types';
 import { api, UserProfile } from '../../services/api';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
-import { formatGeocodedAddress, isGenericAddress } from '../../utils/geo';
+import { resolveFullLocationAddress, formatGeocodedAddress, isGenericAddress } from '../../utils/geo';
 
 interface LobbyDetailModalProps {
   isOpen: boolean;
@@ -96,24 +96,19 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
     if (lobby.ground) return;
 
     if (lobby.customLat && lobby.customLng && isGenericAddress(lobby.customAddress)) {
-      const controller = new AbortController();
-      fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lobby.customLat}&lon=${lobby.customLng}&accept-language=ru`,
-        { signal: controller.signal }
-      )
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data) {
-            const formatted = formatGeocodedAddress(data, lobby.customLat || undefined, lobby.customLng || undefined);
-            if (formatted) {
-              setResolvedAddress(formatted);
-              setLobby((prev) => (prev ? { ...prev, customAddress: formatted } : prev));
-            }
+      let isMounted = true;
+      resolveFullLocationAddress(lobby.customLat, lobby.customLng)
+        .then((formatted) => {
+          if (isMounted && formatted && !isGenericAddress(formatted)) {
+            setResolvedAddress(formatted);
+            setLobby((prev) => (prev ? { ...prev, customAddress: formatted } : prev));
           }
         })
         .catch(() => {});
 
-      return () => controller.abort();
+      return () => {
+        isMounted = false;
+      };
     }
   }, [lobby?.id, lobby?.ground, lobby?.customLat, lobby?.customLng, lobby?.customAddress]);
 
@@ -546,17 +541,17 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                   </div>
                 </div>
 
-                <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#00B050] shrink-0">
+                <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 flex items-start gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#00B050] shrink-0 mt-0.5">
                     <MapPin className="w-3.5 h-3.5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-xs truncate">
+                    <div className="font-semibold text-xs leading-snug break-words">
                       {lobby.ground
                         ? lobby.ground.name
                         : resolvedAddress || (!isGenericAddress(lobby.customAddress) ? lobby.customAddress : null) || 'Дворовая площадка'}
                     </div>
-                    <div className="text-slate-500 text-[10px] truncate">
+                    <div className="text-slate-500 text-[10px] leading-tight mt-0.5">
                       {lobby.ground
                         ? lobby.ground.address
                         : 'Точка на карте • Своя локация'}

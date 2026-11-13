@@ -200,14 +200,11 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     let computedCustomAddress: string | null = null;
     if (locationMode === 'CUSTOM') {
       const userInput = addressValidation.sanitized?.trim() || '';
-      const geoAddr = customPoint?.address?.trim() || '';
-
-      if (userInput && geoAddr && userInput !== geoAddr && !userInput.includes(geoAddr)) {
-        computedCustomAddress = `${geoAddr} (${userInput})`;
-      } else if (userInput && !isGenericAddress(userInput)) {
+      if (userInput && !isGenericAddress(userInput)) {
+        // Сохраняем именно тот текст, который утвердил пользователь в поле адреса/ориентира
         computedCustomAddress = userInput;
-      } else if (geoAddr && !isGenericAddress(geoAddr)) {
-        computedCustomAddress = geoAddr;
+      } else if (customPoint?.address && !isGenericAddress(customPoint.address)) {
+        computedCustomAddress = customPoint.address;
       } else if (customLat && customLng) {
         computedCustomAddress = `Координаты: ${customLat.toFixed(5)}, ${customLng.toFixed(5)}`;
       }

@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { ChevronRight, RotateCcw, Calendar, Clock, Trophy, Key, Loader2, Check, AlertCircle, Users } from 'lucide-react';
 import { Booking, PickupLobby } from '../types';
 import { formatDateDDMMYYYY } from '../utils/date';
+import { isGenericAddress } from '../utils/geo';
 import { api, UserProfile, SportEvent } from '../services/api';
 import { isFeatureEnabled } from '../config/features';
 import { EventDetailModal } from './events/EventDetailModal';
@@ -494,7 +495,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
                   const startDateStr = formatDateDDMMYYYY(l.startTime.slice(0, 10));
                   const timeSlotStr = `${formatTimeHHMM(l.startTime)} – ${formatTimeHHMM(l.endTime)}`;
-                  const locationTitle = l.ground?.name || l.customAddress || 'Дворовая площадка';
+                  const locationTitle = l.ground?.name || (!isGenericAddress(l.customAddress) ? l.customAddress : 'Дворовая площадка');
                   const locationSub = l.ground?.address || (l.ground ? '' : 'Своя локация на карте');
 
                   return (
@@ -614,7 +615,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                   const sportLabel = getSportLabel(l.sportType);
                   const startDateStr = formatDateDDMMYYYY(l.startTime.slice(0, 10));
                   const timeSlotStr = `${formatTimeHHMM(l.startTime)} – ${formatTimeHHMM(l.endTime)}`;
-                  const locationTitle = l.ground?.name || l.customAddress || 'Дворовая площадка';
+                  const locationTitle = l.ground?.name || (!isGenericAddress(l.customAddress) ? l.customAddress : 'Дворовая площадка');
 
                   return (
                     <button

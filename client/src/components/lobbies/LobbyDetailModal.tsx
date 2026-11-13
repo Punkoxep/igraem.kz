@@ -25,10 +25,12 @@ import {
   UserCheck,
   LogOut,
   Lock,
+  Info,
 } from 'lucide-react';
 import { PickupLobby, LobbyParticipant, LobbyMessage } from '../../types';
 import { api, UserProfile } from '../../services/api';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
+import { formatGeocodedAddress, isGenericAddress } from '../../utils/geo';
 
 interface LobbyDetailModalProps {
   isOpen: boolean;
@@ -67,11 +69,53 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
   const [attendedIds, setAttendedIds] = useState<string[]>([]);
   const [isSubmittingVerify, setIsSubmittingVerify] = useState(false);
 
+  // Tooltip state for "Подтвердить игру" button
+  const [showVerifyTooltip, setShowVerifyTooltip] = useState(false);
+  const tooltipTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Resolved address for custom points
+  const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (tooltipTimeoutRef.current) {
+        clearTimeout(tooltipTimeoutRef.current);
+      }
+    };
+  }, []);
+
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 10000);
     return () => clearInterval(timer);
   }, []);
+
+  // Auto-reverse-geocoding fallback for custom coordinates without structured address
+  useEffect(() => {
+    if (!lobby) return;
+    if (lobby.ground) return;
+
+    if (lobby.customLat && lobby.customLng && isGenericAddress(lobby.customAddress)) {
+      const controller = new AbortController();
+      fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lobby.customLat}&lon=${lobby.customLng}&accept-language=ru`,
+        { signal: controller.signal }
+      )
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data) {
+            const formatted = formatGeocodedAddress(data, lobby.customLat || undefined, lobby.customLng || undefined);
+            if (formatted) {
+              setResolvedAddress(formatted);
+              setLobby((prev) => (prev ? { ...prev, customAddress: formatted } : prev));
+            }
+          }
+        })
+        .catch(() => {});
+
+      return () => controller.abort();
+    }
+  }, [lobby?.id, lobby?.ground, lobby?.customLat, lobby?.customLng, lobby?.customAddress]);
 
   const chatBottomRef = useRef<HTMLDivElement>(null);
 
@@ -508,10 +552,14 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="font-semibold text-xs truncate">
-                      {lobby.ground ? lobby.ground.name : 'Произвольная локация'}
+                      {lobby.ground
+                        ? lobby.ground.name
+                        : resolvedAddress || (!isGenericAddress(lobby.customAddress) ? lobby.customAddress : null) || 'Дворовая площадка'}
                     </div>
                     <div className="text-slate-500 text-[10px] truncate">
-                      {lobby.ground ? lobby.ground.address : (lobby.customAddress || 'Координаты на карте')}
+                      {lobby.ground
+                        ? lobby.ground.address
+                        : 'Точка на карте • Своя локация'}
                     </div>
                   </div>
                 </div>
@@ -822,23 +870,55 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                   const canVerify = currentTime.getTime() >= (startTimeMs - 30 * 60 * 1000);
                   if (!canVerify) {
                     return (
-                      <span
-                        className="px-3 py-2 bg-slate-100 text-slate-500 text-xs font-semibold rounded-xl border border-slate-200/80 flex items-center gap-1.5 cursor-not-allowed select-none"
-                        title="Подтверждение откроется за 30 минут до начала игры"
-                      >
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        ⏳ Откроется за 30 мин до начала
-                      </span>
+                      <div className="relative inline-block">
+                        {showVerifyTooltip && (
+                          <div
+                            role="tooltip"
+                            className="absolute bottom-full left-0 mb-2 w-72 sm:w-80 p-2.5 bg-slate-900 text-white text-[11px] leading-relaxed rounded-xl shadow-xl z-50 animate-fade-in pointer-events-auto"
+                          >
+                            <div className="flex items-start gap-1.5">
+                              <Info className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                              <span>
+                                Станет доступно за 30 минут до начала игры. Здесь вы сможете подтвердить, что матч состоится, даже если набралось не полное количество игроков.
+                              </span>
+                            </div>
+                            <div className="absolute top-full left-6 -mt-1 border-4 border-transparent border-t-slate-900" />
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onMouseEnter={() => setShowVerifyTooltip(true)}
+                          onMouseLeave={() => setShowVerifyTooltip(false)}
+                          onClick={() => {
+                            setShowVerifyTooltip((prev) => {
+                              const next = !prev;
+                              if (next) {
+                                if (tooltipTimeoutRef.current) clearTimeout(tooltipTimeoutRef.current);
+                                tooltipTimeoutRef.current = setTimeout(() => {
+                                  setShowVerifyTooltip(false);
+                                }, 4000);
+                              }
+                              return next;
+                            });
+                          }}
+                          className="px-3 py-2 bg-slate-100 hover:bg-slate-200/80 text-slate-400 border border-slate-200 rounded-xl flex items-center gap-1.5 cursor-not-allowed select-none transition-all active:scale-98"
+                          title="Подтвердить игру"
+                        >
+                          <Check className="w-3.5 h-3.5 text-slate-400" />
+                          <span className="font-semibold text-xs">Подтвердить игру</span>
+                          <Info className="w-3 h-3 text-slate-400 opacity-80" />
+                        </button>
+                      </div>
                     );
                   }
                   return (
                     <button
                       type="button"
                       onClick={handleStartVerify}
-                      className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-xl border border-emerald-200 flex items-center gap-1.5 transition-all shadow-xs"
+                      className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-xl border border-emerald-200 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
                     >
                       <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                      Подтвердить игру
+                      <span>Подтвердить игру</span>
                     </button>
                   );
                 })()

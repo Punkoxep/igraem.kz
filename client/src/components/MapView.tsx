@@ -4,6 +4,7 @@ import { Navigation, Loader2, MapPin, X, Check } from 'lucide-react';
 import { CityName, Venue, Booking, PickupLobby } from '../types';
 import { CITIES_CONFIG } from '../data/venuesData';
 import { formatDateDDMMYYYY } from '../utils/date';
+import { formatGeocodedAddress } from '../utils/geo';
 
 export const getSportIcon = (sport: string): string => {
   const s = (sport || '').toLowerCase();
@@ -255,33 +256,7 @@ export const MapView: React.FC<MapViewProps> = ({
         );
         if (res.ok) {
           const data = await res.json();
-          let readable = '';
-          if (data && data.address) {
-            const a = data.address;
-            const road = a.road || a.pedestrian || a.street || a.path;
-            const house = a.house_number;
-            const neighbourhood = a.neighbourhood || a.suburb || a.residential || a.quarter;
-            const city = a.city || a.town || a.village;
-
-            if (road && house) {
-              readable = `${road}, ${house}`;
-              if (city && !readable.includes(city)) readable = `${city}, ${readable}`;
-            } else if (road) {
-              readable = neighbourhood ? `${road} (${neighbourhood})` : road;
-              if (city && !readable.includes(city)) readable = `${city}, ${readable}`;
-            } else if (a.building || a.amenity || a.leisure) {
-              readable = a.building || a.amenity || a.leisure;
-              if (city) readable = `${city}, ${readable}`;
-            } else if (data.display_name) {
-              readable = data.display_name.split(',').slice(0, 3).join(', ').trim();
-            }
-          } else if (data?.display_name) {
-            readable = data.display_name.split(',').slice(0, 3).join(', ').trim();
-          }
-
-          if (!readable) {
-            readable = `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-          }
+          const readable = formatGeocodedAddress(data, lat, lng) || `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
 
           setPendingPickedPoint({ lat, lng, address: readable });
           if (pickedPointMarkerRef.current) {

@@ -20,6 +20,7 @@ import {
 import { Venue, PickupLobby, SkillLevel } from '../../types';
 import { api } from '../../services/api';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
+import { isGenericAddress } from '../../utils/geo';
 
 interface CreateLobbyModalProps {
   isOpen: boolean;
@@ -196,6 +197,22 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
 
     setIsLoading(true);
 
+    let computedCustomAddress: string | null = null;
+    if (locationMode === 'CUSTOM') {
+      const userInput = addressValidation.sanitized?.trim() || '';
+      const geoAddr = customPoint?.address?.trim() || '';
+
+      if (userInput && geoAddr && userInput !== geoAddr && !userInput.includes(geoAddr)) {
+        computedCustomAddress = `${geoAddr} (${userInput})`;
+      } else if (userInput && !isGenericAddress(userInput)) {
+        computedCustomAddress = userInput;
+      } else if (geoAddr && !isGenericAddress(geoAddr)) {
+        computedCustomAddress = geoAddr;
+      } else if (customLat && customLng) {
+        computedCustomAddress = `Координаты: ${customLat.toFixed(5)}, ${customLng.toFixed(5)}`;
+      }
+    }
+
     try {
       const res = await api.createLobby({
         sportType,
@@ -205,7 +222,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
         groundId: locationMode === 'VENUE' ? groundId : null,
         customLat: locationMode === 'CUSTOM' ? customLat : null,
         customLng: locationMode === 'CUSTOM' ? customLng : null,
-        customAddress: locationMode === 'CUSTOM' ? (addressValidation.sanitized || 'Произвольная спортивная локация') : null,
+        customAddress: computedCustomAddress,
         startTime: startDateTime.toISOString(),
         endTime: endDateTime.toISOString(),
         targetPlayers: Number(targetPlayers),

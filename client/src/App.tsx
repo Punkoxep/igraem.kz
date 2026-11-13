@@ -34,6 +34,7 @@ import { CreateLobbyModal } from './components/lobbies/CreateLobbyModal';
 import { LobbyDetailModal } from './components/lobbies/LobbyDetailModal';
 import { GameInviteModal } from './components/lobbies/GameInviteModal';
 import { CheckCircle2, AlertCircle, Info, Users, Bell, X, ChevronRight } from 'lucide-react';
+import { isGenericAddress } from './utils/geo';
 
 export const App: React.FC = () => {
   // Auth state
@@ -830,7 +831,7 @@ export const App: React.FC = () => {
         venueTitle: ongoingLobby.title,
         sport: (ongoingLobby.sportType || 'football').toLowerCase() as any,
         city: currentCity,
-        address: ongoingLobby.ground?.address || ongoingLobby.customAddress || 'Своя локация на карте',
+        address: ongoingLobby.ground?.address || (!isGenericAddress(ongoingLobby.customAddress) ? ongoingLobby.customAddress : 'Своя локация на карте'),
         date: ongoingLobby.startTime.slice(0, 10),
         timeSlot: `${sH}:${sM} – ${eH}:${eM}`,
         qrCode: '',
@@ -893,7 +894,7 @@ export const App: React.FC = () => {
         venueTitle: upcomingLobby.title,
         sport: (upcomingLobby.sportType || 'football').toLowerCase() as any,
         city: currentCity,
-        address: upcomingLobby.ground?.address || upcomingLobby.customAddress || 'Своя локация на карте',
+        address: upcomingLobby.ground?.address || (!isGenericAddress(upcomingLobby.customAddress) ? upcomingLobby.customAddress : 'Своя локация на карте'),
         date: upcomingLobby.startTime.slice(0, 10),
         timeSlot: `${sH}:${sM} – ${eH}:${eM}`,
         qrCode: '',

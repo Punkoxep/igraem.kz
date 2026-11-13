@@ -857,6 +857,10 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
             });
             await page.waitForTimeout(600);
 
+            // Проверяем, что нижний таб-бар навигации скрыт во время выбора точки на карте
+            const bottomNav = page.locator('nav');
+            expect(await bottomNav.isVisible()).toBe(false);
+
             // Проверяем появление плашки подтверждения выбранной точки
             const confirmBtn = page.locator('button:has-text("Подтвердить эту точку")').first();
             await confirmBtn.waitFor({ state: 'visible', timeout: 6000 });
@@ -865,9 +869,12 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
             if (confirmBox) {
               expect(confirmBox.x).toBeGreaterThanOrEqual(0);
               expect(confirmBox.x + confirmBox.width).toBeLessThanOrEqual(390 + 2);
-              // Кнопка полностью находится в видимой области экрана выше навигационного меню
-              expect(confirmBox.y + confirmBox.height).toBeLessThanOrEqual(844 - 70);
+              // Нижний край зеленой кнопки находится минимум на 100px выше нижнего края окна (viewport.height - 100)
+              expect(confirmBox.y + confirmBox.height).toBeLessThan(844 - 100);
             }
+
+            // Выполняем trial click в Playwright для проверки, что кнопка не перекрыта никаким другим элементом
+            await confirmBtn.click({ trial: true });
 
             // Нажимаем подтверждение точки, чтобы вернуться в форму сбора
             await confirmBtn.click();

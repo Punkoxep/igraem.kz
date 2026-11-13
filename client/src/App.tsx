@@ -1672,14 +1672,17 @@ export const App: React.FC = () => {
         sport={closedVenueSport}
       />
 
-      <BottomNav
-        activeTab={activeTab}
-        onTabChange={handleTabChange}
-        bookingsCount={activeBookingsCount}
-        requestsCount={totalPendingRequestsCount}
-        favoritesCount={favoriteVenues.length}
-        currentLang={currentLang}
-      />
+      {/* Нижнее меню навигации - скрываем в режиме выбора точки на карте */}
+      {!isPickingMapPoint && (
+        <BottomNav
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          bookingsCount={activeBookingsCount}
+          requestsCount={totalPendingRequestsCount}
+          favoritesCount={favoriteVenues.length}
+          currentLang={currentLang}
+        />
+      )}
 
       {/* Realtime In-App Push Notification Toast (Top Right) */}
       {realtimeNotification && (

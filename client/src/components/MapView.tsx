@@ -570,7 +570,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
       {/* Picking Point Mode Banner */}
       {isPickingMapPoint && (
-        <div className="absolute top-4 left-4 right-4 z-40 flex items-center justify-between bg-slate-900/95 text-white px-4 py-3 rounded-2xl shadow-2xl animate-fade-in border border-slate-700 backdrop-blur-xs">
+        <div className="absolute top-4 left-0 right-0 mx-auto w-[calc(100%-2rem)] max-w-[420px] z-40 flex items-center justify-between bg-slate-900/95 text-white px-4 py-3 rounded-2xl shadow-2xl animate-fade-in border border-slate-700 backdrop-blur-xs">
           <div className="flex items-center gap-2.5 text-xs font-semibold">
             <MapPin className="w-4 h-4 text-[#00B050] animate-bounce shrink-0" />
             <span>Кликните по карте в месте дворовой площадки</span>
@@ -590,7 +590,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
       {/* Bottom Point Confirmation Card */}
       {isPickingMapPoint && pendingPickedPoint && (
-        <div className="fixed bottom-24 sm:bottom-8 left-3 right-3 max-w-md mx-auto z-[9999] shadow-2xl rounded-2xl p-4 bg-slate-900/95 text-white border border-slate-700/80 backdrop-blur-md animate-fade-in pointer-events-auto flex flex-col">
+        <div className="absolute bottom-[115px] left-0 right-0 mx-auto w-[calc(100%-2rem)] max-w-[420px] z-[9999] bg-slate-900 text-white rounded-2xl p-4 shadow-2xl border border-slate-700/80 backdrop-blur-md animate-fade-in pointer-events-auto flex flex-col">
           {/* Header & Reset Button */}
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5">

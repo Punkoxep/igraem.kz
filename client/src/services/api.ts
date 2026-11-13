@@ -122,15 +122,42 @@ class ApiService {
       headers,
     });
 
-    const data = await response.json();
+    const contentType = response.headers.get('content-type') || '';
+    let data: any;
+
+    if (contentType.includes('application/json')) {
+      try {
+        data = await response.json();
+      } catch (parseErr) {
+        if (!response.ok) {
+          const err: any = new Error(`Ошибка сервера (${response.status})`);
+          err.status = response.status;
+          throw err;
+        }
+        throw new Error('Ошибка обработки ответа сервера');
+      }
+    } else {
+      const rawText = await response.text();
+      if (!response.ok) {
+        const err: any = new Error(
+          response.status === 404
+            ? 'Запрашиваемый ресурс не найден (404)'
+            : `Ошибка сервера (${response.status})`
+        );
+        err.status = response.status;
+        err.raw = rawText;
+        throw err;
+      }
+      data = { success: true, text: rawText };
+    }
 
     if (!response.ok) {
-      const err: any = new Error(data.message || 'Ошибка сети');
+      const err: any = new Error(data?.message || data?.error || `Ошибка сервера (${response.status})`);
       err.data = data;
       err.status = response.status;
-      err.error = data.error;
-      err.reason = data.reason;
-      err.blocked_until = data.blocked_until;
+      err.error = data?.error;
+      err.reason = data?.reason;
+      err.blocked_until = data?.blocked_until;
       throw err;
     }
 
@@ -658,6 +685,10 @@ class ApiService {
     if (filters?.groundId) params.append('groundId', filters.groundId);
     const query = params.toString() ? `?${params.toString()}` : '';
     return this.request(`/lobbies${query}`);
+  }
+
+  public async getMyLobbies(): Promise<{ success: boolean; data: PickupLobby[]; message?: string }> {
+    return this.request('/lobbies/my');
   }
 
   public async getLobbyById(id: string): Promise<{ success: boolean; data: PickupLobby; message?: string }> {

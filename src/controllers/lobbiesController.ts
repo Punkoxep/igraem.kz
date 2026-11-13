@@ -377,6 +377,99 @@ export class LobbiesController {
   }
 
   /**
+   * GET /api/lobbies/my
+   * Return lobbies where current user is creator OR participant (APPROVED or PENDING)
+   */
+  public static async getMyLobbies(req: AuthenticatedRequest, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ success: false, message: 'Не авторизован' });
+      }
+
+      const userId = req.user.id;
+      const lobbies = await prisma.pickupLobby.findMany({
+        where: {
+          OR: [
+            { creatorId: userId },
+            {
+              participants: {
+                some: {
+                  userId: userId,
+                  status: { in: ['APPROVED', 'PENDING'] },
+                },
+              },
+            },
+          ],
+        },
+        include: {
+          creator: {
+            select: { id: true, full_name: true, avatar_url: true, phone_number: true },
+          },
+          ground: {
+            select: {
+              id: true,
+              name: true,
+              address: true,
+              type: true,
+              latitude: true,
+              longitude: true,
+              cost_per_hour: true,
+              allowed_radius_meters: true,
+              ttlock_lock_id: true,
+            },
+          },
+          booking: {
+            select: {
+              id: true,
+              booking_date: true,
+              start_time: true,
+              end_time: true,
+              status: true,
+            },
+          },
+          participants: {
+            include: {
+              user: { select: { id: true, full_name: true, avatar_url: true, phone_number: true } },
+            },
+          },
+        },
+        orderBy: { startTime: 'desc' },
+      });
+
+      const now = new Date();
+
+      const enriched = lobbies.map((lobby) => {
+        let currentStatus = lobby.status;
+        if ((lobby.status === 'OPEN' || lobby.status === 'FULL') && now >= lobby.startTime && now <= lobby.endTime) {
+          currentStatus = 'IN_PROGRESS';
+        }
+        const approvedParticipants = lobby.participants.filter((p) => p.status === 'APPROVED');
+        const approvedCount = approvedParticipants.length;
+        const spotsLeft = Math.max(0, lobby.targetPlayers - approvedCount);
+        const userParticipant = lobby.participants.find((p) => p.userId === userId);
+
+        return {
+          ...lobby,
+          status: currentStatus,
+          approvedCount,
+          spotsLeft,
+          approvedParticipants,
+          userRole: lobby.creatorId === userId ? 'CREATOR' : 'PARTICIPANT',
+          userParticipantStatus: userParticipant ? userParticipant.status : null,
+        };
+      });
+
+      return res.json({
+        success: true,
+        data: enriched,
+      });
+    } catch (err: any) {
+      console.error('[LobbiesController.getMyLobbies]', err);
+      return res.status(500).json({ success: false, message: err.message });
+    }
+  }
+
+  /**
    * GET /api/lobbies/:id
    * Get single lobby details with participants and messages
    */
@@ -522,9 +615,9 @@ export class LobbiesController {
           if (lobby.creatorId !== req.user!.id) {
             await InAppNotificationService.createNotification({
               userId: lobby.creatorId,
-              type: 'JOIN_REQUEST',
-              title: 'Новый игрок в составе!',
-              message: `${req.user!.full_name} присоединился к вашей игре «${lobby.title}» по инвайт-ссылке.`,
+              type: 'INVITE_JOINED' as any,
+              title: 'Новый игрок по инвайту! 🤝',
+              message: `${req.user!.full_name} присоединился к вашему сбору «${lobby.title}» по инвайт-ссылке.`,
               lobbyId: lobby.id,
             });
           }
@@ -870,6 +963,15 @@ export class LobbiesController {
 
       if (lobby.creatorId !== req.user.id) {
         return res.status(403).json({ success: false, message: 'Только организатор может подтвердить результаты игры' });
+      }
+
+      const now = new Date();
+      const verifyWindowStart = new Date(lobby.startTime.getTime() - 30 * 60 * 1000);
+      if (now.getTime() < verifyWindowStart.getTime()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Подтверждение игры доступно не ранее чем за 30 минут до начала',
+        });
       }
 
       await prisma.$transaction(async (tx) => {

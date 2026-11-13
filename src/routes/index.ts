@@ -250,6 +250,7 @@ router.post('/admin/issues/:id/status', authenticateJwt, requireAdmin, IssuesCon
 // --- Pickup Games / Matchmaking (Lobbies) Routes ---
 router.post('/lobbies', authenticateJwt, LobbiesController.createLobby as any);
 router.get('/lobbies', LobbiesController.getLobbies as any);
+router.get('/lobbies/my', authenticateJwt, LobbiesController.getMyLobbies as any);
 router.get('/lobbies/:id', LobbiesController.getLobbyById as any);
 router.post('/lobbies/invite/:inviteCode', authenticateJwt, LobbiesController.joinByInviteCode as any);
 router.post('/lobbies/:id/request', authenticateJwt, LobbiesController.requestJoin as any);

@@ -34,6 +34,57 @@ export class CronService {
     }, 60000);
   }
 
+  public static initLobbyRemindersCron() {
+    console.log('[CronService] Initializing 60-second 30-Minute Pickup Lobby Reminder Worker...');
+    CronService.process30MinLobbyReminders().catch(() => {});
+    setInterval(async () => {
+      try {
+        await CronService.process30MinLobbyReminders();
+      } catch (error: any) {
+        console.error('[CronService] Error in Lobby Reminder Worker:', error.message);
+      }
+    }, 60000);
+  }
+
+  public static async process30MinLobbyReminders() {
+    const now = new Date();
+    // Window: 25 to 35 minutes in future
+    const windowStart = new Date(now.getTime() + 25 * 60 * 1000);
+    const windowEnd = new Date(now.getTime() + 35 * 60 * 1000);
+
+    const lobbies = await prisma.pickupLobby.findMany({
+      where: {
+        status: { in: ['OPEN', 'FULL'] },
+        startTime: { gte: windowStart, lte: windowEnd },
+      },
+      include: {
+        creator: true,
+      },
+    });
+
+    const { InAppNotificationService } = require('./inAppNotificationService');
+
+    for (const lobby of lobbies) {
+      const existing = await prisma.inAppNotification.findFirst({
+        where: {
+          userId: lobby.creatorId,
+          lobbyId: lobby.id,
+          type: 'CONFIRM_GAME_REMINDER',
+        },
+      });
+
+      if (!existing) {
+        await InAppNotificationService.createNotification({
+          userId: lobby.creatorId,
+          type: 'CONFIRM_GAME_REMINDER',
+          title: 'До начала сбора осталось 30 минут!',
+          message: `Сбор «${lobby.title}» начнется совсем скоро. Не забудьте подтвердить проведение игры и отметить участников в карточке сбора!`,
+          lobbyId: lobby.id,
+        });
+      }
+    }
+  }
+
   /**
    * Automatic TTLock remote unlock every day at 08:01 AM (Asia/Almaty)
    * Activates standard Passage Mode (School Mode) for the school day.

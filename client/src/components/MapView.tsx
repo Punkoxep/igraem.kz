@@ -691,7 +691,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00B050] opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00B050]"></span>
                   </span>
-                  <span>Активная бронь</span>
+                  <span>{activeBooking.lobbyId ? '👥 Идет игра сбора' : 'Активная бронь'}</span>
                 </span>
               </div>
               <h3 className="text-sm font-bold text-slate-900 leading-tight flex items-center gap-1.5 truncate">
@@ -716,7 +716,7 @@ export const MapView: React.FC<MapViewProps> = ({
             <div className="space-y-1 min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200/60 inline-flex items-center gap-1">
-                  <span>⏳ Предстоящая бронь</span>
+                  <span>{upcomingBooking.lobbyId ? '👥 Предстоящий сбор команды' : '⏳ Предстоящая бронь'}</span>
                 </span>
               </div>
               <h3 className="text-sm font-bold text-slate-900 leading-tight flex items-center gap-1.5 truncate">

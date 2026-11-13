@@ -5,7 +5,9 @@ export type NotificationType =
   | 'REQUEST_APPROVED'
   | 'REQUEST_REJECTED'
   | 'LOBBY_FULL'
-  | 'VERIFY_GAME';
+  | 'VERIFY_GAME'
+  | 'INVITE_JOINED'
+  | 'CONFIRM_GAME_REMINDER';
 
 export class InAppNotificationService {
   /**

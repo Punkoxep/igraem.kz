@@ -557,9 +557,10 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         where: { creatorId: captainUser.id },
       });
 
-      // 1. Создаем 2 сбора со слотами
-      const start1 = new Date(Date.now() + 24 * 3600000);
-      const end1 = new Date(Date.now() + 25 * 3600000);
+      // 1. Создаем 2 сбора со слотами на +3 дня вперед (чтобы не конфликтовать с бронью из теста А3 на завтра)
+      const baseTime = Date.now() + 72 * 3600000;
+      const start1 = new Date(baseTime + 1 * 3600000);
+      const end1 = new Date(baseTime + 2 * 3600000);
 
       const lobby1Res = await request(app)
         .post('/api/lobbies')
@@ -576,8 +577,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       expect([200, 201]).toContain(lobby1Res.status);
       const lobby1 = lobby1Res.body.data;
 
-      const start2 = new Date(Date.now() + 26 * 3600000);
-      const end2 = new Date(Date.now() + 27 * 3600000);
+      const start2 = new Date(baseTime + 3 * 3600000);
+      const end2 = new Date(baseTime + 4 * 3600000);
 
       const lobby2Res = await request(app)
         .post('/api/lobbies')
@@ -595,8 +596,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       const lobby2 = lobby2Res.body.data;
 
       // 2. Попытка создать 3-й сбор -> 400 Bad Request
-      const start3 = new Date(Date.now() + 28 * 3600000);
-      const end3 = new Date(Date.now() + 29 * 3600000);
+      const start3 = new Date(baseTime + 5 * 3600000);
+      const end3 = new Date(baseTime + 6 * 3600000);
 
       const lobby3Res = await request(app)
         .post('/api/lobbies')
@@ -649,6 +650,107 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
 
       expect([200, 201]).toContain(retryRes.status);
       expect(retryRes.body.success).toBe(true);
+
+      // 5. Очищаем созданный сбор после теста
+      if (retryRes.body.data?.bookingId) {
+        await request(app)
+          .post(`/api/v1/bookings/${retryRes.body.data.bookingId}/cancel`)
+          .set('Authorization', `Bearer ${captainToken}`);
+      }
+    });
+
+    it('B9: Разделение «Личная бронь» и «Сбор команды»: GET /api/lobbies/my возвращает сборы создателя и участника', async () => {
+      // Создаем сбор
+      const futureStart = new Date(Date.now() + 96 * 3600000);
+      const futureEnd = new Date(Date.now() + 97 * 3600000);
+
+      const lobbyRes = await request(app)
+        .post('/api/lobbies')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'QA Сбор для проверки /api/lobbies/my',
+          sportType: 'football',
+          customLat: 50.05,
+          customLng: 72.95,
+          customAddress: 'Тестовый двор для QA',
+          startTime: futureStart.toISOString(),
+          endTime: futureEnd.toISOString(),
+          targetPlayers: 6,
+        });
+
+      expect([200, 201]).toContain(lobbyRes.status);
+      const lobby = lobbyRes.body.data;
+
+      // Игрок вступает по ссылке
+      const joinRes = await request(app)
+        .post(`/api/lobbies/invite/${lobby.inviteCode}`)
+        .set('Authorization', `Bearer ${playerToken}`);
+      expect(joinRes.status).toBe(200);
+
+      // Запрос GET /api/lobbies/my от капитана
+      const captainMyRes = await request(app)
+        .get('/api/lobbies/my')
+        .set('Authorization', `Bearer ${captainToken}`);
+      expect(captainMyRes.status).toBe(200);
+      expect(Array.isArray(captainMyRes.body.data)).toBe(true);
+      const captainLobby = captainMyRes.body.data.find((l: any) => l.id === lobby.id);
+      expect(captainLobby).toBeDefined();
+      expect(captainLobby.userRole).toBe('CREATOR');
+
+      // Запрос GET /api/lobbies/my от игрока
+      const playerMyRes = await request(app)
+        .get('/api/lobbies/my')
+        .set('Authorization', `Bearer ${playerToken}`);
+      expect(playerMyRes.status).toBe(200);
+      expect(Array.isArray(playerMyRes.body.data)).toBe(true);
+      const playerLobby = playerMyRes.body.data.find((l: any) => l.id === lobby.id);
+      expect(playerLobby).toBeDefined();
+      expect(playerLobby.userRole).toBe('PARTICIPANT');
+
+      // Проверка отправки уведомления INVITE_JOINED для создателя
+      const notifs = await prisma.inAppNotification.findMany({
+        where: {
+          userId: captainUser.id,
+          lobbyId: lobby.id,
+          type: 'INVITE_JOINED',
+        },
+      });
+      expect(notifs.length).toBeGreaterThan(0);
+    });
+
+    it('B10: Тайминг кнопки «Подтвердить игру»: за 2 часа до начала возвращает 400 Bad Request', async () => {
+      // Создаем сбор далеко в будущем (+5 дней)
+      const farStart = new Date(Date.now() + 120 * 3600000);
+      const farEnd = new Date(Date.now() + 121 * 3600000);
+
+      const lobbyRes = await request(app)
+        .post('/api/lobbies')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'QA Сбор для проверки тайминга verify',
+          sportType: 'football',
+          customLat: 50.05,
+          customLng: 72.95,
+          startTime: farStart.toISOString(),
+          endTime: farEnd.toISOString(),
+          targetPlayers: 10,
+        });
+
+      expect([200, 201]).toContain(lobbyRes.status);
+      const lobby = lobbyRes.body.data;
+
+      // Попытка подтвердить игру за 5 дней до начала -> 400
+      const earlyVerifyRes = await request(app)
+        .post(`/api/lobbies/${lobby.id}/verify`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          isGameVerified: true,
+          attendance: {},
+        });
+
+      expect(earlyVerifyRes.status).toBe(400);
+      expect(earlyVerifyRes.body.success).toBe(false);
+      expect(earlyVerifyRes.body.message).toMatch(/доступно не ранее чем за 30 минут/i);
     });
   });
 

@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { ChevronRight, RotateCcw, Calendar, Clock, Trophy, Key, Loader2, Check, AlertCircle, Users } from 'lucide-react';
-import { Booking } from '../types';
+import { Booking, PickupLobby } from '../types';
 import { formatDateDDMMYYYY } from '../utils/date';
 import { api, UserProfile, SportEvent } from '../services/api';
 import { isFeatureEnabled } from '../config/features';
@@ -8,10 +8,31 @@ import { EventDetailModal } from './events/EventDetailModal';
 
 interface BookingsTabProps {
   bookings: Booking[];
+  myLobbies?: PickupLobby[];
   onOpenVenue: (booking: Booking) => void;
+  onOpenLobby?: (lobbyId: string) => void;
   onSelectVenueForBooking?: (venueId: string) => void;
   onRefreshBookings?: () => void;
   userProfile?: UserProfile | null;
+}
+
+function formatTimeHHMM(iso: string): string {
+  try {
+    const d = new Date(iso);
+    const h = String(d.getHours()).padStart(2, '0');
+    const m = String(d.getMinutes()).padStart(2, '0');
+    return `${h}:${m}`;
+  } catch {
+    return iso;
+  }
+}
+
+function getSportLabel(sport?: string): string {
+  const s = (sport || '').toLowerCase();
+  if (s.includes('basket')) return '🏀 Баскетбол';
+  if (s.includes('volley')) return '🏐 Волейбол';
+  if (s.includes('tennis')) return '🎾 Теннис';
+  return '⚽ Футбол';
 }
 
 /**
@@ -43,7 +64,9 @@ export const isBookingUpcoming = (b: Booking): boolean => {
 
 export const BookingsTab: React.FC<BookingsTabProps> = ({
   bookings = [],
+  myLobbies = [],
   onOpenVenue,
+  onOpenLobby,
   onSelectVenueForBooking,
   userProfile,
 }) => {
@@ -84,19 +107,126 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
     }
   }, [showEvents, activeSubTab, fetchMyEvents]);
 
-  // Split bookings into upcoming vs past (sort active booking to top)
-  const upcomingBookings = useMemo(() => {
-    const list = bookings.filter((b) => isBookingUpcoming(b));
-    return [...list].sort((a, b) => {
-      const aActive = a.isOpened || a.status === 'active' ? 1 : 0;
-      const bActive = b.isOpened || b.status === 'active' ? 1 : 0;
-      return bActive - aActive; // Active booking ALWAYS at top
+  // Deduplicate: set of booking IDs linked to any pickup lobby
+  const lobbyBookingIds = useMemo(() => {
+    const ids = new Set<string>();
+    myLobbies.forEach((l) => {
+      if (l.bookingId) ids.add(l.bookingId);
     });
-  }, [bookings]);
+    bookings.forEach((b) => {
+      if (b.pickupLobby?.id || b.lobbyId) ids.add(b.id);
+    });
+    return ids;
+  }, [myLobbies, bookings]);
 
-  const pastBookings = useMemo(() => {
-    return bookings.filter((b) => !isBookingUpcoming(b));
-  }, [bookings]);
+  // Standalone personal bookings
+  const standaloneBookings = useMemo(() => {
+    return bookings.filter((b) => !lobbyBookingIds.has(b.id) && !b.pickupLobby?.id && !b.lobbyId);
+  }, [bookings, lobbyBookingIds]);
+
+  const upcomingActivities = useMemo(() => {
+    const nowMs = Date.now();
+    const items: Array<{
+      type: 'BOOKING' | 'LOBBY';
+      id: string;
+      booking?: Booking;
+      lobby?: PickupLobby;
+      isActive: boolean;
+      sortTime: number;
+    }> = [];
+
+    // Add standalone personal bookings
+    standaloneBookings.filter(isBookingUpcoming).forEach((b) => {
+      const times = b.timeSlot ? b.timeSlot.split('–').map((t) => t.trim()) : [];
+      const [startHour, startMin] = (times[0] || '18:00').split(':').map(Number);
+      let bDate = new Date();
+      if (b.date && /^\d{4}-\d{2}-\d{2}$/.test(b.date)) {
+        const [y, m, d] = b.date.split('-').map(Number);
+        bDate = new Date(y, m - 1, d);
+      } else if (b.date && /^\d{2}\.\d{2}\.\d{4}$/.test(b.date)) {
+        const [d, m, y] = b.date.split('.').map(Number);
+        bDate = new Date(y, m - 1, d);
+      }
+      const startMs = new Date(bDate).setHours(startHour || 0, startMin || 0, 0, 0);
+      const isActive = b.isOpened || b.status === 'active';
+
+      items.push({
+        type: 'BOOKING',
+        id: `booking-${b.id}`,
+        booking: b,
+        isActive,
+        sortTime: startMs,
+      });
+    });
+
+    // Add upcoming lobbies
+    myLobbies.forEach((l) => {
+      const startMs = new Date(l.startTime).getTime();
+      const endMs = new Date(l.endTime).getTime();
+      const isPast = l.status === 'COMPLETED' || l.status === 'CANCELLED' || endMs <= nowMs;
+      if (!isPast) {
+        const isActive = (l.status === 'OPEN' || l.status === 'FULL') && nowMs >= startMs - 10 * 60 * 1000 && nowMs <= endMs;
+        items.push({
+          type: 'LOBBY',
+          id: `lobby-${l.id}`,
+          lobby: l,
+          isActive,
+          sortTime: startMs,
+        });
+      }
+    });
+
+    return items.sort((a, b) => {
+      if (a.isActive && !b.isActive) return -1;
+      if (!a.isActive && b.isActive) return 1;
+      return a.sortTime - b.sortTime;
+    });
+  }, [standaloneBookings, myLobbies]);
+
+  const pastActivities = useMemo(() => {
+    const nowMs = Date.now();
+    const items: Array<{
+      type: 'BOOKING' | 'LOBBY';
+      id: string;
+      booking?: Booking;
+      lobby?: PickupLobby;
+      sortTime: number;
+    }> = [];
+
+    // Standalone past bookings
+    standaloneBookings.filter((b) => !isBookingUpcoming(b)).forEach((b) => {
+      let bDate = new Date();
+      if (b.date && /^\d{4}-\d{2}-\d{2}$/.test(b.date)) {
+        const [y, m, d] = b.date.split('-').map(Number);
+        bDate = new Date(y, m - 1, d);
+      } else if (b.date && /^\d{2}\.\d{2}\.\d{4}$/.test(b.date)) {
+        const [d, m, y] = b.date.split('.').map(Number);
+        bDate = new Date(y, m - 1, d);
+      }
+      items.push({
+        type: 'BOOKING',
+        id: `booking-${b.id}`,
+        booking: b,
+        sortTime: bDate.getTime(),
+      });
+    });
+
+    // Past lobbies
+    myLobbies.forEach((l) => {
+      const endMs = new Date(l.endTime).getTime();
+      const isPast = l.status === 'COMPLETED' || l.status === 'CANCELLED' || endMs <= nowMs;
+      if (isPast) {
+        items.push({
+          type: 'LOBBY',
+          id: `lobby-${l.id}`,
+          lobby: l,
+          sortTime: endMs,
+        });
+      }
+    });
+
+    return items.sort((a, b) => b.sortTime - a.sortTime);
+  }, [standaloneBookings, myLobbies]);
 
   const totalEventsCount = organizedEvents.length + participatingEvents.length;
 
@@ -240,9 +370,9 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
             }`}
           >
             <span>Предстоящие</span>
-            {upcomingBookings.length > 0 && (
+            {upcomingActivities.length > 0 && (
               <span className="ml-1.5 px-1.5 py-0.2 rounded-full bg-[#00B050] text-white text-[10px] font-bold">
-                {upcomingBookings.length}
+                {upcomingActivities.length}
               </span>
             )}
           </button>
@@ -256,9 +386,9 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
             }`}
           >
             <span>Прошедшие</span>
-            {pastBookings.length > 0 && (
+            {pastActivities.length > 0 && (
               <span className="ml-1.5 px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold">
-                {pastBookings.length}
+                {pastActivities.length}
               </span>
             )}
           </button>
@@ -288,64 +418,142 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
         {/* Sub-Tab 1: Предстоящие */}
         {activeSubTab === 'upcoming' && (
           <div className="space-y-3.5">
-            {upcomingBookings.length === 0 ? (
+            {upcomingActivities.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2.5 shadow-xs w-full animate-fade-in my-2">
                 <Calendar className="w-10 h-10 text-slate-300 mx-auto stroke-1.5" />
-                <p className="text-slate-800 font-bold text-sm">У вас пока нет предстоящих бронирований</p>
+                <p className="text-slate-800 font-bold text-sm">У вас пока нет предстоящих игр и сборов</p>
                 <p className="text-slate-500 text-xs max-w-xs mx-auto leading-relaxed">
-                  Выберите спортивную площадку на карте и забронируйте удобное время для игры
+                  Забронируйте площадку или создайте сбор команды для совместной игры
                 </p>
               </div>
             ) : (
-              upcomingBookings.map((b) => {
-                const isActive = b.isOpened || b.status === 'active';
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => onOpenVenue(b)}
-                    className={`w-full text-left bg-white hover:bg-slate-50/80 border rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block ${
-                      isActive ? 'border-[#00B050]/60 ring-2 ring-[#00B050]/15' : 'border-slate-200/80 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-                          {b.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
-                        </span>
-                        {b.isParticipant ? (
-                          <span className="inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold border border-amber-200/60">
-                            👥 Участник
+              upcomingActivities.map((item) => {
+                if (item.type === 'BOOKING' && item.booking) {
+                  const b = item.booking;
+                  const isActive = item.isActive;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onOpenVenue(b)}
+                      className={`w-full text-left bg-white hover:bg-slate-50/80 border rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block ${
+                        isActive ? 'border-[#00B050]/60 ring-2 ring-[#00B050]/15' : 'border-slate-200/80 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold border border-blue-200/60">
+                            🔒 Личная бронь
                           </span>
-                        ) : (
-                          <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200/60">
-                            👑 Организатор
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
+                            {b.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
                           </span>
-                        )}
-                        {isActive && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E8F8F0] text-[#00B050] text-[10px] font-bold border border-[#00B050]/30">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#00B050] animate-pulse" />
-                            <span>Активная бронь</span>
-                          </span>
-                        )}
+                          {b.isParticipant ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold border border-amber-200/60">
+                              👥 Участник
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200/60">
+                              👑 Организатор
+                            </span>
+                          )}
+                          {isActive && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E8F8F0] text-[#00B050] text-[10px] font-bold border border-[#00B050]/30">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#00B050] animate-pulse" />
+                              <span>Активная бронь</span>
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
+                          {b.venueTitle}
+                        </h3>
+                        <p className="text-xs text-slate-400 font-medium">{b.address}</p>
+                        <p className="text-xs text-slate-500 font-medium">
+                          {formatDateDDMMYYYY(b.date)}, {b.timeSlot}
+                        </p>
                       </div>
-                      <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
-                        {b.venueTitle}
-                      </h3>
-                      <p className="text-xs text-slate-400 font-medium">{b.address}</p>
-                      <p className="text-xs text-slate-500 font-medium">
-                        {formatDateDDMMYYYY(b.date)}, {b.timeSlot}
-                      </p>
-                    </div>
 
-                    <div className="flex justify-end pt-1">
-                      <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-0.5 transition-colors">
-                        <span>Перейти к брони</span>
-                        <ChevronRight className="w-4 h-4 stroke-[2.5px] group-hover:translate-x-0.5 transition-transform" />
+                      <div className="flex justify-end pt-1">
+                        <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-0.5 transition-colors">
+                          <span>Перейти к брони</span>
+                          <ChevronRight className="w-4 h-4 stroke-[2.5px] group-hover:translate-x-0.5 transition-transform" />
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                );
+                    </button>
+                  );
+                }
+
+                if (item.type === 'LOBBY' && item.lobby) {
+                  const l = item.lobby;
+                  const isActive = item.isActive;
+                  const isCreator = userProfile ? l.creatorId === userProfile.id : false;
+                  const participant = l.participants?.find((p) => p.userId === userProfile?.id);
+                  const isPending = participant?.status === 'PENDING';
+                  const approvedCount = l.approvedCount || l.participants?.filter((p) => p.status === 'APPROVED').length || 1;
+                  const sportLabel = getSportLabel(l.sportType);
+
+                  const startDateStr = formatDateDDMMYYYY(l.startTime.slice(0, 10));
+                  const timeSlotStr = `${formatTimeHHMM(l.startTime)} – ${formatTimeHHMM(l.endTime)}`;
+                  const locationTitle = l.ground?.name || l.customAddress || 'Дворовая площадка';
+                  const locationSub = l.ground?.address || (l.ground ? '' : 'Своя локация на карте');
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onOpenLobby && onOpenLobby(l.id)}
+                      className={`w-full text-left bg-white hover:bg-slate-50/80 border rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block ${
+                        isActive ? 'border-[#00B050]/60 ring-2 ring-[#00B050]/15' : 'border-emerald-200/80 hover:border-emerald-300'
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold border border-emerald-300">
+                            👥 Сбор команды ({approvedCount}/{l.targetPlayers})
+                          </span>
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
+                            {sportLabel}
+                          </span>
+                          {isCreator ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200/60">
+                              👑 Создатель сбора
+                            </span>
+                          ) : isPending ? (
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold border border-amber-200/60">
+                              ⏳ Заявка на рассмотрении
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-semibold border border-slate-200/60">
+                              👥 Участник
+                            </span>
+                          )}
+                          {isActive && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E8F8F0] text-[#00B050] text-[10px] font-bold border border-[#00B050]/30">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#00B050] animate-pulse" />
+                              <span>Идет игра</span>
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
+                          {l.title}
+                        </h3>
+                        <p className="text-xs text-slate-700 font-semibold">{locationTitle}</p>
+                        {locationSub && <p className="text-xs text-slate-400">{locationSub}</p>}
+                        <p className="text-xs text-slate-500 font-medium">
+                          {startDateStr}, {timeSlotStr}
+                        </p>
+                      </div>
+
+                      <div className="flex justify-end pt-1">
+                        <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-0.5 transition-colors">
+                          <span>Перейти к сбору и чату</span>
+                          <ChevronRight className="w-4 h-4 stroke-[2.5px] group-hover:translate-x-0.5 transition-transform" />
+                        </div>
+                      </div>
+                    </button>
+                  );
+                }
+                return null;
               })
             )}
           </div>
@@ -354,43 +562,101 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
         {/* Sub-Tab 2: Прошедшие */}
         {activeSubTab === 'past' && (
           <div className="space-y-3.5">
-            {pastBookings.length === 0 ? (
+            {pastActivities.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2.5 shadow-xs w-full animate-fade-in my-2">
                 <Clock className="w-10 h-10 text-slate-300 mx-auto stroke-1.5" />
-                <p className="text-slate-800 font-bold text-sm">У вас пока нет прошедших бронирований</p>
+                <p className="text-slate-800 font-bold text-sm">У вас пока нет прошедших игр</p>
                 <p className="text-slate-500 text-xs max-w-xs mx-auto leading-relaxed">
                   Здесь будут сохраняться все ваши завершенные игры с возможностью быстрого повторного бронирования
                 </p>
               </div>
             ) : (
-              pastBookings.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => onSelectVenueForBooking && onSelectVenueForBooking(b.venueId)}
-                  className="w-full text-left bg-white hover:bg-slate-50/80 border border-slate-200/80 hover:border-slate-300 rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block"
-                >
-                  <div className="space-y-1">
-                    <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-                      {b.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
-                    </span>
-                    <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
-                      {b.venueTitle}
-                    </h3>
-                    <p className="text-xs text-slate-400 font-medium">{b.address}</p>
-                    <p className="text-xs text-slate-500 font-medium">
-                      {formatDateDDMMYYYY(b.date)}, {b.timeSlot}
-                    </p>
-                  </div>
+              pastActivities.map((item) => {
+                if (item.type === 'BOOKING' && item.booking) {
+                  const b = item.booking;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onSelectVenueForBooking && onSelectVenueForBooking(b.venueId)}
+                      className="w-full text-left bg-white hover:bg-slate-50/80 border border-slate-200/80 hover:border-slate-300 rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold border border-slate-200/60">
+                            🔒 Личная бронь
+                          </span>
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
+                            {b.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
+                          {b.venueTitle}
+                        </h3>
+                        <p className="text-xs text-slate-400 font-medium">{b.address}</p>
+                        <p className="text-xs text-slate-500 font-medium">
+                          {formatDateDDMMYYYY(b.date)}, {b.timeSlot}
+                        </p>
+                      </div>
 
-                  <div className="flex justify-end pt-1">
-                    <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-1.5 transition-colors">
-                      <RotateCcw className="w-3.5 h-3.5 stroke-[2.5px]" />
-                      <span>Забронировать снова</span>
-                    </div>
-                  </div>
-                </button>
-              ))
+                      <div className="flex justify-end pt-1">
+                        <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-1.5 transition-colors">
+                          <RotateCcw className="w-3.5 h-3.5 stroke-[2.5px]" />
+                          <span>Забронировать снова</span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                }
+
+                if (item.type === 'LOBBY' && item.lobby) {
+                  const l = item.lobby;
+                  const sportLabel = getSportLabel(l.sportType);
+                  const startDateStr = formatDateDDMMYYYY(l.startTime.slice(0, 10));
+                  const timeSlotStr = `${formatTimeHHMM(l.startTime)} – ${formatTimeHHMM(l.endTime)}`;
+                  const locationTitle = l.ground?.name || l.customAddress || 'Дворовая площадка';
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onOpenLobby && onOpenLobby(l.id)}
+                      className="w-full text-left bg-white hover:bg-slate-50/80 border border-slate-200/80 hover:border-slate-300 rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200/60">
+                            👥 Сбор команды
+                          </span>
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
+                            {sportLabel}
+                          </span>
+                          {l.isGameVerified && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200">
+                              ✓ Игра состоялась
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
+                          {l.title}
+                        </h3>
+                        <p className="text-xs text-slate-700 font-medium">{locationTitle}</p>
+                        <p className="text-xs text-slate-500 font-medium">
+                          {startDateStr}, {timeSlotStr}
+                        </p>
+                      </div>
+
+                      <div className="flex justify-end pt-1">
+                        <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-0.5 transition-colors">
+                          <span>Посмотреть результаты и чат</span>
+                          <ChevronRight className="w-4 h-4 stroke-[2.5px] group-hover:translate-x-0.5 transition-transform" />
+                        </div>
+                      </div>
+                    </button>
+                  );
+                }
+                return null;
+              })
             )}
           </div>
         )}

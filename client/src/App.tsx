@@ -205,6 +205,7 @@ export const App: React.FC = () => {
   const [customPickedPoint, setCustomPickedPoint] = useState<{ lat: number; lng: number; address?: string } | null>(null);
   const [isPickingMapPoint, setIsPickingMapPoint] = useState(false);
   const [urlInviteCodeModal, setUrlInviteCodeModal] = useState<string | null>(null);
+  const [myLobbies, setMyLobbies] = useState<PickupLobby[]>([]);
 
   const fetchLobbies = useCallback(async () => {
     try {
@@ -334,7 +335,13 @@ export const App: React.FC = () => {
       // Matchmaking direct links (/game/invite/:code, /lobbies/invite/:code, /game/:id, /lobbies/:id)
       const inviteMatch = path.match(/^\/(?:game|lobbies)\/invite\/([a-zA-Z0-9_-]+)/);
       if (inviteMatch) {
-        setUrlInviteCodeModal(inviteMatch[1]);
+        const code = inviteMatch[1];
+        if (!api.getToken()) {
+          localStorage.setItem('pendingInviteCode', code);
+          setIsAuthModalOpen(true);
+        } else {
+          setUrlInviteCodeModal(code);
+        }
         return;
       }
 
@@ -506,10 +513,18 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Fetch user's real bookings from PostgreSQL DB via API
+  // Fetch user's real bookings & lobbies from PostgreSQL DB via API
   const fetchMyBookings = useCallback(async () => {
     try {
-      const res = await api.getMyBookings();
+      const [res, lobRes] = await Promise.all([
+        api.getMyBookings(),
+        api.getMyLobbies().catch(() => ({ success: false, data: [] })),
+      ]);
+
+      if (lobRes.success && Array.isArray(lobRes.data)) {
+        setMyLobbies(lobRes.data);
+      }
+
       if (res.success && res.data) {
         const hosted = res.data.hosted || [];
         const joined = res.data.joined || [];
@@ -572,6 +587,8 @@ export const App: React.FC = () => {
             isHost: b.isHost !== undefined ? b.isHost : !Boolean(b.isParticipant || b.is_participant),
             guests: b.guests || [],
             participantsCount: b.participantsCount || (b.guests ? 1 + b.guests.filter((g: any) => g.status === 'approved').length : 1),
+            pickupLobby: b.pickupLobby || null,
+            lobbyId: b.pickupLobby?.id || null,
           };
         });
 
@@ -788,40 +805,114 @@ export const App: React.FC = () => {
     if (openedVenueBooking && isBookingOngoingNow(openedVenueBooking)) {
       return openedVenueBooking;
     }
-    return bookings.find((b) => isBookingOngoingNow(b)) || null;
-  }, [bookings, openedVenueBooking, isBookingOngoingNow]);
+    const standardActive = bookings.find((b) => isBookingOngoingNow(b));
+    if (standardActive) return standardActive;
+
+    // Check my ongoing lobby
+    const nowMs = Date.now();
+    const ongoingLobby = myLobbies.find((l) => {
+      if (l.status === 'COMPLETED' || l.status === 'CANCELLED') return false;
+      const startMs = new Date(l.startTime).getTime();
+      const endMs = new Date(l.endTime).getTime();
+      return nowMs >= startMs - 10 * 60 * 1000 && nowMs < endMs;
+    });
+
+    if (ongoingLobby) {
+      const sD = new Date(ongoingLobby.startTime);
+      const eD = new Date(ongoingLobby.endTime);
+      const sH = String(sD.getHours()).padStart(2, '0');
+      const sM = String(sD.getMinutes()).padStart(2, '0');
+      const eH = String(eD.getHours()).padStart(2, '0');
+      const eM = String(eD.getMinutes()).padStart(2, '0');
+      return {
+        id: `lobby-${ongoingLobby.id}`,
+        venueId: ongoingLobby.groundId || '',
+        venueTitle: ongoingLobby.title,
+        sport: (ongoingLobby.sportType || 'football').toLowerCase() as any,
+        city: currentCity,
+        address: ongoingLobby.ground?.address || ongoingLobby.customAddress || 'Своя локация на карте',
+        date: ongoingLobby.startTime.slice(0, 10),
+        timeSlot: `${sH}:${sM} – ${eH}:${eM}`,
+        qrCode: '',
+        pinCode: '',
+        status: 'active' as const,
+        isOpened: false,
+        canOpenNow: true,
+        lobbyId: ongoingLobby.id,
+      } as Booking;
+    }
+
+    return null;
+  }, [bookings, openedVenueBooking, isBookingOngoingNow, myLobbies, currentCity]);
 
   // Upcoming / Waiting booking for today (now < startTime - 10 min)
   const upcomingBooking = useMemo(() => {
     if (activeBooking) return null; // Prioritize active ongoing booking on map
     const nowMs = Date.now();
-    return (
-      bookings.find((b) => {
-        if (b.status === 'completed') return false;
-        const times = b.timeSlot ? b.timeSlot.split('–').map((t) => t.trim()) : [];
-        const [startHour, startMin] = (times[0] || '18:00').split(':').map(Number);
-        const [endHour, endMin] = (times[1] || '19:00').split(':').map(Number);
+    const standardUpcoming = bookings.find((b) => {
+      if (b.status === 'completed') return false;
+      const times = b.timeSlot ? b.timeSlot.split('–').map((t) => t.trim()) : [];
+      const [startHour, startMin] = (times[0] || '18:00').split(':').map(Number);
+      const [endHour, endMin] = (times[1] || '19:00').split(':').map(Number);
 
-        let bDate = new Date();
-        if (b.date && /^\d{4}-\d{2}-\d{2}$/.test(b.date)) {
-          const [y, m, d] = b.date.split('-').map(Number);
-          bDate = new Date(y, m - 1, d);
-        } else if (b.date && /^\d{2}\.\d{2}\.\d{4}$/.test(b.date)) {
-          const [d, m, y] = b.date.split('.').map(Number);
-          bDate = new Date(y, m - 1, d);
-        }
-        const startMs = new Date(bDate).setHours(startHour || 0, startMin || 0, 0, 0);
-        const endMs = new Date(bDate).setHours(endHour || 0, endMin || 0, 0, 0);
+      let bDate = new Date();
+      if (b.date && /^\d{4}-\d{2}-\d{2}$/.test(b.date)) {
+        const [y, m, d] = b.date.split('-').map(Number);
+        bDate = new Date(y, m - 1, d);
+      } else if (b.date && /^\d{2}\.\d{2}\.\d{4}$/.test(b.date)) {
+        const [d, m, y] = b.date.split('.').map(Number);
+        bDate = new Date(y, m - 1, d);
+      }
+      const startMs = new Date(bDate).setHours(startHour || 0, startMin || 0, 0, 0);
+      const endMs = new Date(bDate).setHours(endHour || 0, endMin || 0, 0, 0);
 
-        return nowMs < startMs - 10 * 60 * 1000 && nowMs < endMs;
-      }) || null
-    );
-  }, [bookings, activeBooking]);
+      return nowMs < startMs - 10 * 60 * 1000 && nowMs < endMs;
+    });
 
-  // Count active/upcoming bookings for bottom nav badge
+    if (standardUpcoming) return standardUpcoming;
+
+    // Check my upcoming lobby for today
+    const upcomingLobby = myLobbies.find((l) => {
+      if (l.status === 'COMPLETED' || l.status === 'CANCELLED') return false;
+      const startMs = new Date(l.startTime).getTime();
+      const endMs = new Date(l.endTime).getTime();
+      const isToday = new Date(l.startTime).toDateString() === new Date().toDateString();
+      return isToday && nowMs < startMs - 10 * 60 * 1000 && nowMs < endMs;
+    });
+
+    if (upcomingLobby) {
+      const sD = new Date(upcomingLobby.startTime);
+      const eD = new Date(upcomingLobby.endTime);
+      const sH = String(sD.getHours()).padStart(2, '0');
+      const sM = String(sD.getMinutes()).padStart(2, '0');
+      const eH = String(eD.getHours()).padStart(2, '0');
+      const eM = String(eD.getMinutes()).padStart(2, '0');
+      return {
+        id: `lobby-${upcomingLobby.id}`,
+        venueId: upcomingLobby.groundId || '',
+        venueTitle: upcomingLobby.title,
+        sport: (upcomingLobby.sportType || 'football').toLowerCase() as any,
+        city: currentCity,
+        address: upcomingLobby.ground?.address || upcomingLobby.customAddress || 'Своя локация на карте',
+        date: upcomingLobby.startTime.slice(0, 10),
+        timeSlot: `${sH}:${sM} – ${eH}:${eM}`,
+        qrCode: '',
+        pinCode: '',
+        status: 'upcoming' as const,
+        isOpened: false,
+        lobbyId: upcomingLobby.id,
+      } as Booking;
+    }
+
+    return null;
+  }, [bookings, activeBooking, myLobbies, currentCity]);
+
+  // Count active/upcoming bookings & lobbies for bottom nav badge
   const activeBookingsCount = useMemo(() => {
-    return bookings.filter((b) => b.status !== 'completed').length;
-  }, [bookings]);
+    const activeB = bookings.filter((b) => b.status !== 'completed' && !b.pickupLobby && !b.lobbyId).length;
+    const activeL = myLobbies.filter((l) => l.status !== 'COMPLETED' && l.status !== 'CANCELLED' && new Date(l.endTime).getTime() > Date.now()).length;
+    return activeB + activeL;
+  }, [bookings, myLobbies]);
 
   // Unlock Loading Process state
   const [unlockingBooking, setUnlockingBooking] = useState<Booking | null>(null);
@@ -922,6 +1013,30 @@ export const App: React.FC = () => {
       const pending = pendingBooking;
       setPendingBooking(null);
       await handleCreateBooking(pending.venue, pending.dateStr, pending.slot);
+    }
+
+    // If there was a pending invite link, join the lobby automatically
+    const pendingInvite = typeof window !== 'undefined' ? localStorage.getItem('pendingInviteCode') : null;
+    if (pendingInvite) {
+      localStorage.removeItem('pendingInviteCode');
+      try {
+        const res = await api.joinLobbyByInvite(pendingInvite);
+        if (res.success && res.data) {
+          const joinedLobby = res.data;
+          showToast('Вы успешно вступили в команду!', 'success');
+          if (joinedLobby.ground?.latitude && joinedLobby.ground?.longitude) {
+            setUserCoords({ lat: joinedLobby.ground.latitude, lng: joinedLobby.ground.longitude });
+          } else if (joinedLobby.customLat && joinedLobby.customLng) {
+            setUserCoords({ lat: joinedLobby.customLat, lng: joinedLobby.customLng });
+          }
+          setSelectedLobbyId(joinedLobby.id);
+          setIsLobbyDetailModalOpen(true);
+          await fetchLobbies();
+          await fetchMyBookings();
+        }
+      } catch (err: any) {
+        showToast(err.message || 'Ошибка при вступлении по инвайт-ссылке', 'error');
+      }
     }
   };
 
@@ -1112,6 +1227,12 @@ export const App: React.FC = () => {
   };
 
   const handleOpenVenue = (booking: Booking) => {
+    if (booking.lobbyId) {
+      setSelectedLobbyId(booking.lobbyId);
+      setIsLobbyDetailModalOpen(true);
+      return;
+    }
+
     const isOngoing = isBookingOngoingNow(booking);
     if (isOngoing || booking.isOpened) {
       setCurrentBookingSuccess(null);
@@ -1292,7 +1413,12 @@ export const App: React.FC = () => {
           <div key="tab-bookings" className="flex-1 flex flex-col min-h-0 overflow-hidden animate-tab-view">
             <BookingsTab
               bookings={bookings}
+              myLobbies={myLobbies}
               onOpenVenue={handleOpenVenue}
+              onOpenLobby={(id) => {
+                setSelectedLobbyId(id);
+                setIsLobbyDetailModalOpen(true);
+              }}
               onSelectVenueForBooking={handleSelectVenueForBooking}
               onRefreshBookings={fetchMyBookings}
               userProfile={userProfile}
@@ -1451,9 +1577,19 @@ export const App: React.FC = () => {
           }
         }}
         inviteCode={urlInviteCodeModal}
+        onRequireAuth={() => setIsAuthModalOpen(true)}
         onJoinedSuccess={(lob) => {
           setUrlInviteCodeModal(null);
+          if (typeof window !== 'undefined' && window.location.pathname.startsWith('/game/invite')) {
+            window.history.replaceState({}, '', '/');
+          }
           fetchLobbies();
+          fetchMyBookings();
+          if (lob.ground?.latitude && lob.ground?.longitude) {
+            setUserCoords({ lat: lob.ground.latitude, lng: lob.ground.longitude });
+          } else if (lob.customLat && lob.customLng) {
+            setUserCoords({ lat: lob.customLat, lng: lob.customLng });
+          }
           setSelectedLobbyId(lob.id);
           setIsLobbyDetailModalOpen(true);
           showToast('Вы успешно вступили в команду!', 'success');

@@ -77,17 +77,22 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
 
   // Fetch lobby details
   const fetchLobby = async (silent = false) => {
+    if (!lobbyId || lobbyId === 'undefined' || lobbyId === 'null') return;
     if (!silent) setIsLoading(true);
     try {
       const res = await api.getLobbyById(lobbyId);
       if (res.success && res.data) {
         setLobby(res.data);
         if (onLobbyUpdated) onLobbyUpdated(res.data);
-      } else {
+      } else if (!silent) {
         setError(res.message || 'Не удалось загрузить данные сбора');
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка сети при загрузке сбора');
+      if (!silent) {
+        setError(err.message || 'Ошибка сети при загрузке сбора');
+      } else {
+        console.warn('[LobbyDetailModal] silent fetch error:', err);
+      }
     } finally {
       if (!silent) setIsLoading(false);
     }
@@ -95,6 +100,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
 
   // Fetch chat messages
   const fetchMessages = async () => {
+    if (!lobbyId || lobbyId === 'undefined' || lobbyId === 'null') return;
     try {
       const res = await api.getLobbyMessages(lobbyId);
       if (res.success && res.data) {
@@ -106,6 +112,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
   };
 
   useEffect(() => {
+    if (!lobbyId || lobbyId === 'undefined' || lobbyId === 'null') return;
     fetchLobby();
     fetchMessages();
 
@@ -810,14 +817,31 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
           {isCreator ? (
             <div className="w-full flex items-center justify-between gap-2">
               {lobby.status !== 'COMPLETED' && lobby.status !== 'CANCELLED' && !isVerifying && (
-                <button
-                  type="button"
-                  onClick={handleStartVerify}
-                  className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-xl border border-emerald-200 flex items-center gap-1.5 transition-all"
-                >
-                  <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  Подтвердить игру
-                </button>
+                (() => {
+                  const startTimeMs = new Date(lobby.startTime).getTime();
+                  const canVerify = currentTime.getTime() >= (startTimeMs - 30 * 60 * 1000);
+                  if (!canVerify) {
+                    return (
+                      <span
+                        className="px-3 py-2 bg-slate-100 text-slate-500 text-xs font-semibold rounded-xl border border-slate-200/80 flex items-center gap-1.5 cursor-not-allowed select-none"
+                        title="Подтверждение откроется за 30 минут до начала игры"
+                      >
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
+                        ⏳ Откроется за 30 мин до начала
+                      </span>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={handleStartVerify}
+                      className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-xl border border-emerald-200 flex items-center gap-1.5 transition-all shadow-xs"
+                    >
+                      <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+                      Подтвердить игру
+                    </button>
+                  );
+                })()
               )}
 
               {lobby.status !== 'CANCELLED' && (

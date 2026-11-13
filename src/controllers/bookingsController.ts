@@ -369,6 +369,7 @@ export class BookingsController {
         },
         include: {
           ground: true,
+          pickupLobby: { select: { id: true, title: true, status: true, sportType: true } },
           host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
           guests: {
             where: { status: 'approved' },
@@ -393,6 +394,7 @@ export class BookingsController {
           booking: {
             include: {
               ground: true,
+              pickupLobby: { select: { id: true, title: true, status: true, sportType: true } },
               host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
               guests: {
                 where: { status: 'approved' },
@@ -425,6 +427,7 @@ export class BookingsController {
           booking: {
             include: {
               ground: true,
+              pickupLobby: { select: { id: true, title: true, status: true, sportType: true } },
               host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
               guests: {
                 where: { status: 'approved' },
@@ -521,6 +524,7 @@ export class BookingsController {
         },
         include: {
           ground: true,
+          pickupLobby: { select: { id: true, title: true, status: true, sportType: true } },
           host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
           guests: {
             where: { status: 'approved' },
@@ -544,6 +548,7 @@ export class BookingsController {
           booking: {
             include: {
               ground: true,
+              pickupLobby: { select: { id: true, title: true, status: true, sportType: true } },
               host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
               guests: {
                 where: { status: 'approved' },
@@ -575,6 +580,7 @@ export class BookingsController {
           booking: {
             include: {
               ground: true,
+              pickupLobby: { select: { id: true, title: true, status: true, sportType: true } },
               host_user: { select: { id: true, full_name: true, phone_number: true, email: true, avatar_url: true } },
               guests: {
                 where: { status: 'approved' },

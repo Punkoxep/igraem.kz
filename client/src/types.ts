@@ -78,6 +78,13 @@ export interface Booking {
     phone_number?: string;
     avatar_url?: string;
   };
+  pickupLobby?: {
+    id: string;
+    title: string;
+    status: string;
+    sportType?: string;
+  } | null;
+  lobbyId?: string | null;
 }
 
 export type ActiveTab = 'map' | 'bookings' | 'requests' | 'favorites' | 'profile';

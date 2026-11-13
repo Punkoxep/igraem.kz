@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Bell, CheckCheck, X, ExternalLink, Loader2 } from 'lucide-react';
 import { InAppNotification } from '../../types';
 import { api } from '../../services/api';
+import { playNotificationSound, triggerVibration } from '../../utils/soundAndVibrate';
 
 interface NotificationBellProps {
   onOpenLobby?: (lobbyId: string) => void;
@@ -18,13 +19,37 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
   const [unreadCount, setUnreadCount] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const prevUnreadCountRef = useRef(0);
+  const isInitialLoadRef = useRef(true);
 
   const fetchNotifications = async () => {
     try {
       const res = await api.getNotifications(1, 15);
       if (res.success && res.data) {
         setNotifications(res.data);
-        setUnreadCount(res.unreadCount || 0);
+        const count = res.unreadCount || 0;
+        setUnreadCount(count);
+
+        if (!isInitialLoadRef.current && count > prevUnreadCountRef.current) {
+          // New incoming notification: sound, vibration & push
+          playNotificationSound();
+          triggerVibration([200, 100, 200]);
+
+          if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+            const latest = res.data[0];
+            if (latest) {
+              try {
+                new Notification(latest.title, {
+                  body: latest.message,
+                  icon: '/favicon.ico',
+                });
+              } catch (_) {}
+            }
+          }
+        }
+
+        prevUnreadCountRef.current = count;
+        isInitialLoadRef.current = false;
       }
     } catch {
       // Ignored for unauthenticated users
@@ -63,6 +88,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
   };
 
   const getIconForType = (type: string) => {
+    if (type === 'INVITE_JOINED') return '🔗';
+    if (type === 'CONFIRM_GAME_REMINDER') return '⏰';
+    if (type === 'REQUEST_APPROVED') return '✅';
+    if (type === 'REQUEST_REJECTED') return '❌';
     if (type.includes('LOBBY')) return '👥';
     if (type.includes('JOIN')) return '👋';
     if (type.includes('EVENT') || type.includes('TOURNAMENT')) return '🏆';

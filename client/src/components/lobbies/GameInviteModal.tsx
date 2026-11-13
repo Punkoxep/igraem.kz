@@ -13,6 +13,7 @@ interface GameInviteModalProps {
   onClose: () => void;
   inviteCode: string | null;
   onJoinedSuccess: (lobby: PickupLobby) => void;
+  onRequireAuth?: () => void;
 }
 
 export const GameInviteModal: React.FC<GameInviteModalProps> = ({
@@ -20,6 +21,7 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
   onClose,
   inviteCode,
   onJoinedSuccess,
+  onRequireAuth,
 }) => {
   if (!isOpen || !inviteCode) return null;
 
@@ -27,6 +29,12 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const handleJoin = async () => {
+    if (!api.getToken()) {
+      localStorage.setItem('pendingInviteCode', inviteCode);
+      onClose();
+      if (onRequireAuth) onRequireAuth();
+      return;
+    }
     setIsLoading(true);
     setError(null);
     try {

@@ -5,14 +5,7 @@ import { CityName, Venue, Booking, PickupLobby } from '../types';
 import { CITIES_CONFIG } from '../data/venuesData';
 import { formatDateDDMMYYYY } from '../utils/date';
 import { resolveFullLocationAddress, formatGeocodedAddress } from '../utils/geo';
-
-export const getSportIcon = (sport: string): string => {
-  const s = (sport || '').toLowerCase();
-  if (s === 'basketball') return '🏀';
-  if (s === 'volleyball') return '🏐';
-  if (s === 'tennis') return '🎾';
-  return '⚽';
-};
+import { getSportIcon } from '../config/sports';
 
 interface MapViewProps {
   currentCity: CityName;
@@ -578,9 +571,16 @@ export const MapView: React.FC<MapViewProps> = ({
           {onCancelPickMapPoint && (
             <button
               type="button"
-              onClick={onCancelPickMapPoint}
-              className="p-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors shrink-0"
-              title="Отмена"
+              onClick={() => {
+                if (pickedPointMarkerRef.current) {
+                  pickedPointMarkerRef.current.remove();
+                  pickedPointMarkerRef.current = null;
+                }
+                setPendingPickedPoint(null);
+                onCancelPickMapPoint();
+              }}
+              className="p-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors shrink-0 cursor-pointer"
+              title="Отмена и возврат к сбору"
             >
               <X className="w-4 h-4" />
             </button>
@@ -590,7 +590,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
       {/* Bottom Point Confirmation Card */}
       {isPickingMapPoint && pendingPickedPoint && (
-        <div className="absolute bottom-[115px] left-0 right-0 mx-auto w-[calc(100%-2rem)] max-w-[420px] z-[9999] bg-slate-900 text-white rounded-2xl p-4 shadow-2xl border border-slate-700/80 backdrop-blur-md animate-fade-in pointer-events-auto flex flex-col">
+        <div className="absolute bottom-24 sm:bottom-28 left-0 right-0 mx-auto w-[calc(100%-2rem)] max-w-[420px] z-[10000] bg-slate-900 text-white rounded-2xl p-4 shadow-2xl border border-slate-700/80 backdrop-blur-md animate-fade-in pointer-events-auto flex flex-col">
           {/* Header & Reset Button */}
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5">
@@ -607,9 +607,12 @@ export const MapView: React.FC<MapViewProps> = ({
                   pickedPointMarkerRef.current = null;
                 }
                 setPendingPickedPoint(null);
+                if (onCancelPickMapPoint) {
+                  onCancelPickMapPoint();
+                }
               }}
               className="p-1 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
-              title="Сбросить выбранную точку"
+              title="Отмена и возврат к сбору"
             >
               <X className="w-4 h-4" />
             </button>
@@ -668,7 +671,7 @@ export const MapView: React.FC<MapViewProps> = ({
               </div>
               <h3 className="text-sm font-bold text-slate-900 leading-tight flex items-center gap-1.5 truncate">
                 <span className="truncate">{activeBooking.venueTitle}</span>
-                <span className="shrink-0">{activeBooking.sport === 'football' ? '⚽' : '🏀'}</span>
+                <span className="shrink-0">{getSportIcon(activeBooking.sport || (activeBooking as any).pickupLobby?.sportType || (activeBooking as any).sportType)}</span>
               </h3>
               <p className="text-xs text-slate-400 font-medium truncate">
                 {formatDateDDMMYYYY(activeBooking.date)}, {activeBooking.timeSlot}
@@ -693,7 +696,7 @@ export const MapView: React.FC<MapViewProps> = ({
               </div>
               <h3 className="text-sm font-bold text-slate-900 leading-tight flex items-center gap-1.5 truncate">
                 <span className="truncate">{upcomingBooking.venueTitle}</span>
-                <span className="shrink-0">{upcomingBooking.sport === 'football' ? '⚽' : '🏀'}</span>
+                <span className="shrink-0">{getSportIcon(upcomingBooking.sport || (upcomingBooking as any).pickupLobby?.sportType || (upcomingBooking as any).sportType)}</span>
               </h3>
               <p className="text-xs text-slate-400 font-medium truncate">
                 {formatDateDDMMYYYY(upcomingBooking.date)}, {upcomingBooking.timeSlot}

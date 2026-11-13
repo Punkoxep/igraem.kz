@@ -32,6 +32,7 @@ import { PickupLobby, LobbyParticipant, LobbyMessage } from '../../types';
 import { api, UserProfile } from '../../services/api';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
 import { resolveFullLocationAddress, formatGeocodedAddress, isGenericAddress } from '../../utils/geo';
+import { getSportConfig, getSportIcon, getSportLabel } from '../../config/sports';
 
 interface LobbyDetailModalProps {
   isOpen: boolean;
@@ -417,13 +418,9 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
   });
   const formattedTime = `${startDate.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} – ${endDate.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
 
-  const sportEmojis: Record<string, string> = {
-    football: '⚽',
-    basketball: '🏀',
-    volleyball: '🏐',
-    tennis: '🎾',
-  };
-  const sportEmoji = sportEmojis[lobby.sportType] || '🎯';
+  const sportConfig = getSportConfig(lobby.sportType, lobby.customSportName);
+  const sportEmoji = sportConfig.icon;
+  const sportLabel = sportConfig.label;
 
   const unlockWindowStart = new Date(new Date(lobby.startTime).getTime() - 30 * 60 * 1000);
   const unlockWindowEnd = new Date(lobby.endTime);
@@ -440,6 +437,10 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/80 inline-flex items-center gap-1">
+                  <span>{sportEmoji}</span>
+                  <span>{sportLabel}</span>
+                </span>
                 <span
                   className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                     lobby.status === 'OPEN'

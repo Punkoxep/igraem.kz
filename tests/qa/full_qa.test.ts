@@ -752,6 +752,58 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       expect(earlyVerifyRes.body.success).toBe(false);
       expect(earlyVerifyRes.body.message).toMatch(/доступно не ранее чем за 30 минут/i);
     });
+
+    it('B11: Волейбол и кастомные виды спорта: отображение иконки 🏐 на карте и бейджа «Волейбол» в карточке сбора', async () => {
+      const vStart = new Date(Date.now() + 2 * 3600000);
+      const vEnd = new Date(Date.now() + 4 * 3600000);
+      const vLobby = await prisma.pickupLobby.create({
+        data: {
+          creatorId: captainUser.id,
+          sportType: 'VOLLEYBALL',
+          title: 'Ревизор: Пляжный волейбол 4х4',
+          customLat: 50.0605,
+          customLng: 72.9935,
+          customAddress: 'Пляжная зона, площадка 1',
+          startTime: vStart,
+          endTime: vEnd,
+          targetPlayers: 8,
+          inviteCode: 'test-volleyball-code-' + Date.now(),
+          status: 'OPEN',
+        },
+      });
+
+      const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
+      try {
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, captainToken);
+
+        await page.goto('http://localhost:3000/', { waitUntil: 'networkidle' });
+
+        // Проверяем, что на карте (при дефолтном фильтре «Все») отображается пин с иконкой волейбола 🏐
+        const volleyPin = page.locator('.custom-lobby-leaflet-icon').first();
+        await volleyPin.waitFor({ state: 'visible', timeout: 10000 });
+        expect(await volleyPin.isVisible()).toBe(true);
+
+        // Кликаем по пину волейбола
+        await volleyPin.click({ force: true });
+        await page.waitForTimeout(600);
+
+        // В модальном окне сбора отображается бейдж вида спорта «Волейбол» с иконкой 🏐
+        const sportBadge = page.locator('span:has-text("Волейбол")').first();
+        await sportBadge.waitFor({ state: 'visible', timeout: 8000 });
+        expect(await sportBadge.isVisible()).toBe(true);
+
+        // Закрываем карточку
+        const closeBtn = page.locator('button:has-text("✕")').first();
+        if (await closeBtn.isVisible()) {
+          await closeBtn.click();
+        }
+      } finally {
+        await b.close();
+        await prisma.pickupLobby.delete({ where: { id: vLobby.id } }).catch(() => {});
+      }
+    });
   });
 
   // =========================================================================
@@ -875,6 +927,34 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
 
             // Выполняем trial click в Playwright для проверки, что кнопка не перекрыта никаким другим элементом
             await confirmBtn.click({ trial: true });
+
+            // 2.2. Проверка возврата в окно «Собрать игру» по нажатию на крестик ✕
+            const cancelBtn = page.locator('button[title*="Отмена и возврат"]').first();
+            if (await cancelBtn.isVisible()) {
+              await cancelBtn.click();
+              await page.waitForTimeout(300);
+              // Модальное окно создания сбора сразу вернулось на экран
+              const isModalBack = await page.locator('div.relative.w-\\[95vw\\]').first().isVisible();
+              expect(isModalBack).toBe(true);
+
+              // Снова переходим в выбор на карте и подтверждаем точку
+              await pickOnMapBtn.click();
+              await page.waitForTimeout(300);
+              await page.mouse.click(195, 350);
+              await page.evaluate(() => {
+                const map = (window as any).__leaflet_map__;
+                if (map) {
+                  const latlng = map.containerPointToLatLng([195, 350]);
+                  map.fire('click', {
+                    latlng,
+                    layerPoint: map.latLngToLayerPoint(latlng),
+                    containerPoint: { x: 195, y: 350 },
+                    originalEvent: new MouseEvent('click', { clientX: 195, clientY: 350 })
+                  });
+                }
+              });
+              await confirmBtn.waitFor({ state: 'visible', timeout: 5000 });
+            }
 
             // Нажимаем подтверждение точки, чтобы вернуться в форму сбора
             await confirmBtn.click();

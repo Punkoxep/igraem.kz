@@ -10,6 +10,7 @@ interface BottomNavProps {
   requestsCount?: number;
   favoritesCount: number;
   currentLang: Language;
+  isPickingMapPoint?: boolean;
 }
 
 export const BottomNav: React.FC<BottomNavProps> = ({
@@ -19,7 +20,10 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   requestsCount = 0,
   favoritesCount,
   currentLang,
+  isPickingMapPoint,
 }) => {
+  if (isPickingMapPoint) return null;
+
   const t = translations[currentLang];
 
   const tabs = [

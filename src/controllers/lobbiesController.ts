@@ -39,6 +39,7 @@ export class LobbiesController {
 
       const {
         sportType,
+        customSportName,
         title,
         description,
         skillLevel,
@@ -52,6 +53,18 @@ export class LobbiesController {
       } = req.body;
 
       // 1. Проверка и санитария текстовых полей (SQL-инъекции, HTML/XSS, длина)
+      let cleanCustomSportName: string | null = null;
+      if (customSportName && typeof customSportName === 'string') {
+        const customSportValidation = sanitizeAndValidateInput(customSportName, {
+          fieldName: 'Вид спорта',
+          required: false,
+          maxLength: 50,
+        });
+        if (!customSportValidation.isValid) {
+          return res.status(400).json({ success: false, message: customSportValidation.error });
+        }
+        cleanCustomSportName = customSportValidation.sanitized || null;
+      }
       const titleValidation = sanitizeAndValidateInput(title, {
         fieldName: 'Название сбора',
         required: true,
@@ -218,6 +231,7 @@ export class LobbiesController {
           data: {
             creatorId: req.user!.id,
             sportType: (sportType || 'FOOTBALL').toUpperCase(),
+            customSportName: cleanCustomSportName,
             title: cleanTitle,
             description: cleanDescription,
             skillLevel: skillLevel || 'ANY',

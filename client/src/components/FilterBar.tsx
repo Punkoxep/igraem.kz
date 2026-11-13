@@ -13,6 +13,15 @@ interface FilterBarProps {
   currentLang: Language;
 }
 
+const SPORT_FILTER_OPTIONS: { id: SportType; label: string; title: string }[] = [
+  { id: 'all', label: 'Все', title: 'Все виды спорта' },
+  { id: 'football', label: '⚽', title: 'Футбол' },
+  { id: 'basketball', label: '🏀', title: 'Баскетбол' },
+  { id: 'volleyball', label: '🏐', title: 'Волейбол' },
+  { id: 'tennis', label: '🎾', title: 'Теннис' },
+  { id: 'other', label: '🏆', title: 'Другой спорт' },
+];
+
 export const FilterBar: React.FC<FilterBarProps> = ({
   selectedSport,
   onSelectSport,
@@ -65,69 +74,43 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   }, [selectedDate, selectedTimeSlots, t.today]);
 
   return (
-    <div className="w-full pointer-events-auto px-4 py-2.5 flex items-center justify-between gap-3 bg-white border-t border-slate-200/80 box-border shadow-xs">
-      {/* Animated Segment Control (Football / Basketball) */}
-      <div className="bg-slate-100 p-1 rounded-2xl flex items-center w-[130px] shrink-0 border border-slate-200/80 relative overflow-hidden h-11">
-        {/* Smooth Sliding Active Pill Background Indicator */}
-        <div
-          className={`absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-xl bg-[#E8F8F0] border border-[#00B050] shadow-xs transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
-            selectedSport === 'football' ? 'left-1' : 'left-[calc(50%+2px)]'
-          }`}
-        />
-
-        {/* Football Segment Button */}
-        <button
-          type="button"
-          onClick={() => onSelectSport('football')}
-          className={`relative z-10 flex-1 h-9 rounded-xl flex items-center justify-center gap-1 text-xs transition-colors duration-200 font-semibold active:scale-90 cursor-pointer ${
-            selectedSport === 'football' ? 'text-[#00B050]' : 'text-slate-700 hover:text-slate-900'
-          }`}
-          title={t.football}
-        >
-          <span
-            className={`text-base leading-none transform inline-block transition-transform duration-500 cubic-bezier(0.34,1.56,0.64,1) ${
-              selectedSport === 'football'
-                ? 'scale-120 rotate-[-25deg]'
-                : 'scale-100 rotate-0 opacity-70 hover:opacity-100'
-            }`}
-          >
-            ⚽
-          </span>
-        </button>
-
-        {/* Basketball Segment Button */}
-        <button
-          type="button"
-          onClick={() => onSelectSport('basketball')}
-          className={`relative z-10 flex-1 h-9 rounded-xl flex items-center justify-center gap-1 text-xs transition-colors duration-200 font-semibold active:scale-90 cursor-pointer ${
-            selectedSport === 'basketball' ? 'text-[#00B050]' : 'text-slate-700 hover:text-slate-900'
-          }`}
-          title={t.basketball}
-        >
-          <span
-            className={`text-base leading-none transform inline-block transition-transform duration-500 cubic-bezier(0.34,1.56,0.64,1) ${
-              selectedSport === 'basketball'
-                ? 'scale-120 rotate-[25deg]'
-                : 'scale-100 rotate-0 opacity-70 hover:opacity-100'
-            }`}
-          >
-            🏀
-          </span>
-        </button>
+    <div className="w-full pointer-events-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 sm:gap-3 bg-white border-t border-slate-200/80 box-border shadow-xs">
+      {/* Sport Selector Pills (Все + ⚽ 🏀 🏐 🎾 🏆) */}
+      <div className="bg-slate-100 p-1 rounded-2xl flex items-center gap-1 shrink-0 border border-slate-200/80 overflow-x-auto no-scrollbar h-11 max-w-[215px] sm:max-w-[260px]">
+        {SPORT_FILTER_OPTIONS.map((sport) => {
+          const isActive = selectedSport === sport.id;
+          return (
+            <button
+              key={sport.id}
+              type="button"
+              onClick={() => onSelectSport(sport.id)}
+              className={`h-9 px-2 sm:px-2.5 rounded-xl flex items-center justify-center text-xs font-bold transition-all duration-150 cursor-pointer shrink-0 active:scale-95 ${
+                isActive
+                  ? 'bg-[#E8F8F0] border border-[#00B050] text-[#00B050] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+              }`}
+              title={sport.title}
+            >
+              <span className={sport.id === 'all' ? 'text-xs font-bold' : 'text-base leading-none'}>
+                {sport.label}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Date & Time Dynamic Button Pill: e.g. "Сегодня ▾" or "4 сен, 13:00–14:00" */}
       <button
         type="button"
         onClick={onOpenDateModal}
-        className={`flex-1 min-w-0 h-11 flex items-center justify-between px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-medium transition-all border shadow-xs cursor-pointer active:scale-98 ${
+        className={`flex-1 min-w-0 h-11 flex items-center justify-between px-3 sm:px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-medium transition-all border shadow-xs cursor-pointer active:scale-98 ${
           isFilterActive
             ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050] font-semibold'
             : 'bg-slate-100/90 hover:bg-slate-200/80 border-slate-200/80 text-slate-800'
         }`}
         title="Выбрать дату и время"
       >
-        <span className="truncate pr-1.5 flex items-center gap-1.5">
+        <span className="truncate pr-1 flex items-center gap-1.5">
           {isFilterActive && <span className="w-2 h-2 rounded-full bg-[#00B050] shrink-0" />}
           <span className="truncate">{dateDisplayText}</span>
         </span>

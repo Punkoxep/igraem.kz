@@ -697,6 +697,7 @@ class ApiService {
 
   public async createLobby(payload: {
     sportType: string;
+    customSportName?: string | null;
     title: string;
     description?: string;
     skillLevel: string;

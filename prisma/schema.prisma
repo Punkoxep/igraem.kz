@@ -321,7 +321,8 @@ model PickupLobby {
   id              String             @id @default(uuid())
   creatorId       String             @map("creator_id")
   creator         User               @relation("CreatedLobbies", fields: [creatorId], references: [id], onDelete: Cascade)
-  sportType       String             @map("sport_type") // 'FOOTBALL' | 'VOLLEYBALL' | 'BASKETBALL' | 'STREETBALL' | 'TENNIS' | 'WORKOUT'
+  sportType       String             @map("sport_type") // 'FOOTBALL' | 'VOLLEYBALL' | 'BASKETBALL' | 'STREETBALL' | 'TENNIS' | 'WORKOUT' | 'OTHER'
+  customSportName String?            @map("custom_sport_name")
   title           String
   description     String?
   skillLevel      SkillLevel         @default(ANY) @map("skill_level")

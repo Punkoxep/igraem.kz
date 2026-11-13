@@ -39,7 +39,7 @@ const SPORT_OPTIONS = [
   { id: 'basketball', label: 'Баскетбол', emoji: '🏀' },
   { id: 'volleyball', label: 'Волейбол', emoji: '🏐' },
   { id: 'tennis', label: 'Теннис', emoji: '🎾' },
-  { id: 'other', label: 'Другое', emoji: '🎯' },
+  { id: 'other', label: 'Другое', emoji: '🏆' },
 ];
 
 const SKILL_LEVELS: { id: SkillLevel; label: string; desc: string }[] = [
@@ -76,6 +76,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   const [sportType, setSportType] = useState<string>(
     selectedVenue?.sport === 'basketball' ? 'basketball' : 'football'
   );
+  const [customSportName, setCustomSportName] = useState<string>('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [skillLevel, setSkillLevel] = useState<SkillLevel>('ANY');
@@ -166,6 +167,11 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
       return;
     }
 
+    if (sportType === 'other' && !customSportName.trim()) {
+      setError('Укажите название вида спорта или активности');
+      return;
+    }
+
     if (locationMode === 'VENUE' && !groundId) {
       setError('Выберите площадку из списка');
       return;
@@ -213,6 +219,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     try {
       const res = await api.createLobby({
         sportType,
+        customSportName: sportType === 'other' ? customSportName.trim() : null,
         title: titleValidation.sanitized,
         description: descValidation.sanitized || undefined,
         skillLevel,
@@ -353,6 +360,23 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
                 );
               })}
             </div>
+
+            {/* Custom Sport Input when "Другое" is selected */}
+            {sportType === 'other' && (
+              <div className="mt-2.5 animate-fade-in bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Название вида спорта или активности <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={customSportName}
+                  onChange={(e) => setCustomSportName(e.target.value)}
+                  placeholder="Например: Дрифт, Воркаут, Настольный теннис, Бег"
+                  maxLength={50}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#00B050] bg-white transition-all font-medium"
+                />
+              </div>
+            )}
           </div>
 
           {/* Title */}

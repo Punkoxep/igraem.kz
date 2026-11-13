@@ -6,6 +6,7 @@ import { isGenericAddress } from '../utils/geo';
 import { api, UserProfile, SportEvent } from '../services/api';
 import { isFeatureEnabled } from '../config/features';
 import { EventDetailModal } from './events/EventDetailModal';
+import { getSportConfig, getSportIcon, getSportLabel } from '../config/sports';
 
 interface BookingsTabProps {
   bookings: Booking[];
@@ -28,12 +29,10 @@ function formatTimeHHMM(iso: string): string {
   }
 }
 
-function getSportLabel(sport?: string): string {
-  const s = (sport || '').toLowerCase();
-  if (s.includes('basket')) return '🏀 Баскетбол';
-  if (s.includes('volley')) return '🏐 Волейбол';
-  if (s.includes('tennis')) return '🎾 Теннис';
-  return '⚽ Футбол';
+function formatSportWithIcon(sport?: string, customSportName?: string | null): string {
+  const icon = getSportIcon(sport);
+  const label = getSportLabel(sport, customSportName);
+  return `${icon} ${label}`;
 }
 
 /**
@@ -447,7 +446,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                             🔒 Личная бронь
                           </span>
                           <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-                            {b.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
+                            {formatSportWithIcon(b.sport)}
                           </span>
                           {b.isParticipant ? (
                             <span className="inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold border border-amber-200/60">
@@ -491,7 +490,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                   const participant = l.participants?.find((p) => p.userId === userProfile?.id);
                   const isPending = participant?.status === 'PENDING';
                   const approvedCount = l.approvedCount || l.participants?.filter((p) => p.status === 'APPROVED').length || 1;
-                  const sportLabel = getSportLabel(l.sportType);
+                  const sportLabel = formatSportWithIcon(l.sportType, l.customSportName);
 
                   const startDateStr = formatDateDDMMYYYY(l.startTime.slice(0, 10));
                   const timeSlotStr = `${formatTimeHHMM(l.startTime)} – ${formatTimeHHMM(l.endTime)}`;
@@ -588,7 +587,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                             🔒 Личная бронь
                           </span>
                           <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-                            {b.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
+                            {formatSportWithIcon(b.sport)}
                           </span>
                         </div>
                         <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
@@ -612,7 +611,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
                 if (item.type === 'LOBBY' && item.lobby) {
                   const l = item.lobby;
-                  const sportLabel = getSportLabel(l.sportType);
+                  const sportLabel = formatSportWithIcon(l.sportType, l.customSportName);
                   const startDateStr = formatDateDDMMYYYY(l.startTime.slice(0, 10));
                   const timeSlotStr = `${formatTimeHHMM(l.startTime)} – ${formatTimeHHMM(l.endTime)}`;
                   const locationTitle = l.ground?.name || (!isGenericAddress(l.customAddress) ? l.customAddress : 'Дворовая площадка');

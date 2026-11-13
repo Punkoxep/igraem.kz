@@ -142,8 +142,8 @@ export const App: React.FC = () => {
   const [currentCity, setCurrentCity] = useState<CityName>('Темиртау');
   const [activeTab, setActiveTab] = useState<ActiveTab>(getTabFromLocation);
 
-  // Filters - Football active by default
-  const [selectedSport, setSelectedSport] = useState<SportType>('football');
+  // Filters - All sports active by default
+  const [selectedSport, setSelectedSport] = useState<SportType>('all');
   const [selectedDate, setSelectedDate] = useState<string>('Сегодня');
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
     const now = new Date();
@@ -1681,6 +1681,7 @@ export const App: React.FC = () => {
           requestsCount={totalPendingRequestsCount}
           favoritesCount={favoriteVenues.length}
           currentLang={currentLang}
+          isPickingMapPoint={isPickingMapPoint}
         />
       )}
 

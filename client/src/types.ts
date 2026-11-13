@@ -1,6 +1,6 @@
 export type CityName = 'Темиртау' | 'Караганды' | 'Астана' | 'Алматы';
 
-export type SportType = 'all' | 'football' | 'basketball';
+export type SportType = 'all' | 'football' | 'basketball' | 'volleyball' | 'tennis' | 'other';
 
 export interface TimeSlot {
   id: string;
@@ -161,7 +161,8 @@ export interface LobbyMessage {
 export interface PickupLobby {
   id: string;
   creatorId: string;
-  sportType: 'football' | 'basketball' | 'volleyball' | 'tennis' | 'other';
+  sportType: 'football' | 'basketball' | 'volleyball' | 'tennis' | 'other' | string;
+  customSportName?: string | null;
   title: string;
   description?: string;
   skillLevel: SkillLevel;

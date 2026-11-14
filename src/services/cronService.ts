@@ -46,6 +46,27 @@ export class CronService {
     }, 60000);
   }
 
+  public static initExpiredLobbiesCron() {
+    console.log('[CronService] Initializing 60-second Expired Pickup Lobby Auto-Completion Worker...');
+    try {
+      const { LobbiesController } = require('../controllers/lobbiesController');
+      LobbiesController.processExpiredLobbies().catch((err: any) => {
+        console.error('[CronService] Error in immediate Expired Lobbies Worker:', err.message);
+      });
+    } catch (err: any) {
+      console.error('[CronService] Error loading LobbiesController:', err.message);
+    }
+
+    setInterval(async () => {
+      try {
+        const { LobbiesController } = require('../controllers/lobbiesController');
+        await LobbiesController.processExpiredLobbies();
+      } catch (error: any) {
+        console.error('[CronService] Error in Expired Lobbies Worker:', error.message);
+      }
+    }, 60000);
+  }
+
   public static async process30MinLobbyReminders() {
     const now = new Date();
     // Window: 25 to 35 minutes in future

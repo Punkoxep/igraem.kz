@@ -35,6 +35,7 @@ import { LobbyDetailModal } from './components/lobbies/LobbyDetailModal';
 import { GameInviteModal } from './components/lobbies/GameInviteModal';
 import { CheckCircle2, AlertCircle, Info, Users, Bell, X, ChevronRight } from 'lucide-react';
 import { isGenericAddress } from './utils/geo';
+import { getKazakhstanDateString } from './utils/date';
 
 export const App: React.FC = () => {
   // Auth state
@@ -146,11 +147,11 @@ export const App: React.FC = () => {
   const [selectedSport, setSelectedSport] = useState<SportType>('all');
   const [selectedDate, setSelectedDate] = useState<string>('Сегодня');
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    return getKazakhstanDateString(new Date());
   });
   const [selectedTimeSlots, setSelectedTimeSlots] = useState<string[]>([]);
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
+  const [mapTargetCenter, setMapTargetCenter] = useState<{ lat: number; lng: number; zoom?: number } | null>(null);
 
   // Selected Venue for Slot Modal
   const [selectedVenue, setSelectedVenue] = useState<Venue | null>(null);
@@ -1363,6 +1364,8 @@ export const App: React.FC = () => {
               onUpdateUserCoords={setUserCoords}
               tournamentVenueIds={tournamentVenueIds}
               lobbies={lobbies}
+              selectedSport={selectedSport}
+              targetCenter={mapTargetCenter}
               onSelectLobby={(l) => {
                 setSelectedLobbyId(l.id);
                 setIsLobbyDetailModalOpen(true);
@@ -1548,10 +1551,19 @@ export const App: React.FC = () => {
         onPickOnMap={() => {
           setIsPickingMapPoint(true);
         }}
-        onSuccess={(newLob) => {
-          fetchLobbies();
+        onSuccess={async (newLob) => {
+          setSelectedSport('all');
+          await fetchLobbies();
           setIsCreateLobbyModalOpen(false);
           setIsPickingMapPoint(false);
+          const lat = Number(newLob.customLat ?? (newLob as any).ground?.lat ?? (newLob as any).ground?.latitude);
+          const lng = Number(newLob.customLng ?? (newLob as any).ground?.lng ?? (newLob as any).ground?.longitude);
+          if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
+            setMapTargetCenter({ lat, lng, zoom: 16 });
+            if (typeof window !== 'undefined' && (window as any).__leaflet_map__) {
+              (window as any).__leaflet_map__.setView([lat, lng], 16, { animate: true });
+            }
+          }
           setSelectedLobbyId(newLob.id);
           setIsLobbyDetailModalOpen(true);
         }}

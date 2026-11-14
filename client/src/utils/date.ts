@@ -1,4 +1,16 @@
 /**
+ * Returns date in YYYY-MM-DD in Kazakhstan timezone (UTC+5, Asia/Almaty)
+ */
+export function getKazakhstanDateString(dateInput: Date = new Date()): string {
+  const utc = dateInput.getTime() + dateInput.getTimezoneOffset() * 60000;
+  const kzTime = new Date(utc + 5 * 3600000);
+  const year = kzTime.getFullYear();
+  const month = String(kzTime.getMonth() + 1).padStart(2, '0');
+  const day = String(kzTime.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
  * Helper to format any date input into DD.MM.YYYY format
  */
 export function formatDateDDMMYYYY(dateInput?: string | Date | null): string {

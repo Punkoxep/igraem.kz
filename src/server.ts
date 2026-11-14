@@ -16,5 +16,6 @@ app.listen(PORT, () => {
   CronService.initNoShowAutoCheck();
   CronService.initBookingRemindersCron();
   CronService.initLobbyRemindersCron();
+  CronService.initExpiredLobbiesCron();
   CronService.initPassageModeCron();
 });

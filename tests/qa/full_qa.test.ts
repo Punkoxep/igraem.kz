@@ -804,13 +804,77 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await prisma.pickupLobby.delete({ where: { id: vLobby.id } }).catch(() => {});
       }
     });
+
+    it('B12: Завершение сбора по истечении времени (endTime <= now): блокировка инвайта (400), перевод в COMPLETED и очистка участников', async () => {
+      // Создаем прошедший сбор (endTime в прошлом)
+      const pastStart = new Date(Date.now() - 3 * 3600000);
+      const pastEnd = new Date(Date.now() - 1 * 3600000);
+
+      const pastLobby = await prisma.pickupLobby.create({
+        data: {
+          creatorId: captainUser.id,
+          sportType: 'FOOTBALL',
+          title: 'QA Прошедший вчерашний сбор',
+          customLat: 50.06,
+          customLng: 72.99,
+          customAddress: 'Тестовый двор',
+          startTime: pastStart,
+          endTime: pastEnd,
+          targetPlayers: 10,
+          inviteCode: 'expired-invite-' + Date.now(),
+          status: 'OPEN',
+        },
+      });
+
+      // Добавляем участника в этот сбор
+      await prisma.lobbyParticipant.create({
+        data: {
+          lobbyId: pastLobby.id,
+          userId: playerUser.id,
+          status: 'APPROVED',
+          joinedVia: 'INVITE_LINK',
+        },
+      });
+
+      try {
+        // Попытка вступить по инвайт-ссылке в прошедший сбор -> 400 Bad Request
+        const joinRes = await request(app)
+          .post(`/api/lobbies/invite/${pastLobby.inviteCode}`)
+          .set('Authorization', `Bearer ${playerToken}`);
+
+        expect(joinRes.status).toBe(400);
+        expect(joinRes.body.success).toBe(false);
+        expect(joinRes.body.message).toMatch(/сбор уже завершен/i);
+
+        // Проверяем, что сбор автоматически переведен в статус COMPLETED
+        const updatedLobby = await prisma.pickupLobby.findUnique({ where: { id: pastLobby.id } });
+        expect(updatedLobby?.status).toBe('COMPLETED');
+
+        // Проверяем, что список участников и заявок очищен
+        const participantCount = await prisma.lobbyParticipant.count({ where: { lobbyId: pastLobby.id } });
+        expect(participantCount).toBe(0);
+
+        // Проверяем, что создателю отправлено уведомление LOBBY_COMPLETED
+        const notifs = await prisma.inAppNotification.findMany({
+          where: {
+            userId: captainUser.id,
+            lobbyId: pastLobby.id,
+            type: 'LOBBY_COMPLETED',
+          },
+        });
+        expect(notifs.length).toBeGreaterThan(0);
+        expect(notifs[0].message).toMatch(/завершен! Набор участников закрыт/i);
+      } finally {
+        await prisma.pickupLobby.delete({ where: { id: pastLobby.id } }).catch(() => {});
+      }
+    });
   });
 
   // =========================================================================
   // БЛОК В. Проверка мобильной верстки (Viewport Geometry Check 390x844)
   // =========================================================================
   describe('БЛОК В. Проверка мобильной верстки (Viewport Geometry Check)', () => {
-    it('C9: Эмуляция экрана смартфона (390x844): колокольчик, окно сбора и карточка сбора укладываются в экран', async () => {
+    it('C9: Эмуляция экрана смартфона (390x844): колокольчик, окно сбора, карточка сбора и панель фильтров укладываются в экран', async () => {
       const { browser: b, context, page } = await createBrowser({ width: 390, height: 844 });
       try {
         await context.addInitScript((tok) => {
@@ -818,6 +882,23 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         }, captainToken);
 
         await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+
+        // 0. Проверка геометрии нижней панели фильтров спорта на экране 390x844 (кнопка 🏆 не обрезается)
+        const trophyBtn = page.locator('button:has-text("🏆"), button[title*="Друг"]').first();
+        await trophyBtn.waitFor({ state: 'visible', timeout: 5000 });
+        const sportsContainer = page.locator('div:has(> button:has-text("🏆"))').first();
+        const trophyBox = await trophyBtn.boundingBox();
+        const sportsContainerBox = await sportsContainer.boundingBox();
+        expect(trophyBox).not.toBeNull();
+        expect(sportsContainerBox).not.toBeNull();
+        if (trophyBox && sportsContainerBox) {
+          // Правый край кнопки 🏆 строго внутри контейнера (не обрезается и не скроллится за край)
+          expect(trophyBox.x + trophyBox.width).toBeLessThanOrEqual(sportsContainerBox.x + sportsContainerBox.width + 1);
+          expect(trophyBox.x).toBeGreaterThan(0);
+          expect(trophyBox.x + trophyBox.width).toBeLessThanOrEqual(390);
+        }
+        // Выполняем trial click, подтверждая кликабельность кнопки 🏆
+        await trophyBtn.click({ trial: true });
 
         // 1. Проверка геометрии выпадающего колокольчика
         const bellBtn = page.locator('button[title="Уведомления"]').first();

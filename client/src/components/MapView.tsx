@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
 import { Navigation, Loader2, MapPin, X, Check } from 'lucide-react';
-import { CityName, Venue, Booking, PickupLobby } from '../types';
+import { CityName, Venue, Booking, PickupLobby, SportType } from '../types';
 import { CITIES_CONFIG } from '../data/venuesData';
 import { formatDateDDMMYYYY } from '../utils/date';
 import { resolveFullLocationAddress, formatGeocodedAddress } from '../utils/geo';
@@ -20,6 +20,8 @@ interface MapViewProps {
   tournamentVenueIds?: string[] | Set<string>;
   lobbies?: PickupLobby[];
   onSelectLobby?: (lobby: PickupLobby) => void;
+  selectedSport?: SportType;
+  targetCenter?: { lat: number; lng: number; zoom?: number } | null;
   isPickingMapPoint?: boolean;
   onMapPointPicked?: (coords: { lat: number; lng: number; address?: string }) => void;
   onCancelPickMapPoint?: () => void;
@@ -38,6 +40,8 @@ export const MapView: React.FC<MapViewProps> = ({
   tournamentVenueIds,
   lobbies,
   onSelectLobby,
+  selectedSport,
+  targetCenter,
   isPickingMapPoint,
   onMapPointPicked,
   onCancelPickMapPoint,
@@ -184,6 +188,13 @@ export const MapView: React.FC<MapViewProps> = ({
       }
     }
   }, [currentCity, triggerInvalidateSize]);
+
+  // Programmatic map re-centering (e.g. after creating a custom lobby)
+  useEffect(() => {
+    if (mapRef.current && targetCenter) {
+      mapRef.current.setView([targetCenter.lat, targetCenter.lng], targetCenter.zoom ?? 16, { animate: true });
+    }
+  }, [targetCenter]);
 
   // Periodic size invalidation when tab becomes active
   useEffect(() => {
@@ -419,11 +430,30 @@ export const MapView: React.FC<MapViewProps> = ({
     });
 
     // Custom Lobbies (at ad-hoc lat/lng coordinates)
-    const customLobbies = lobbies?.filter(
-      (l) => !l.groundId && l.customLat && l.customLng && (l.status === 'OPEN' || l.status === 'FULL')
-    ) || [];
+    const customLobbies = (lobbies || []).filter((l) => {
+      if (l.status !== 'OPEN' && l.status !== 'FULL') return false;
+
+      // Filter by sport if selected and not 'all'
+      if (selectedSport && selectedSport !== 'all') {
+        if (l.sportType?.toUpperCase() !== selectedSport.toUpperCase()) {
+          return false;
+        }
+      }
+
+      const lat = Number(l.customLat ?? (l as any).ground?.lat ?? (l as any).ground?.latitude);
+      const lng = Number(l.customLng ?? (l as any).ground?.lng ?? (l as any).ground?.longitude);
+
+      if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return false;
+
+      // Custom yard lobby without stationary groundId or with explicit custom coordinates
+      return !l.groundId || (l.customLat != null && l.customLng != null);
+    });
 
     customLobbies.forEach((lobby) => {
+      const lat = Number(lobby.customLat ?? (lobby as any).ground?.lat ?? (lobby as any).ground?.latitude);
+      const lng = Number(lobby.customLng ?? (lobby as any).ground?.lng ?? (lobby as any).ground?.longitude);
+      if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return;
+
       const sportEmoji = getSportIcon(lobby.sportType);
       const spots = lobby.spotsLeft ?? Math.max(0, lobby.targetPlayers - (lobby.participants?.filter(p => p.status === 'APPROVED').length || 0));
 
@@ -475,7 +505,7 @@ export const MapView: React.FC<MapViewProps> = ({
         iconAnchor: [27, 27],
       });
 
-      const marker = L.marker([lobby.customLat!, lobby.customLng!], {
+      const marker = L.marker([lat, lng], {
         icon: customIcon,
         zIndexOffset: 1600,
         interactive: true,
@@ -488,7 +518,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
       lobbyMarkersRef.current[lobby.id] = marker;
     });
-  }, [venues, selectedVenue, onSelectVenue, tournamentVenueIds, lobbies, onSelectLobby]);
+  }, [venues, selectedVenue, onSelectVenue, tournamentVenueIds, lobbies, onSelectLobby, selectedSport]);
 
   // Update user current GPS pin on map (completely non-interactive so taps pass through to venues underneath)
   useEffect(() => {

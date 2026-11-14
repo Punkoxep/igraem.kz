@@ -74,9 +74,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   }, [selectedDate, selectedTimeSlots, t.today]);
 
   return (
-    <div className="w-full pointer-events-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 sm:gap-3 bg-white border-t border-slate-200/80 box-border shadow-xs">
+    <div className="w-full pointer-events-auto px-2 sm:px-3 py-2 flex items-center justify-between gap-2 bg-white border-t border-slate-200/80 box-border shadow-xs">
       {/* Sport Selector Pills (Все + ⚽ 🏀 🏐 🎾 🏆) */}
-      <div className="bg-slate-100 p-1 rounded-2xl flex items-center gap-1 shrink-0 border border-slate-200/80 overflow-x-auto no-scrollbar h-11 max-w-[215px] sm:max-w-[260px]">
+      <div className="flex-1 min-w-0 flex items-center justify-between bg-slate-100 p-1 rounded-2xl gap-0.5 border border-slate-200/80">
         {SPORT_FILTER_OPTIONS.map((sport) => {
           const isActive = selectedSport === sport.id;
           return (
@@ -84,14 +84,14 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               key={sport.id}
               type="button"
               onClick={() => onSelectSport(sport.id)}
-              className={`h-9 px-2 sm:px-2.5 rounded-xl flex items-center justify-center text-xs font-bold transition-all duration-150 cursor-pointer shrink-0 active:scale-95 ${
+              className={`flex-1 h-9 px-1 flex items-center justify-center rounded-xl text-xs sm:text-sm font-bold transition-all duration-150 cursor-pointer shrink-0 active:scale-95 ${
                 isActive
                   ? 'bg-[#E8F8F0] border border-[#00B050] text-[#00B050] shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
               }`}
               title={sport.title}
             >
-              <span className={sport.id === 'all' ? 'text-xs font-bold' : 'text-base leading-none'}>
+              <span className={sport.id === 'all' ? 'text-[11px] sm:text-xs font-bold leading-none' : 'text-sm sm:text-base leading-none'}>
                 {sport.label}
               </span>
             </button>
@@ -103,18 +103,18 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       <button
         type="button"
         onClick={onOpenDateModal}
-        className={`flex-1 min-w-0 h-11 flex items-center justify-between px-3 sm:px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-medium transition-all border shadow-xs cursor-pointer active:scale-98 ${
+        className={`shrink-0 h-11 px-2.5 sm:px-3.5 py-2 flex items-center justify-between gap-1.5 rounded-2xl text-xs sm:text-sm font-medium transition-all border shadow-xs cursor-pointer active:scale-98 ${
           isFilterActive
             ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050] font-semibold'
             : 'bg-slate-100/90 hover:bg-slate-200/80 border-slate-200/80 text-slate-800'
         }`}
         title="Выбрать дату и время"
       >
-        <span className="truncate pr-1 flex items-center gap-1.5">
+        <span className="truncate flex items-center gap-1.5">
           {isFilterActive && <span className="w-2 h-2 rounded-full bg-[#00B050] shrink-0" />}
-          <span className="truncate">{dateDisplayText}</span>
+          <span className="truncate max-w-[85px] sm:max-w-none">{dateDisplayText}</span>
         </span>
-        <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${isFilterActive ? 'text-[#00B050]' : 'text-slate-500'}`} />
+        <ChevronDown className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 transition-transform ${isFilterActive ? 'text-[#00B050]' : 'text-slate-500'}`} />
       </button>
     </div>
   );

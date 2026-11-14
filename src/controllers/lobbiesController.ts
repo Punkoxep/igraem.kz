@@ -287,17 +287,75 @@ export class LobbiesController {
   }
 
   /**
+   * Process and auto-complete lobbies where endTime <= now
+   * Moves status to COMPLETED, cleans up participants, and notifies creator
+   */
+  public static async processExpiredLobbies(): Promise<number> {
+    try {
+      const now = new Date();
+      const expiredLobbies = await prisma.pickupLobby.findMany({
+        where: {
+          status: { in: ['OPEN', 'FULL'] },
+          endTime: { lte: now },
+        },
+        select: {
+          id: true,
+          title: true,
+          creatorId: true,
+        },
+      });
+
+      if (!expiredLobbies || expiredLobbies.length === 0) {
+        return 0;
+      }
+
+      for (const lobby of expiredLobbies) {
+        await prisma.$transaction(async (tx) => {
+          await tx.pickupLobby.update({
+            where: { id: lobby.id },
+            data: { status: 'COMPLETED' },
+          });
+
+          await tx.lobbyParticipant.deleteMany({
+            where: { lobbyId: lobby.id },
+          });
+
+          await tx.inAppNotification.create({
+            data: {
+              userId: lobby.creatorId,
+              type: 'LOBBY_COMPLETED',
+              title: 'Сбор завершен',
+              message: `Ваш сбор «${lobby.title}» завершен! Набор участников закрыт.`,
+              lobbyId: lobby.id,
+              isRead: false,
+            },
+          });
+        });
+      }
+
+      return expiredLobbies.length;
+    } catch (err) {
+      console.error('[LobbiesController.processExpiredLobbies]', err);
+      return 0;
+    }
+  }
+
+  /**
    * GET /api/lobbies
    * List lobbies with filtering and realtime status calculation
    */
   public static async getLobbies(req: Request, res: Response) {
     try {
+      await LobbiesController.processExpiredLobbies();
+
       const { sportType, skillLevel, onlyAvailable, date, groundId, status } = req.query;
 
       const whereClause: any = {};
 
-      if (sportType && typeof sportType === 'string' && sportType !== 'ALL') {
-        whereClause.sportType = sportType.toUpperCase();
+      if (sportType && typeof sportType === 'string' && sportType.toUpperCase() !== 'ALL') {
+        whereClause.sportType = {
+          in: [sportType.toUpperCase(), sportType.toLowerCase()],
+        };
       }
 
       if (skillLevel && typeof skillLevel === 'string' && skillLevel !== 'ANY') {
@@ -317,9 +375,10 @@ export class LobbiesController {
         whereClause.status = { notIn: ['CANCELLED'] };
       }
 
-      if (date && typeof date === 'string') {
-        const startOfDay = new Date(`${date}T00:00:00.000Z`);
-        const endOfDay = new Date(`${date}T23:59:59.999Z`);
+      if (date && typeof date === 'string' && date.toUpperCase() !== 'ALL') {
+        // In Kazakhstan (UTC+5), date YYYY-MM-DD starts at 00:00:00+05:00 and ends at 23:59:59.999+05:00
+        const startOfDay = new Date(`${date}T00:00:00.000+05:00`);
+        const endOfDay = new Date(`${date}T23:59:59.999+05:00`);
         whereClause.startTime = { gte: startOfDay, lte: endOfDay };
       }
 
@@ -399,6 +458,8 @@ export class LobbiesController {
       if (!req.user) {
         return res.status(401).json({ success: false, message: 'Не авторизован' });
       }
+
+      await LobbiesController.processExpiredLobbies();
 
       const userId = req.user.id;
       const lobbies = await prisma.pickupLobby.findMany({
@@ -489,6 +550,8 @@ export class LobbiesController {
    */
   public static async getLobbyById(req: AuthenticatedRequest, res: Response) {
     try {
+      await LobbiesController.processExpiredLobbies();
+
       const { id } = req.params;
 
       const lobby = await prisma.pickupLobby.findUnique({
@@ -548,6 +611,8 @@ export class LobbiesController {
         return res.status(401).json({ success: false, message: 'Не авторизован' });
       }
 
+      await LobbiesController.processExpiredLobbies();
+
       const { inviteCode } = req.params;
 
       const result = await prisma.$transaction(async (tx) => {
@@ -565,6 +630,10 @@ export class LobbiesController {
 
         if (lobby.status === 'CANCELLED') {
           throw new Error('Этот сбор был отменен организатором');
+        }
+
+        if ((lobby.status !== 'OPEN' && lobby.status !== 'FULL') || new Date(lobby.endTime) <= new Date()) {
+          throw new Error('Этот сбор уже завершен. Присоединиться или выйти из него больше нельзя.');
         }
 
         const existing = lobby.participants.find((p) => p.userId === req.user!.id);
@@ -693,6 +762,8 @@ export class LobbiesController {
         return res.status(401).json({ success: false, message: 'Не авторизован' });
       }
 
+      await LobbiesController.processExpiredLobbies();
+
       const { id } = req.params;
 
       const lobby = await prisma.pickupLobby.findUnique({
@@ -704,8 +775,8 @@ export class LobbiesController {
         return res.status(404).json({ success: false, message: 'Сбор не найден' });
       }
 
-      if (lobby.status === 'CANCELLED' || lobby.status === 'COMPLETED') {
-        return res.status(400).json({ success: false, message: 'Этот сбор уже завершен или отменен' });
+      if ((lobby.status !== 'OPEN' && lobby.status !== 'FULL') || new Date(lobby.endTime) <= new Date()) {
+        return res.status(400).json({ success: false, message: 'Этот сбор уже завершен. Присоединиться или выйти из него больше нельзя.' });
       }
 
       if (lobby.creatorId === req.user.id) {
@@ -1151,6 +1222,8 @@ export class LobbiesController {
         return res.status(401).json({ success: false, message: 'Не авторизован' });
       }
 
+      await LobbiesController.processExpiredLobbies();
+
       const { id } = req.params;
 
       const lobby = await prisma.pickupLobby.findUnique({
@@ -1160,6 +1233,13 @@ export class LobbiesController {
 
       if (!lobby) {
         return res.status(404).json({ success: false, message: 'Сбор не найден' });
+      }
+
+      if ((lobby.status !== 'OPEN' && lobby.status !== 'FULL') || new Date(lobby.endTime) <= new Date()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Этот сбор уже завершен. Присоединиться или выйти из него больше нельзя.',
+        });
       }
 
       if (lobby.creatorId === req.user.id) {

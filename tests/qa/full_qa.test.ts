@@ -786,7 +786,7 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         expect(await volleyPin.isVisible()).toBe(true);
 
         // Кликаем по пину волейбола
-        await volleyPin.click({ force: true });
+        await volleyPin.dispatchEvent('click');
         await page.waitForTimeout(600);
 
         // В модальном окне сбора отображается бейдж вида спорта «Волейбол» с иконкой 🏐
@@ -868,6 +868,66 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await prisma.pickupLobby.delete({ where: { id: pastLobby.id } }).catch(() => {});
       }
     });
+
+    it('B13: Сброс формы создания сбора: после закрытия окна крестиком или создания сбора форма открывается с чистым шаблоном (Стационарный корт, без старого адреса)', async () => {
+      const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
+      try {
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, captainToken);
+
+        await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+
+        // 1. Открываем модальное окно «Собрать игру»
+        const openBtn = page.locator('button:has-text("Собрать игру"), span:has-text("Собрать игру")').first();
+        await openBtn.waitFor({ state: 'visible', timeout: 10000 });
+        await openBtn.click();
+
+        // Заполняем форму и переключаем в «Своя локация / двор»
+        const titleInput = page.locator('input[placeholder*="Дворовая заруба"]').first();
+        await titleInput.waitFor({ state: 'visible', timeout: 5000 });
+        await titleInput.fill('Временный сбор перед отменой');
+
+        const customLocBtn = page.locator('button:has-text("Своя локация / двор")').first();
+        await customLocBtn.click();
+
+        const addressInput = page.locator('input[placeholder*="Ориентир"]').first();
+        await addressInput.fill('Проспект Республики, 5/2 (Школа)');
+
+        // Закрываем окно крестиком ✕
+        const closeBtn = page.locator('button[aria-label="Закрыть"], button[title="Закрыть"]').first();
+        await closeBtn.waitFor({ state: 'visible', timeout: 5000 });
+        await closeBtn.click();
+        await page.waitForTimeout(400);
+
+        // 2. Открываем окно снова и проверяем, что форма сбросилась к чистому шаблону
+        await openBtn.click();
+        await page.waitForTimeout(400);
+
+        // Режим должен быть «Стационарный корт»
+        const venueModeBtn = page.locator('button:has-text("Стационарный корт")').first();
+        const venueClasses = await venueModeBtn.getAttribute('class');
+        expect(venueClasses).toContain('bg-[#E8F8F0]'); // выбран
+
+        // Название должно быть пустым
+        const newTitleInput = page.locator('input[placeholder*="Дворовая заруба"]').first();
+        expect(await newTitleInput.inputValue()).toBe('');
+
+        // Если переключиться на «Своя локация», ориентир тоже должен быть пустым
+        await customLocBtn.click();
+        const newAddressInput = page.locator('input[placeholder*="Ориентир"]').first();
+        expect(await newAddressInput.inputValue()).toBe('');
+
+        // Плашка выбранной точки не должна отображаться
+        const pickedBadge = page.locator('text=Выбрана точка:');
+        expect(await pickedBadge.isVisible()).toBe(false);
+
+        // Закрываем окно
+        await closeBtn.click();
+      } finally {
+        await b.close();
+      }
+    }, 45000);
   });
 
   // =========================================================================

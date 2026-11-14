@@ -98,13 +98,44 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   const [inviteLink, setInviteLink] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
+  const resetForm = () => {
+    setLocationMode(selectedVenue ? 'VENUE' : 'VENUE');
+    setGroundId(selectedVenue?.id || venues[0]?.id || '');
+    setCustomAddress('');
+    setCustomLat(null);
+    setCustomLng(null);
+    setSportType(selectedVenue?.sport === 'basketball' ? 'basketball' : 'football');
+    setCustomSportName('');
+    setTitle('');
+    setDescription('');
+    setSkillLevel('ANY');
+    setDate(defaultDateStr || todayStr);
+    setStartTime('19:00');
+    setEndTime('21:00');
+    setTargetPlayers(10);
+    setError(null);
+    setTitleTouched(false);
+    setAddressTouched(false);
+    setDescTouched(false);
+    setCreatedLobby(null);
+    setInviteLink('');
+    setCopied(false);
+  };
+
+  const handleClose = () => {
+    resetForm();
+    onClose();
+  };
+
   useEffect(() => {
     if (selectedVenue) {
       setGroundId(selectedVenue.id);
       setLocationMode('VENUE');
       if (selectedVenue.sport) setSportType(selectedVenue.sport);
+    } else if (!customPoint) {
+      setGroundId(venues[0]?.id || '');
     }
-  }, [selectedVenue]);
+  }, [selectedVenue, venues, customPoint]);
 
   useEffect(() => {
     if (customPoint) {
@@ -114,8 +145,15 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
       if (customPoint.address) {
         setCustomAddress(customPoint.address);
       }
+    } else {
+      setCustomLat(null);
+      setCustomLng(null);
+      setCustomAddress('');
+      if (!selectedVenue) {
+        setLocationMode('VENUE');
+      }
     }
-  }, [customPoint]);
+  }, [customPoint, selectedVenue]);
 
   useEffect(() => {
     if (isOpen && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
@@ -291,7 +329,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-xs sm:text-sm transition-all cursor-pointer"
           >
             Готово, перейти к игре
@@ -321,7 +359,9 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
+            aria-label="Закрыть"
+            title="Закрыть"
             className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />

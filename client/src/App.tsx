@@ -206,6 +206,15 @@ export const App: React.FC = () => {
   const [createLobbyVenue, setCreateLobbyVenue] = useState<Venue | null>(null);
   const [customPickedPoint, setCustomPickedPoint] = useState<{ lat: number; lng: number; address?: string } | null>(null);
   const [isPickingMapPoint, setIsPickingMapPoint] = useState(false);
+  const [createLobbyKey, setCreateLobbyKey] = useState(0);
+
+  const resetCreateLobbyForm = useCallback(() => {
+    setCreateLobbyVenue(null);
+    setCustomPickedPoint(null);
+    setIsPickingMapPoint(false);
+    setCreateLobbyKey((prev) => prev + 1);
+  }, []);
+
   const [urlInviteCodeModal, setUrlInviteCodeModal] = useState<string | null>(null);
   const [myLobbies, setMyLobbies] = useState<PickupLobby[]>([]);
 
@@ -1389,7 +1398,7 @@ export const App: React.FC = () => {
                       return;
                     }
                     requestNotificationPermission();
-                    setCreateLobbyVenue(null);
+                    resetCreateLobbyForm();
                     setIsCreateLobbyModalOpen(true);
                   }}
                   className="px-4 py-2.5 bg-slate-900/90 hover:bg-slate-900 text-white rounded-2xl shadow-xl flex items-center gap-2 text-xs font-bold transition-all active:scale-95 border border-slate-700/60 backdrop-blur-xs cursor-pointer"
@@ -1513,6 +1522,7 @@ export const App: React.FC = () => {
             return;
           }
           requestNotificationPermission();
+          resetCreateLobbyForm();
           setCreateLobbyVenue(v);
           setIsCreateLobbyModalOpen(true);
         }}
@@ -1537,12 +1547,12 @@ export const App: React.FC = () => {
 
       {/* Create Lobby Modal */}
       <CreateLobbyModal
+        key={createLobbyKey}
         isOpen={isCreateLobbyModalOpen}
         isPickingOnMap={isPickingMapPoint}
         onClose={() => {
           setIsCreateLobbyModalOpen(false);
-          setCreateLobbyVenue(null);
-          setIsPickingMapPoint(false);
+          resetCreateLobbyForm();
         }}
         venues={venues}
         selectedVenue={createLobbyVenue}
@@ -1555,7 +1565,7 @@ export const App: React.FC = () => {
           setSelectedSport('all');
           await fetchLobbies();
           setIsCreateLobbyModalOpen(false);
-          setIsPickingMapPoint(false);
+          resetCreateLobbyForm();
           const lat = Number(newLob.customLat ?? (newLob as any).ground?.lat ?? (newLob as any).ground?.latitude);
           const lng = Number(newLob.customLng ?? (newLob as any).ground?.lng ?? (newLob as any).ground?.longitude);
           if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {

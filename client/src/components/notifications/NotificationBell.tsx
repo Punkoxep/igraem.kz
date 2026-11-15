@@ -100,7 +100,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
   };
 
   return (
-    <div className="relative" ref={popoverRef}>
+    <div className="relative shrink-0" ref={popoverRef}>
       {/* Bell Button */}
       <button
         type="button"
@@ -108,12 +108,12 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
           setIsOpen(!isOpen);
           if (!isOpen) fetchNotifications();
         }}
-        className="relative w-9 h-9 rounded-2xl bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 flex items-center justify-center border border-slate-200/80 shadow-2xs transition-all active:scale-95 cursor-pointer"
+        className="w-8 h-8 rounded-full bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 flex items-center justify-center border border-slate-200/80 shadow-2xs transition-all active:scale-95 cursor-pointer relative shrink-0"
         title="Уведомления"
       >
         <Bell className="w-4 h-4 text-slate-600" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-[#00B050] text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1 shadow-xs border-2 border-white animate-pulse">
+          <span className="absolute -top-0.5 -right-0.5 w-4 h-4 min-w-[16px] bg-[#00B050] text-white text-[10px] font-bold rounded-full flex items-center justify-center px-0.5 shadow-xs border border-white animate-pulse">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}

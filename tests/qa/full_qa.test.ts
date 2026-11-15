@@ -1728,7 +1728,7 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       }
     }, 45000);
 
-    it('T6: Шапка сайта: отступ кнопки «🏆 Турниры» от логотипа IGRAEM.KZ на экранах 390x844 (минимум 12px)', async () => {
+    it('T6: Шапка сайта: компактная верстка, отступы и отсутствие обрезки кнопок и меню на экранах 390x844', async () => {
       const { browser: b, context, page } = await createBrowser({ width: 390, height: 844 });
       try {
         await context.addInitScript((tok) => {
@@ -1737,19 +1737,49 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
 
         await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
 
+        const headerElem = page.locator('header').first();
+        await headerElem.waitFor({ state: 'visible', timeout: 8000 });
+        const headerBox = await headerElem.boundingBox();
+        expect(headerBox).not.toBeNull();
+
         const logoElem = page.locator('text=IGRAEM').first();
         await logoElem.waitFor({ state: 'visible', timeout: 8000 });
         const logoBox = await logoElem.boundingBox();
         expect(logoBox).not.toBeNull();
 
-        const tournBtn = page.locator('button[title="Турниры и Команды"]').first();
-        await tournBtn.waitFor({ state: 'visible', timeout: 8000 });
-        const tournBox = await tournBtn.boundingBox();
-        expect(tournBox).not.toBeNull();
+        const tournamentBtn = page.locator('button[title="Турниры и Команды"]').first();
+        await tournamentBtn.waitFor({ state: 'visible', timeout: 8000 });
+        const tournamentBtnBox = await tournamentBtn.boundingBox();
+        expect(tournamentBtnBox).not.toBeNull();
 
-        // Зазор между правым краем логотипа и левым краем кнопки турниров должен быть не менее 12px
-        const spacing = tournBox!.x - (logoBox!.x + logoBox!.width);
-        expect(spacing).toBeGreaterThanOrEqual(10); // С учетом subpixel rendering
+        const bellBtn = page.locator('button[title="Уведомления"]').first();
+        await bellBtn.waitFor({ state: 'visible', timeout: 8000 });
+        const bellBox = await bellBtn.boundingBox();
+        expect(bellBox).not.toBeNull();
+
+        const cityBtn = page.locator('button[title="Выбор города"], button:has-text("Темиртау")').first();
+        await cityBtn.waitFor({ state: 'visible', timeout: 8000 });
+        const cityBtnBox = await cityBtn.boundingBox();
+        expect(cityBtnBox).not.toBeNull();
+
+        // 1. Проверяем зазор между логотипом и кнопкой «🏆 Турниры» (не менее 6px)
+        const spacing = tournamentBtnBox!.x - (logoBox!.x + logoBox!.width);
+        expect(spacing).toBeGreaterThanOrEqual(6);
+
+        // 2. Проверяем, что кнопка выбора города полностью помещается внутри шапки с отступом справа (>= 8px)
+        expect(cityBtnBox!.x + cityBtnBox!.width).toBeLessThanOrEqual(headerBox!.x + headerBox!.width - 8);
+
+        // 3. Кликаем по кнопке выбора города и проверяем, что выпадающее меню открывается внутри экрана без обрезки справа
+        await cityBtn.click();
+        await page.waitForTimeout(300);
+
+        const dropdownElem = page.locator('[data-testid="city-dropdown"], div.absolute.right-0:has-text("ВЫБЕРИТЕ ГОРОД")').first();
+        await dropdownElem.waitFor({ state: 'visible', timeout: 5000 });
+        const dropdownBox = await dropdownElem.boundingBox();
+        expect(dropdownBox).not.toBeNull();
+
+        // Правый край выпадающего меню не должен вылезать за правый край шапки/экрана (с запасом 8px)
+        expect(dropdownBox!.x + dropdownBox!.width).toBeLessThanOrEqual(headerBox!.x + headerBox!.width - 8);
       } finally {
         await b.close();
       }

@@ -7,10 +7,10 @@ interface LogoProps {
 
 export const Logo: React.FC<LogoProps> = ({ className = '', size = 'md' }) => {
   const iconSizeClass = size === 'sm' ? 'w-6 h-6' : size === 'lg' ? 'w-9 h-9' : 'w-7 h-7';
-  const textSizeClass = size === 'sm' ? 'text-sm' : size === 'lg' ? 'text-xl' : 'text-base';
+  const textSizeClass = size === 'sm' ? 'text-xs' : size === 'lg' ? 'text-xl' : 'text-sm sm:text-base';
 
   return (
-    <div className={`flex items-center gap-2 select-none ${className}`}>
+    <div className={`flex items-center gap-1.5 select-none shrink-0 ${className}`}>
       {/* Green Map Pin with Play Triangle inside matching user uploaded logo */}
       <div className={`${iconSizeClass} shrink-0 flex items-center justify-center`}>
         <svg
@@ -33,9 +33,9 @@ export const Logo: React.FC<LogoProps> = ({ className = '', size = 'md' }) => {
       </div>
 
       {/* Brand Text: IGRAEM (Black) + .KZ (Green) */}
-      <div className={`flex items-baseline font-black tracking-tight leading-none text-slate-900 ${textSizeClass}`}>
-        <span className="font-black text-black tracking-tight">IGRAEM</span>
-        <span className="font-black text-[#00B050] tracking-tight">.KZ</span>
+      <div className={`flex items-baseline font-extrabold tracking-tight leading-none text-slate-900 whitespace-nowrap ${textSizeClass}`}>
+        <span className="font-extrabold text-black tracking-tight whitespace-nowrap">IGRAEM</span>
+        <span className="font-extrabold text-[#00B050] tracking-tight whitespace-nowrap">.KZ</span>
       </div>
     </div>
   );

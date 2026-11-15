@@ -14,11 +14,14 @@ client/build/
 .env
 .env.local
 .env.*.local
+.env.production
 *.env
 
 # SQLite local database & Prisma temp files
 *.db
 *.db-journal
+*.sqlite
+*.sqlite3
 dev.db
 postgres_data/
 
@@ -39,3 +42,5 @@ ngrok.exe
 ngrok.zip
 test_*.js
 test_*.ps1
+playwright-report/
+test-results/

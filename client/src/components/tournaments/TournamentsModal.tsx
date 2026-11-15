@@ -5,6 +5,7 @@ import { TeamEmblem } from './TeamEmblem';
 import { TeamEmblemBuilder } from './TeamEmblemBuilder';
 import { BracketViewer } from './BracketViewer';
 import { RefereeConsoleModal } from './RefereeConsoleModal';
+import { FacePhotoCapture } from './FacePhotoCapture';
 import {
   X,
   Trophy,
@@ -22,6 +23,8 @@ import {
   Copy,
   ChevronRight,
   Sparkles,
+  Camera,
+  Pencil,
 } from 'lucide-react';
 
 interface TournamentsModalProps {
@@ -32,6 +35,7 @@ interface TournamentsModalProps {
   isAuthenticated: boolean;
   onRequireAuth: () => void;
   initialTournamentId?: string | null;
+  initialTeamId?: string | null;
 }
 
 export const TournamentsModal: React.FC<TournamentsModalProps> = ({
@@ -42,19 +46,30 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
   isAuthenticated,
   onRequireAuth,
   initialTournamentId,
+  initialTeamId,
 }) => {
   if (!isOpen) return null;
 
-  // Главная вкладка: 'tournaments' | 'teams' | 'create_tournament' | 'create_team' | 'detail'
-  const [activeTab, setActiveTab] = useState<'tournaments' | 'teams' | 'create_tournament' | 'create_team' | 'detail'>(
-    initialTournamentId ? 'detail' : 'tournaments'
-  );
+  // Главная вкладка: 'tournaments' | 'teams' | 'create_tournament' | 'create_team' | 'detail' | 'team_detail'
+  const [activeTab, setActiveTab] = useState<
+    'tournaments' | 'teams' | 'create_tournament' | 'create_team' | 'detail' | 'team_detail'
+  >(initialTournamentId ? 'detail' : initialTeamId ? 'team_detail' : 'tournaments');
 
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [myTeams, setMyTeams] = useState<Team[]>([]);
   const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
+  const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copySuccess, setCopySuccess] = useState(false);
+  const [editingMember, setEditingMember] = useState<{
+    userId: string;
+    jerseyNumber: number;
+    role: string;
+    facePhotoData: string;
+  } | null>(null);
+  const [inlineJerseyUserId, setInlineJerseyUserId] = useState<string | null>(null);
+  const [inlineJerseyNum, setInlineJerseyNum] = useState<number>(10);
 
   // Внутренняя вкладка в деталях турнира: 'bracket' | 'teams' | 'standings' | 'rules'
   const [detailSubTab, setDetailSubTab] = useState<'bracket' | 'teams' | 'standings' | 'rules'>('bracket');
@@ -99,7 +114,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
     if (initialTournamentId) {
       fetchTournamentDetail(initialTournamentId);
     }
-  }, [initialTournamentId, isAuthenticated]);
+    if (initialTeamId) {
+      fetchTeamDetail(initialTeamId);
+    }
+  }, [initialTournamentId, initialTeamId, isAuthenticated]);
 
   const fetchTournaments = async () => {
     setLoading(true);
@@ -142,6 +160,24 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
     }
   };
 
+  const fetchTeamDetail = async (id: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.getTeamById(id);
+      if (res.success && res.data) {
+        setSelectedTeam(res.data);
+        setActiveTab('team_detail');
+      } else {
+        throw new Error(res.message || 'Команда не найдена');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка загрузки данных команды');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleCreateTeamSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthenticated) {
@@ -161,8 +197,9 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
         emblemConfig: newTeamEmblem,
       });
       if (res.success && res.data) {
-        setCreatedTeamLink(res.inviteLink || `${window.location.origin}/team/join/${res.data.inviteCode}`);
-        fetchMyTeams();
+        setNewTeamName('');
+        await fetchMyTeams();
+        await fetchTeamDetail(res.data.id);
       } else {
         throw new Error(res.message || 'Не удалось создать команду');
       }
@@ -281,11 +318,15 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               <h2 className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
                 {activeTab === 'detail' && selectedTournament
                   ? selectedTournament.title
+                  : activeTab === 'team_detail' && selectedTeam
+                  ? selectedTeam.name
                   : 'Турнирный движок'}
               </h2>
               <p className="text-[11px] text-slate-500">
                 {activeTab === 'detail' && selectedTournament
                   ? `${selectedTournament.sportType} • ${selectedTournament.format} • ${selectedTournament.status}`
+                  : activeTab === 'team_detail' && selectedTeam
+                  ? `${selectedTeam.sportType} • Состав команды • ${selectedTeam.roster?.length || 0} игроков`
                   : 'Официальные соревнования, команды и судейские протоколы'}
               </p>
             </div>
@@ -293,14 +334,16 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Закрыть"
+            title="Закрыть"
             className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Global Navigation Tabs (hidden when viewing tournament detail) */}
-        {activeTab !== 'detail' && (
+        {/* Global Navigation Tabs (hidden when viewing tournament detail or team detail) */}
+        {activeTab !== 'detail' && activeTab !== 'team_detail' && (
           <div className="shrink-0 px-4 pt-2.5 bg-slate-50/70 border-b border-slate-200/80 flex gap-1 text-xs font-bold text-slate-600 overflow-x-auto">
             <button
               type="button"
@@ -482,26 +525,37 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   {myTeams.map((team) => (
                     <div
                       key={team.id}
-                      className="bg-white p-3 rounded-2xl border border-slate-200 flex items-center gap-3 shadow-2xs"
+                      onClick={() => fetchTeamDetail(team.id)}
+                      className="bg-white p-3.5 rounded-2xl border border-slate-200 hover:border-emerald-500 hover:shadow-md transition-all cursor-pointer flex items-center justify-between gap-3 shadow-2xs group"
                     >
-                      <TeamEmblem config={team.emblemConfig} name={team.name} size="lg" />
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-sm font-bold text-slate-900 truncate">{team.name}</h4>
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 bg-slate-100 rounded text-slate-600">
-                            {team.sportType}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500">
-                          Капитан: <span className="font-semibold text-slate-700">{team.captain?.full_name}</span> •{' '}
-                          {team.roster?.length || team._count?.roster || 0} игроков
-                        </p>
-                        <div className="mt-1 flex items-center gap-2">
-                          <span className="text-[10px] font-mono bg-slate-100 px-2 py-0.5 rounded text-slate-600 select-all">
-                            Код: {team.inviteCode}
-                          </span>
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <TeamEmblem config={team.emblemConfig} name={team.name} size="lg" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <h4 className="text-sm font-bold text-slate-900 group-hover:text-emerald-700 transition-colors truncate">
+                              {team.name}
+                            </h4>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 bg-slate-100 rounded text-slate-600 shrink-0">
+                              {team.sportType}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Капитан: <span className="font-semibold text-slate-700">{team.captain?.full_name || 'Организатор'}</span> •{' '}
+                            {team.roster?.length || team._count?.roster || 0} игроков
+                          </p>
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          fetchTeamDetail(team.id);
+                        }}
+                        className="shrink-0 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1 cursor-pointer"
+                      >
+                        <span>Открыть состав</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   ))}
                 </div>
@@ -618,85 +672,45 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
           {/* TAB 4: CREATE TEAM */}
           {activeTab === 'create_team' && (
             <form onSubmit={handleCreateTeamSubmit} className="space-y-3">
-              {createdTeamLink ? (
-                <div className="p-6 text-center bg-slate-50 rounded-2xl border border-slate-200 space-y-3 animate-fade-in">
-                  <div className="w-14 h-14 mx-auto rounded-full bg-[#E8F8F0] border-2 border-[#00B050] flex items-center justify-center text-2xl">
-                    🛡️
-                  </div>
-                  <h4 className="text-base font-bold text-slate-900">Команда создана!</h4>
-                  <p className="text-xs text-slate-500">
-                    Отправьте инвайт-ссылку игрокам для вступления в состав с верификацией лиц:
-                  </p>
-                  <div className="flex items-center gap-2 bg-white p-2 rounded-xl border border-slate-200">
-                    <input
-                      type="text"
-                      readOnly
-                      value={createdTeamLink}
-                      className="flex-1 text-xs font-mono text-slate-700 outline-hidden select-all"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => navigator.clipboard.writeText(createdTeamLink)}
-                      className="px-3 py-1 bg-[#00B050] text-white text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Копировать</span>
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreatedTeamLink(null);
-                      setActiveTab('teams');
-                    }}
-                    className="w-full py-2 bg-slate-900 text-white rounded-xl text-xs font-bold"
-                  >
-                    Перейти к моим командам
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Название команды *</label>
-                    <input
-                      type="text"
-                      required
-                      maxLength={50}
-                      placeholder="Например: ФК Шахтер или Беркут"
-                      value={newTeamName}
-                      onChange={(e) => setNewTeamName(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
-                    />
-                  </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Название команды *</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={50}
+                  placeholder="Например: ФК Шахтер или Беркут"
+                  value={newTeamName}
+                  onChange={(e) => setNewTeamName(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
+                />
+              </div>
 
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Вид спорта</label>
-                    <select
-                      value={newTeamSport}
-                      onChange={(e) => setNewTeamSport(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
-                    >
-                      <option value="FOOTBALL">⚽ Футбол</option>
-                      <option value="VOLLEYBALL">🏐 Волейбол</option>
-                      <option value="STREETBALL">🏀 Стритбол</option>
-                      <option value="BASKETBALL">🏀 Баскетбол</option>
-                      <option value="TENNIS">🎾 Теннис</option>
-                    </select>
-                  </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Вид спорта</label>
+                <select
+                  value={newTeamSport}
+                  onChange={(e) => setNewTeamSport(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
+                >
+                  <option value="FOOTBALL">⚽ Футбол</option>
+                  <option value="VOLLEYBALL">🏐 Волейбол</option>
+                  <option value="STREETBALL">🏀 Стритбол</option>
+                  <option value="BASKETBALL">🏀 Баскетбол</option>
+                  <option value="TENNIS">🎾 Теннис</option>
+                </select>
+              </div>
 
-                  {/* Векторный конструктор герба (TeamEmblemBuilder) */}
-                  <TeamEmblemBuilder value={newTeamEmblem} onChange={setNewTeamEmblem} teamName={newTeamName} />
+              {/* Векторный конструктор герба (TeamEmblemBuilder) */}
+              <TeamEmblemBuilder value={newTeamEmblem} onChange={setNewTeamEmblem} teamName={newTeamName} />
 
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-3 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm shadow-md active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
-                    <span>Создать команду и получить инвайт-код</span>
-                  </button>
-                </>
-              )}
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm shadow-md active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
+              >
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
+                <span>Создать команду</span>
+              </button>
             </form>
           )}
 
@@ -948,6 +962,464 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   {selectedTournament.rulesText}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* TAB 6: TEAM DETAIL VIEW */}
+          {activeTab === 'team_detail' && selectedTeam && (
+            <div className="space-y-4 animate-fade-in">
+              {/* Back to Teams List & Header */}
+              <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTeam(null);
+                    setEditingMember(null);
+                    setActiveTab('teams');
+                  }}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
+                >
+                  <span>← Назад к списку команд</span>
+                </button>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/60">
+                    {selectedTeam.sportType}
+                  </span>
+                </div>
+              </div>
+
+              {/* Team Profile Banner */}
+              <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white p-4 sm:p-5 rounded-3xl shadow-md flex items-center gap-4">
+                <div className="shrink-0">
+                  <TeamEmblem config={selectedTeam.emblemConfig} name={selectedTeam.name} size="xl" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider block">
+                    Постоянная команда
+                  </span>
+                  <h3 className="text-base sm:text-xl font-black text-white break-words leading-tight mt-0.5">
+                    {selectedTeam.name}
+                  </h3>
+                  <p className="text-xs text-slate-300 mt-1">
+                    Капитан: <span className="font-semibold text-white">{selectedTeam.captain?.full_name || 'Организатор'}</span>
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Состав: {selectedTeam.roster?.length || 0} игроков • Участий в турнирах: {selectedTeam.applications?.length || 0}
+                  </p>
+                </div>
+              </div>
+
+              {/* Team Invite Link Block */}
+              {(() => {
+                const inviteUrl = `${window.location.origin}/team/join/${selectedTeam.inviteCode}`;
+                return (
+                  <div className="bg-[#E8F8F0]/50 border border-[#00B050]/30 rounded-2xl p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                        Инвайт-ссылка для игроков команды:
+                      </span>
+                      <span className="text-[10px] font-semibold text-emerald-600">
+                        Только по ссылке
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 bg-white p-2 rounded-xl border border-emerald-200 shadow-2xs">
+                      <input
+                        type="text"
+                        readOnly
+                        value={inviteUrl}
+                        className="flex-1 text-xs font-mono text-slate-700 outline-hidden select-all bg-transparent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(inviteUrl);
+                          setCopySuccess(true);
+                          setTimeout(() => setCopySuccess(false), 2000);
+                        }}
+                        className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                          copySuccess
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-[#00B050] hover:bg-[#009643] text-white shadow-xs active:scale-95'
+                        }`}
+                      >
+                        {copySuccess ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            <span>✓ Скопировано!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>📋 Копировать</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      💡 Отправьте эту ссылку игрокам. При переходе они смогут выбрать номер, амплуа, сделать селфи-верификацию и сразу вступить в вашу команду.
+                    </p>
+                  </div>
+                );
+              })()}
+
+              {/* Member Self-Edit Modal / Inline Box */}
+              {editingMember && (
+                <div className="p-4 bg-emerald-50/70 border border-emerald-300 rounded-2xl space-y-3 animate-fade-in shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                      <Camera className="w-4 h-4 text-[#00B050]" />
+                      <span>Обновление фото лица и игрового номера</span>
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setEditingMember(null)}
+                      className="w-6 h-6 rounded-full bg-white text-slate-400 hover:text-slate-700 flex items-center justify-center text-xs cursor-pointer shadow-2xs"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Игровой номер (1-99)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={99}
+                        value={editingMember.jerseyNumber}
+                        onChange={(e) =>
+                          setEditingMember({ ...editingMember, jerseyNumber: Number(e.target.value) })
+                        }
+                        className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:border-[#00B050] outline-hidden"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Амплуа</label>
+                      <select
+                        value={editingMember.role}
+                        onChange={(e) => setEditingMember({ ...editingMember, role: e.target.value })}
+                        className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
+                      >
+                        <option value="PLAYER">Полевой игрок</option>
+                        <option value="GOALKEEPER">Вратарь</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <FacePhotoCapture
+                    value={editingMember.facePhotoData}
+                    onChange={(photo) => setEditingMember({ ...editingMember, facePhotoData: photo })}
+                    error={null}
+                  />
+
+                  <div className="flex gap-2 justify-end pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setEditingMember(null)}
+                      className="px-3 py-1.5 bg-white text-slate-600 text-xs font-bold rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Отмена
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!selectedTeam || !editingMember) return;
+                        setLoading(true);
+                        setError(null);
+                        try {
+                          const res = await api.updateRosterMember(selectedTeam.id, editingMember.userId, {
+                            jerseyNumber: editingMember.jerseyNumber,
+                            role: editingMember.role,
+                            facePhotoData: editingMember.facePhotoData,
+                          });
+                          if (res.success) {
+                            setEditingMember(null);
+                            await fetchTeamDetail(selectedTeam.id);
+                          } else {
+                            throw new Error(res.message || 'Ошибка обновления данных');
+                          }
+                        } catch (err: any) {
+                          setError(err.message || 'Не удалось обновить данные игрока');
+                        } finally {
+                          setLoading(false);
+                        }
+                      }}
+                      disabled={loading}
+                      className="px-4 py-1.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      <span>Сохранить</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Roster Grid */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Сетка игроков в команде ({selectedTeam.roster?.length || 0})
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    Фейс-контроль и игровые номера
+                  </span>
+                </div>
+
+                {(!selectedTeam.roster || selectedTeam.roster.length === 0) ? (
+                  <div className="p-6 text-center bg-slate-50 rounded-2xl border border-slate-200">
+                    <p className="text-xs font-semibold text-slate-500">В составе пока нет игроков</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {selectedTeam.roster.map((member) => {
+                      const isCaptainOfTeam = selectedTeam.captainId === currentUserId;
+                      const isSelf = member.userId === currentUserId;
+                      const isInlineEditing = inlineJerseyUserId === member.userId;
+
+                      return (
+                        <div
+                          key={member.userId}
+                          className={`p-3 rounded-2xl border transition-all flex items-start gap-3 shadow-2xs ${
+                            isSelf
+                              ? 'bg-emerald-50/40 border-emerald-300'
+                              : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          {/* Face Photo or Placeholder */}
+                          <div className="shrink-0 relative">
+                            {member.facePhotoData ? (
+                              <img
+                                src={member.facePhotoData}
+                                alt={member.user?.full_name || 'Игрок'}
+                                className="w-12 h-12 rounded-xl object-cover border border-slate-200 shadow-2xs"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-base text-slate-400">
+                                👤
+                              </div>
+                            )}
+                            <div className="absolute -bottom-1.5 -right-1.5">
+                              <span className="px-1.5 py-0.5 bg-slate-900 text-white font-black text-[10px] rounded-md shadow-xs">
+                                #{member.jerseyNumber}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Member Info */}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <h5 className="text-xs sm:text-sm font-bold text-slate-900 break-words leading-tight">
+                                {member.user?.full_name || 'Участник'}
+                              </h5>
+                              {isSelf && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.2 bg-emerald-100 text-emerald-800 rounded shrink-0">
+                                  Вы
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
+                              <span>
+                                {member.role === 'CAPTAIN'
+                                  ? '👑 Капитан'
+                                  : member.role === 'GOALKEEPER'
+                                  ? '🧤 Вратарь'
+                                  : '⚽ Игрок'}
+                              </span>
+                              <span>•</span>
+                              {member.verificationStatus === 'VERIFIED' ? (
+                                <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60">
+                                  ✓ Верифицирован
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60">
+                                  ⏳ На проверке
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Inline Jersey Edit Mode for Captain */}
+                            {isInlineEditing ? (
+                              <div className="mt-2 flex items-center gap-1.5">
+                                <span className="text-[10px] text-slate-500 font-semibold">Новый №:</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={99}
+                                  value={inlineJerseyNum}
+                                  onChange={(e) => setInlineJerseyNum(Number(e.target.value))}
+                                  className="w-14 px-1.5 py-0.5 text-xs font-bold border border-emerald-400 rounded outline-hidden bg-white"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    setLoading(true);
+                                    try {
+                                      const res = await api.updateRosterMember(selectedTeam.id, member.userId, {
+                                        jerseyNumber: inlineJerseyNum,
+                                      });
+                                      if (res.success) {
+                                        setInlineJerseyUserId(null);
+                                        await fetchTeamDetail(selectedTeam.id);
+                                      } else {
+                                        throw new Error(res.message || 'Ошибка обновления номера');
+                                      }
+                                    } catch (err: any) {
+                                      setError(err.message || 'Не удалось обновить номер');
+                                    } finally {
+                                      setLoading(false);
+                                    }
+                                  }}
+                                  className="px-2 py-0.5 bg-[#00B050] text-white text-[10px] font-bold rounded cursor-pointer"
+                                >
+                                  ✓
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setInlineJerseyUserId(null)}
+                                  className="px-1.5 py-0.5 bg-slate-100 text-slate-500 text-[10px] font-bold rounded cursor-pointer"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            ) : null}
+
+                            {/* Action Buttons */}
+                            <div className="mt-2 flex items-center gap-1.5">
+                              {/* If self: upload/update photo and jersey */}
+                              {isSelf && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMember({
+                                      userId: member.userId,
+                                      jerseyNumber: member.jerseyNumber,
+                                      role: member.role,
+                                      facePhotoData: member.facePhotoData || '',
+                                    });
+                                  }}
+                                  className="text-[10px] font-bold text-emerald-800 bg-emerald-100/70 hover:bg-emerald-200/70 px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Camera className="w-3 h-3" />
+                                  <span>Обновить фото и номер</span>
+                                </button>
+                              )}
+
+                              {/* Captain controls for other members */}
+                              {isCaptainOfTeam && !isSelf && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setInlineJerseyUserId(member.userId);
+                                      setInlineJerseyNum(member.jerseyNumber);
+                                    }}
+                                    className="text-[10px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+                                    title="Изменить номер игрока"
+                                  >
+                                    <Pencil className="w-2.5 h-2.5" />
+                                    <span>№</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (!confirm(`Исключить игрока ${member.user?.full_name || ''} из команды?`)) return;
+                                      setLoading(true);
+                                      try {
+                                        const res = await api.removeTeamMember(selectedTeam.id, member.userId);
+                                        if (res.success) {
+                                          await fetchTeamDetail(selectedTeam.id);
+                                          await fetchMyTeams();
+                                        } else {
+                                          throw new Error(res.message || 'Ошибка при удалении');
+                                        }
+                                      } catch (err: any) {
+                                        setError(err.message || 'Не удалось удалить игрока');
+                                      } finally {
+                                        setLoading(false);
+                                      }
+                                    }}
+                                    className="text-[10px] font-semibold text-red-600 bg-red-50 hover:bg-red-100 px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+                                    title="Исключить игрока"
+                                  >
+                                    <span>✕</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Tournament Participation Section */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Участие в турнирах ({selectedTeam.applications?.length || 0})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTeamToApply(selectedTeam.id);
+                      setActiveTab('tournaments');
+                      setApplyModalOpen(true);
+                    }}
+                    className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl flex items-center gap-1 cursor-pointer shadow-2xs"
+                  >
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>Заявить команду на турнир</span>
+                  </button>
+                </div>
+
+                {(!selectedTeam.applications || selectedTeam.applications.length === 0) ? (
+                  <p className="text-xs text-slate-500">
+                    Команда пока не участвует в официальных турнирах. Нажмите «Заявить команду на турнир», чтобы подать заявку!
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {selectedTeam.applications.map((appItem) => (
+                      <div
+                        key={appItem.id}
+                        className="bg-white p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3 shadow-2xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <h6 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                            {appItem.tournament?.title || 'Турнир'}
+                          </h6>
+                          <p className="text-[10px] text-slate-500 mt-0.5">
+                            {appItem.tournament?.sportType} • Старт:{' '}
+                            {appItem.tournament?.startDate ? new Date(appItem.tournament.startDate).toLocaleDateString() : 'Скоро'}
+                          </p>
+                        </div>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                            appItem.status === 'APPROVED'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : appItem.status === 'REJECTED'
+                              ? 'bg-red-100 text-red-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {appItem.status === 'APPROVED'
+                            ? '✓ Заявка одобрена'
+                            : appItem.status === 'REJECTED'
+                            ? '✕ Отклонена'
+                            : '⏳ На рассмотрении'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

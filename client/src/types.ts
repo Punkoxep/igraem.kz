@@ -257,6 +257,7 @@ export interface Team {
     avatar_url?: string;
   };
   roster?: TeamRosterMember[];
+  applications?: any[];
   _count?: {
     roster?: number;
   };

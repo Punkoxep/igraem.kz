@@ -21,21 +21,23 @@ export const Header: React.FC<HeaderProps> = ({ currentCity, onSelectCity, curre
   const t = translations[currentLang];
 
   return (
-    <header className="shrink-0 w-full relative z-30 px-4 pt-4 pb-3 bg-white flex items-center justify-between pointer-events-auto border-b border-slate-200/80 shadow-xs">
+    <header className="shrink-0 w-full relative z-30 px-3 sm:px-4 pt-3.5 pb-2.5 sm:pt-4 sm:pb-3 bg-white flex items-center pointer-events-auto border-b border-slate-200/80 shadow-xs">
       {/* Brand Logo with Green Map Pin and Play Triangle */}
-      <Logo size="md" />
+      <div className="shrink-0 mr-3 sm:mr-6">
+        <Logo size="md" />
+      </div>
 
       {/* Actions: Tournaments + Notifications + City Selector */}
-      <div className="flex items-center gap-2">
+      <div className="ml-auto flex items-center gap-2 sm:gap-3 shrink-0">
         {onOpenTournaments && (
           <button
             type="button"
             onClick={onOpenTournaments}
-            className="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/90 px-3 py-2 rounded-2xl text-xs font-bold transition-all shadow-xs active:scale-98 cursor-pointer"
+            className="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/90 px-3 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition-all shadow-xs active:scale-98 cursor-pointer shrink-0"
             title="Турниры и Команды"
           >
             <span className="text-sm leading-none">🏆</span>
-            <span className="hidden sm:inline">Турниры</span>
+            <span className="hidden xs:inline sm:inline">Турниры</span>
           </button>
         )}
 
@@ -46,7 +48,7 @@ export const Header: React.FC<HeaderProps> = ({ currentCity, onSelectCity, curre
           <button
             type="button"
             onClick={() => setIsOpen(!isOpen)}
-            className="flex items-center gap-1.5 bg-[#F8FAFC] hover:bg-slate-100 text-slate-800 px-3.5 py-2 rounded-2xl border border-slate-200/80 shadow-xs transition-all text-xs font-semibold active:scale-98"
+            className="flex items-center gap-1.5 bg-[#F8FAFC] hover:bg-slate-100 text-slate-800 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl border border-slate-200/80 shadow-xs transition-all text-xs font-semibold active:scale-98"
           >
             <span>{currentCity}</span>
             <ChevronDown className={`w-3.5 h-3.5 text-slate-500 transition-transform ${isOpen ? 'rotate-180' : ''}`} />

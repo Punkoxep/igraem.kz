@@ -851,7 +851,7 @@ class ApiService {
     return this.request('/teams/my');
   }
 
-  public async getTeamById(id: string): Promise<{ success: boolean; data: Team }> {
+  public async getTeamById(id: string): Promise<{ success: boolean; data: Team; message?: string }> {
     return this.request(`/teams/${id}`);
   }
 
@@ -887,6 +887,22 @@ class ApiService {
   public async removeTeamMember(teamId: string, userId: string): Promise<{ success: boolean; message?: string }> {
     return this.request(`/teams/${teamId}/roster/${userId}`, {
       method: 'DELETE',
+    });
+  }
+
+  public async updateRosterMember(
+    teamId: string,
+    userId: string,
+    payload: {
+      jerseyNumber?: number;
+      role?: string;
+      facePhotoData?: string;
+      facePhoto?: string;
+    }
+  ): Promise<{ success: boolean; data?: any; message?: string }> {
+    return this.request(`/teams/${teamId}/roster/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     });
   }
 

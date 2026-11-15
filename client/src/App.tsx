@@ -176,6 +176,7 @@ export const App: React.FC = () => {
   // Tournament Engine modal and URL routing states
   const [isTournamentsModalOpen, setIsTournamentsModalOpen] = useState(false);
   const [selectedTournamentUrlId, setSelectedTournamentUrlId] = useState<string | null>(null);
+  const [selectedTeamUrlId, setSelectedTeamUrlId] = useState<string | null>(null);
   const [isTeamJoinModalOpen, setIsTeamJoinModalOpen] = useState(false);
   const [teamJoinInviteCode, setTeamJoinInviteCode] = useState<string>('');
 
@@ -393,8 +394,14 @@ export const App: React.FC = () => {
       const teamJoinMatch = path.match(/^\/team\/join\/([a-zA-Z0-9_-]+)/);
       if (teamJoinMatch) {
         const inviteCode = teamJoinMatch[1];
-        setTeamJoinInviteCode(inviteCode);
-        setIsTeamJoinModalOpen(true);
+        const token = api.getToken();
+        if (!token) {
+          localStorage.setItem('pendingTeamInvite', inviteCode);
+          setIsAuthModalOpen(true);
+        } else {
+          setTeamJoinInviteCode(inviteCode);
+          setIsTeamJoinModalOpen(true);
+        }
         return;
       }
 
@@ -1074,6 +1081,14 @@ export const App: React.FC = () => {
         showToast(err.message || 'Ошибка при вступлении по инвайт-ссылке', 'error');
       }
     }
+
+    // If there was a pending tournament team invite link
+    const pendingTeamInvite = typeof window !== 'undefined' ? localStorage.getItem('pendingTeamInvite') : null;
+    if (pendingTeamInvite) {
+      localStorage.removeItem('pendingTeamInvite');
+      setTeamJoinInviteCode(pendingTeamInvite);
+      setIsTeamJoinModalOpen(true);
+    }
   };
 
   const handleLogout = () => {
@@ -1507,7 +1522,14 @@ export const App: React.FC = () => {
               onProfileUpdated={(updated) => setUserProfile(updated)}
               bookings={bookings}
               venues={venues}
-              onOpenTournaments={() => setIsTournamentsModalOpen(true)}
+              onOpenTournaments={() => {
+                setSelectedTeamUrlId(null);
+                setIsTournamentsModalOpen(true);
+              }}
+              onOpenTeam={(teamId) => {
+                setSelectedTeamUrlId(teamId);
+                setIsTournamentsModalOpen(true);
+              }}
             />
           </div>
         )}
@@ -1728,11 +1750,13 @@ export const App: React.FC = () => {
           onClose={() => {
             setIsTournamentsModalOpen(false);
             setSelectedTournamentUrlId(null);
+            setSelectedTeamUrlId(null);
             if (typeof window !== 'undefined' && window.location.pathname.startsWith('/tournaments')) {
               window.history.replaceState({}, '', '/');
             }
           }}
           initialTournamentId={selectedTournamentUrlId || undefined}
+          initialTeamId={selectedTeamUrlId || undefined}
           currentUserId={userProfile?.id}
           isAuthenticated={isAuthenticated}
           venues={venues}
@@ -1753,9 +1777,10 @@ export const App: React.FC = () => {
           }}
           inviteCode={teamJoinInviteCode}
           isAuthenticated={isAuthenticated}
-          onSuccess={() => {
-            showToast('Вы успешно присоединились к команде!', 'success');
+          onSuccess={(team) => {
+            showToast(`Вы успешно присоединились к команде «${team.name}»!`, 'success');
             setIsTeamJoinModalOpen(false);
+            setSelectedTeamUrlId(team.id);
             setIsTournamentsModalOpen(true);
           }}
           onRequireAuth={() => setIsAuthModalOpen(true)}

@@ -244,6 +244,7 @@ router.get('/teams/by-invite/:inviteCode', TeamsController.getTeamByInvite as an
 router.get('/teams/:id', TeamsController.getTeamById as any);
 router.post('/teams/join/:inviteCode', authenticateJwt, TeamsController.joinTeamByInvite as any);
 router.delete('/teams/:id/roster/:userId', authenticateJwt, TeamsController.removeRosterMember as any);
+router.patch('/teams/:id/roster/:userId', authenticateJwt, TeamsController.updateRosterMember as any);
 
 // --- Tournament Engine Routes ---
 router.post('/tournaments', authenticateJwt, TournamentsController.createTournament as any);

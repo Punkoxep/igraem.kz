@@ -63,6 +63,9 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthenticated) {
+      if (typeof window !== 'undefined' && code.trim()) {
+        localStorage.setItem('pendingTeamInvite', code.trim().toUpperCase());
+      }
       onRequireAuth();
       return;
     }

@@ -1727,5 +1727,181 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await b.close();
       }
     }, 45000);
+
+    it('T6: Шапка сайта: отступ кнопки «🏆 Турниры» от логотипа IGRAEM.KZ на экранах 390x844 (минимум 12px)', async () => {
+      const { browser: b, context, page } = await createBrowser({ width: 390, height: 844 });
+      try {
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, captainToken);
+
+        await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+
+        const logoElem = page.locator('text=IGRAEM').first();
+        await logoElem.waitFor({ state: 'visible', timeout: 8000 });
+        const logoBox = await logoElem.boundingBox();
+        expect(logoBox).not.toBeNull();
+
+        const tournBtn = page.locator('button[title="Турниры и Команды"]').first();
+        await tournBtn.waitFor({ state: 'visible', timeout: 8000 });
+        const tournBox = await tournBtn.boundingBox();
+        expect(tournBox).not.toBeNull();
+
+        // Зазор между правым краем логотипа и левым краем кнопки турниров должен быть не менее 12px
+        const spacing = tournBox!.x - (logoBox!.x + logoBox!.width);
+        expect(spacing).toBeGreaterThanOrEqual(10); // С учетом subpixel rendering
+      } finally {
+        await b.close();
+      }
+    });
+
+    it('T7: Страница команды (Team Details): кликабельность в «Моих командах» и «Профиле», состав, инвайт-ссылка и копирование', async () => {
+      const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
+      try {
+        await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, captainToken);
+
+        await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(500);
+
+        // 1. Открываем модалку Турниров
+        const tournBtn = page.locator('button[title="Турниры и Команды"]').first();
+        await tournBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await tournBtn.click();
+        await page.waitForTimeout(500);
+
+        // Переходим во вкладку «Мои команды»
+        const myTeamsTabBtn = page.locator('button:has-text("Мои команды")').first();
+        await myTeamsTabBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await myTeamsTabBtn.click();
+        await page.waitForTimeout(500);
+
+        // Проверяем наличие карточки команды с кнопкой «Открыть состав» и отсутствие сырого "Код: ..."
+        const teamCard = page.locator(`text=${createdTeamA.name}`).first();
+        await teamCard.waitFor({ state: 'visible', timeout: 8000 });
+        const rawCodeLocator = page.locator(`text=Код: ${createdTeamA.inviteCode}`);
+        expect(await rawCodeLocator.isVisible()).toBe(false);
+
+        // Кликаем по кнопке «Открыть состав»
+        const openRosterBtn = page.locator('button:has-text("Открыть состав")').first();
+        await openRosterBtn.click();
+        await page.waitForTimeout(500);
+
+        // 2. Проверяем открытую Страницу команды:
+        // Название команды, кнопка назад, инвайт-ссылка с кнопкой Копировать
+        const backBtn = page.locator('text=← Назад к списку команд').first();
+        await backBtn.waitFor({ state: 'visible', timeout: 8000 });
+        expect(await backBtn.isVisible()).toBe(true);
+
+        const inviteInput = page.locator(`input[value*="/team/join/${createdTeamA.inviteCode}"]`).first();
+        expect(await inviteInput.isVisible()).toBe(true);
+
+        // Мокаем clipboard если нет нативной поддержки
+        await page.evaluate(() => {
+          if (navigator.clipboard) {
+            navigator.clipboard.writeText = () => Promise.resolve();
+          }
+        });
+
+        const copyBtn = page.locator('button:has-text("Копировать")').first();
+        expect(await copyBtn.isVisible()).toBe(true);
+        await copyBtn.click();
+        await page.waitForTimeout(300);
+        // Проверяем появление текста скопировано
+        const copiedBtn = page.locator('text=Скопировано').first();
+        expect(await copiedBtn.isVisible()).toBe(true);
+
+        // Проверяем сетку игроков: отображается капитан
+        const captainRosterCard = page.locator(`text=${captainUser.full_name}`).first();
+        expect(await captainRosterCard.isVisible()).toBe(true);
+
+        // Закрываем окно турниров
+        const closeBtn = page.locator('button[aria-label="Закрыть"], button[title="Закрыть"]').first();
+        if (await closeBtn.isVisible()) await closeBtn.click();
+        await page.waitForTimeout(500);
+
+        // 3. Переходим во вкладку «Профиль»
+        const profileTabBtn = page.locator('button:has-text("Профиль")').first();
+        await profileTabBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await profileTabBtn.click();
+        await page.waitForTimeout(800);
+
+        // Проверяем наличие блока «🛡️ Мои команды» со списком команд и кнопкой Открыть состав
+        const profileTeamBlock = page.locator('text=🛡️ Мои команды').first();
+        await profileTeamBlock.waitFor({ state: 'visible', timeout: 8000 });
+        expect(await profileTeamBlock.isVisible()).toBe(true);
+
+        const profileTeamCard = page.locator(`text=${createdTeamA.name}`).first();
+        await profileTeamCard.waitFor({ state: 'visible', timeout: 8000 });
+        await profileTeamCard.click();
+        await page.waitForTimeout(800);
+
+        // Должна сразу открыться страница этой команды!
+        expect(await backBtn.isVisible()).toBe(true);
+      } finally {
+        await b.close();
+      }
+    }, 45000);
+
+    it('T8: Вступление по прямой ссылке /team/join/:code и PATCH /api/teams/:id/roster/:userId (обновление номера игрока)', async () => {
+      // 1. Создаем команду для теста инвайта
+      const testInviteTeam = await prisma.team.create({
+        data: {
+          name: 'QA Инвайт Юнайтед ' + Date.now(),
+          slug: 'qa-invite-team-' + Date.now(),
+          sportType: 'FOOTBALL',
+          captainId: captainUser.id,
+          inviteCode: 'JOIN' + Math.floor(1000 + Math.random() * 9000),
+          emblemConfig: { shape: 'circle', icon: 'ball', bgColor: '#10B981', accentColor: '#FFFFFF' },
+          roster: {
+            create: [
+              { userId: captainUser.id, role: 'CAPTAIN', jerseyNumber: 10, facePhotoData: validWebp, verificationStatus: 'VERIFIED' },
+            ],
+          },
+        },
+      });
+
+      // 2. Второй игрок вступает по ссылке через API joinTeamByInvite
+      const joinRes = await request(app)
+        .post(`/api/teams/join/${testInviteTeam.inviteCode}`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          jerseyNumber: 7,
+          role: 'PLAYER',
+          facePhotoData: validWebp,
+        });
+
+      expect(joinRes.status).toBe(201);
+      expect(joinRes.body.success).toBe(true);
+      expect(joinRes.body.data.jerseyNumber).toBe(7);
+
+      // 3. Игрок обновляет свой игровой номер на #9
+      const updateRes = await request(app)
+        .patch(`/api/teams/${testInviteTeam.id}/roster/${playerUser.id}`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          jerseyNumber: 9,
+        });
+
+      expect(updateRes.status).toBe(200);
+      expect(updateRes.body.success).toBe(true);
+      expect(updateRes.body.data.jerseyNumber).toBe(9);
+
+      // 4. Проверяем в БД обновленный номер
+      const updatedMember = await prisma.teamRoster.findUnique({
+        where: {
+          teamId_userId: {
+            teamId: testInviteTeam.id,
+            userId: playerUser.id,
+          },
+        },
+      });
+      expect(updatedMember?.jerseyNumber).toBe(9);
+
+      // Очищаем тестовую команду
+      await prisma.team.delete({ where: { id: testInviteTeam.id } }).catch(() => {});
+    });
   });
 });

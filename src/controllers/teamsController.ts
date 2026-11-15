@@ -395,4 +395,118 @@ export class TeamsController {
       return res.status(500).json({ success: false, message: 'Ошибка при удалении игрока' });
     }
   }
+
+  /**
+   * Обновление данных участника ростера (номер футболки, фото лица, амплуа)
+   */
+  public static async updateRosterMember(req: AuthenticatedRequest, res: Response) {
+    try {
+      const currentUserId = req.user?.id;
+      if (!currentUserId) {
+        return res.status(401).json({ success: false, message: 'Необходима авторизация' });
+      }
+
+      const { id: teamId, userId: targetUserId } = req.params;
+      const { jerseyNumber, role, facePhotoData, facePhoto } = req.body;
+      const photoToValidate = facePhotoData || facePhoto;
+
+      const team = await prisma.team.findUnique({
+        where: { id: teamId },
+        include: {
+          applications: {
+            where: {
+              tournament: {
+                status: { in: ['SEEDED', 'IN_PROGRESS'] },
+              },
+            },
+          },
+        },
+      });
+
+      if (!team) {
+        return res.status(404).json({ success: false, message: 'Команда не найдена' });
+      }
+
+      // Если турнир уже стартовал, состав заморожен
+      if (team.applications.length > 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Нельзя изменять состав команды: команда участвует в активном турнире со сформированной сеткой',
+        });
+      }
+
+      const rosterMember = await prisma.teamRoster.findUnique({
+        where: {
+          teamId_userId: {
+            teamId,
+            userId: targetUserId,
+          },
+        },
+      });
+
+      if (!rosterMember) {
+        return res.status(404).json({ success: false, message: 'Игрок не найден в составе команды' });
+      }
+
+      // Обновлять данные может капитан команды или сам игрок
+      const isCaptain = team.captainId === currentUserId;
+      const isSelf = targetUserId === currentUserId;
+
+      if (!isCaptain && !isSelf) {
+        return res.status(403).json({ success: false, message: 'Недостаточно прав для редактирования игрока' });
+      }
+
+      const updateData: any = {};
+
+      if (jerseyNumber !== undefined) {
+        const num = Number(jerseyNumber);
+        if (isNaN(num) || num < 1 || num > 99) {
+          return res.status(400).json({ success: false, message: 'Игровой номер должен быть от 1 до 99' });
+        }
+        updateData.jerseyNumber = num;
+      }
+
+      if (role !== undefined) {
+        if (['PLAYER', 'GOALKEEPER', 'CAPTAIN'].includes(role)) {
+          if (role === 'CAPTAIN' && !isCaptain) {
+            return res.status(403).json({ success: false, message: 'Только капитан может передать капитанскую повязку' });
+          }
+          updateData.role = role;
+        }
+      }
+
+      if (photoToValidate !== undefined && photoToValidate !== '') {
+        const photoResult = validateAndSanitizeFacePhoto(photoToValidate);
+        if (!photoResult.isValid) {
+          return res.status(400).json({ success: false, message: photoResult.error });
+        }
+        updateData.facePhotoData = photoResult.sanitized;
+        updateData.verificationStatus = 'PENDING';
+      }
+
+      const updated = await prisma.teamRoster.update({
+        where: {
+          teamId_userId: {
+            teamId,
+            userId: targetUserId,
+          },
+        },
+        data: updateData,
+        include: {
+          user: {
+            select: { id: true, full_name: true, phone_number: true, avatar_url: true },
+          },
+        },
+      });
+
+      return res.json({
+        success: true,
+        message: 'Данные игрока успешно обновлены',
+        data: updated,
+      });
+    } catch (err: any) {
+      console.error('[TeamsController.updateRosterMember] Error:', err);
+      return res.status(500).json({ success: false, message: 'Ошибка при обновлении данных игрока' });
+    }
+  }
 }

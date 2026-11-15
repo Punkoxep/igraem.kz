@@ -23,7 +23,7 @@ import { BannedUserScreen } from './components/BannedUserScreen';
 import { ResetPasswordScreen } from './components/ResetPasswordScreen';
 import { BookingBlockedModal } from './components/BookingBlockedModal';
 
-import { CityName, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, InAppNotification } from './types';
+import { CityName, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, InAppNotification, Tournament } from './types';
 import { INITIAL_VENUES } from './data/venuesData';
 import { Language } from './i18n/translations';
 import { api, UserProfile, SportEvent } from './services/api';
@@ -214,7 +214,10 @@ export const App: React.FC = () => {
   const [isCreateLobbyModalOpen, setIsCreateLobbyModalOpen] = useState(false);
   const [createLobbyVenue, setCreateLobbyVenue] = useState<Venue | null>(null);
   const [customPickedPoint, setCustomPickedPoint] = useState<{ lat: number; lng: number; address?: string } | null>(null);
+  const [tournamentPickedPoint, setTournamentPickedPoint] = useState<{ lat: number; lng: number; address?: string } | null>(null);
   const [isPickingMapPoint, setIsPickingMapPoint] = useState(false);
+  const [pickingTarget, setPickingTarget] = useState<'LOBBY' | 'TOURNAMENT'>('LOBBY');
+  const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [createLobbyKey, setCreateLobbyKey] = useState(0);
 
   const resetCreateLobbyForm = useCallback(() => {
@@ -223,6 +226,21 @@ export const App: React.FC = () => {
     setIsPickingMapPoint(false);
     setCreateLobbyKey((prev) => prev + 1);
   }, []);
+
+  const fetchTournaments = useCallback(async () => {
+    try {
+      const res = await api.getTournaments();
+      if (res.success && res.data) {
+        setTournaments(res.data);
+      }
+    } catch (err) {
+      console.error('[App.fetchTournaments]', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchTournaments();
+  }, [fetchTournaments]);
 
   const [urlInviteCodeModal, setUrlInviteCodeModal] = useState<string | null>(null);
   const [myLobbies, setMyLobbies] = useState<PickupLobby[]>([]);
@@ -1414,6 +1432,11 @@ export const App: React.FC = () => {
               onUpdateUserCoords={setUserCoords}
               tournamentVenueIds={tournamentVenueIds}
               lobbies={lobbies}
+              tournaments={tournaments}
+              onSelectTournament={(tourn) => {
+                setSelectedTournamentUrlId(tourn.id);
+                setIsTournamentsModalOpen(true);
+              }}
               selectedSport={selectedSport}
               targetCenter={mapTargetCenter}
               onSelectLobby={(l) => {
@@ -1422,10 +1445,21 @@ export const App: React.FC = () => {
               }}
               isPickingMapPoint={isPickingMapPoint}
               onMapPointPicked={(coords) => {
-                setCustomPickedPoint(coords);
-                setIsPickingMapPoint(false);
+                if (pickingTarget === 'TOURNAMENT') {
+                  setTournamentPickedPoint(coords);
+                  setIsPickingMapPoint(false);
+                  setIsTournamentsModalOpen(true);
+                } else {
+                  setCustomPickedPoint(coords);
+                  setIsPickingMapPoint(false);
+                }
               }}
-              onCancelPickMapPoint={() => setIsPickingMapPoint(false)}
+              onCancelPickMapPoint={() => {
+                setIsPickingMapPoint(false);
+                if (pickingTarget === 'TOURNAMENT') {
+                  setIsTournamentsModalOpen(true);
+                }
+              }}
             />
 
             {/* Floating button: Собрать игру / найти команду - скрываем в режиме выбора точки на карте */}
@@ -1598,7 +1632,7 @@ export const App: React.FC = () => {
       <CreateLobbyModal
         key={createLobbyKey}
         isOpen={isCreateLobbyModalOpen}
-        isPickingOnMap={isPickingMapPoint}
+        isPickingOnMap={isPickingMapPoint && pickingTarget === 'LOBBY'}
         onClose={() => {
           setIsCreateLobbyModalOpen(false);
           resetCreateLobbyForm();
@@ -1608,6 +1642,7 @@ export const App: React.FC = () => {
         defaultDateStr={selectedDateStr}
         customPoint={customPickedPoint}
         onPickOnMap={() => {
+          setPickingTarget('LOBBY');
           setIsPickingMapPoint(true);
         }}
         onSuccess={async (newLob) => {
@@ -1747,10 +1782,21 @@ export const App: React.FC = () => {
       {isTournamentsModalOpen && (
         <TournamentsModal
           isOpen={isTournamentsModalOpen}
+          isPickingOnMap={isPickingMapPoint && pickingTarget === 'TOURNAMENT'}
+          customPoint={tournamentPickedPoint}
+          onPickOnMap={() => {
+            setPickingTarget('TOURNAMENT');
+            setIsPickingMapPoint(true);
+            setActiveTab('map');
+          }}
+          onTournamentCreated={() => {
+            fetchTournaments();
+          }}
           onClose={() => {
             setIsTournamentsModalOpen(false);
             setSelectedTournamentUrlId(null);
             setSelectedTeamUrlId(null);
+            setTournamentPickedPoint(null);
             if (typeof window !== 'undefined' && window.location.pathname.startsWith('/tournaments')) {
               window.history.replaceState({}, '', '/');
             }

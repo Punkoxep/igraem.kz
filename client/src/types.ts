@@ -309,6 +309,18 @@ export interface TournamentMatch {
   updatedAt: string;
 }
 
+export interface TournamentGround {
+  id: string;
+  name?: string;
+  title?: string;
+  address: string;
+  latitude?: number;
+  longitude?: number;
+  lat?: number;
+  lng?: number;
+  type?: string;
+}
+
 export interface Tournament {
   id: string;
   title: string;
@@ -330,6 +342,11 @@ export interface Tournament {
     avatar_url?: string;
   };
   groundIds: string[];
+  customAddress?: string | null;
+  customLat?: number | null;
+  customLng?: number | null;
+  startTime?: string | null;
+  grounds?: TournamentGround[];
   applications?: TournamentApplication[];
   matches?: TournamentMatch[];
   standings?: any[];

@@ -35,6 +35,11 @@ export class TournamentsController {
         startDate,
         endDate,
         groundIds,
+        groundId,
+        customAddress,
+        customLat,
+        customLng,
+        startTime,
       } = req.body;
 
       const titleValidation = sanitizeAndValidateInput(title, {
@@ -81,7 +86,33 @@ export class TournamentsController {
         ? rulesText.trim()
         : getDefaultRulesForSport(normalizedSport);
 
-      const parsedGroundIds = Array.isArray(groundIds) ? groundIds : [];
+      const parsedGroundIds = Array.isArray(groundIds)
+        ? groundIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
+        : (groundId && typeof groundId === 'string' && groundId.trim().length > 0 ? [groundId.trim()] : []);
+      const hasGrounds = parsedGroundIds.length > 0;
+      const parsedLat = customLat !== undefined && customLat !== null && customLat !== '' ? Number(customLat) : null;
+      const parsedLng = customLng !== undefined && customLng !== null && customLng !== '' ? Number(customLng) : null;
+      const hasCustomLocation = parsedLat !== null && !isNaN(parsedLat) && parsedLng !== null && !isNaN(parsedLng);
+
+      if (!hasGrounds && !hasCustomLocation) {
+        return res.status(400).json({
+          success: false,
+          message: 'Необходимо выбрать хотя бы одну стационарную площадку или указать точку на карте',
+        });
+      }
+
+      let sanitizedAddress: string | null = null;
+      if (customAddress && typeof customAddress === 'string' && customAddress.trim().length > 0) {
+        const addressValidation = sanitizeAndValidateInput(customAddress, {
+          fieldName: 'Адрес турнира',
+          maxLength: 200,
+        });
+        sanitizedAddress = addressValidation.sanitized || null;
+      }
+
+      const parsedStartTime = (startTime && typeof startTime === 'string' && startTime.trim().length > 0)
+        ? startTime.trim()
+        : '10:00';
 
       const tournament = await prisma.tournament.create({
         data: {
@@ -97,6 +128,10 @@ export class TournamentsController {
           endDate: parsedEnd,
           organizerId: userId,
           groundIds: parsedGroundIds as any,
+          customAddress: sanitizedAddress,
+          customLat: hasCustomLocation ? parsedLat : null,
+          customLng: hasCustomLocation ? parsedLng : null,
+          startTime: parsedStartTime,
           status: 'REGISTRATION',
         },
       });
@@ -144,7 +179,31 @@ export class TournamentsController {
         orderBy: { startDate: 'desc' },
       });
 
-      return res.json({ success: true, data: tournaments });
+      const allGroundIds: string[] = [];
+      for (const t of tournaments) {
+        if (Array.isArray(t.groundIds)) {
+          allGroundIds.push(...(t.groundIds as string[]));
+        }
+      }
+      const uniqueGroundIds = Array.from(new Set(allGroundIds)).filter(Boolean);
+      const grounds = uniqueGroundIds.length > 0
+        ? await prisma.ground.findMany({
+            where: { id: { in: uniqueGroundIds } },
+            select: { id: true, name: true, address: true, latitude: true, longitude: true, type: true },
+          })
+        : [];
+      const groundMap = new Map(grounds.map((g) => [g.id, g]));
+
+      const enrichedTournaments = tournaments.map((t) => {
+        const tGroundIds: string[] = Array.isArray(t.groundIds) ? (t.groundIds as string[]) : [];
+        const tGrounds = tGroundIds.map((id) => groundMap.get(id)).filter(Boolean);
+        return {
+          ...t,
+          grounds: tGrounds,
+        };
+      });
+
+      return res.json({ success: true, data: enrichedTournaments });
     } catch (err: any) {
       console.error('[TournamentsController.getTournaments] Error:', err);
       return res.status(500).json({ success: false, message: 'Ошибка при получении списка турниров' });
@@ -206,10 +265,19 @@ export class TournamentsController {
         standings = await BracketService.getRoundRobinStandings(tournament.id);
       }
 
+      let tournamentGrounds: any[] = [];
+      if (Array.isArray(tournament.groundIds) && tournament.groundIds.length > 0) {
+        tournamentGrounds = await prisma.ground.findMany({
+          where: { id: { in: tournament.groundIds as string[] } },
+          select: { id: true, name: true, address: true, latitude: true, longitude: true, type: true },
+        });
+      }
+
       return res.json({
         success: true,
         data: {
           ...tournament,
+          grounds: tournamentGrounds,
           standings,
         },
       });

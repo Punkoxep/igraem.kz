@@ -7,6 +7,7 @@ interface BracketViewerProps {
   matches: TournamentMatch[];
   onOpenMatch: (match: TournamentMatch) => void;
   canManageMatches?: boolean;
+  tournamentLocation?: string;
 }
 
 const STAGE_NAMES: Record<string, string> = {
@@ -22,6 +23,7 @@ export const BracketViewer: React.FC<BracketViewerProps> = ({
   matches,
   onOpenMatch,
   canManageMatches,
+  tournamentLocation,
 }) => {
   if (!matches || matches.length === 0) {
     return (
@@ -109,10 +111,10 @@ export const BracketViewer: React.FC<BracketViewerProps> = ({
                         {isCompleted && (
                           <span className="text-[#00B050] font-bold">Завершен</span>
                         )}
-                        {!isLive && !isCompleted && match.ground && (
+                        {!isLive && !isCompleted && (
                           <span className="flex items-center gap-0.5 truncate max-w-[120px]">
-                            <MapPin className="w-3 h-3 text-slate-400" />
-                            {match.ground.name}
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{match.ground?.name || tournamentLocation || 'Локация матча'}</span>
                           </span>
                         )}
                       </div>

@@ -413,6 +413,10 @@ model Tournament {
   organizerId          String                  @map("organizer_id")
   organizer            User                    @relation("OrganizedTournaments", fields: [organizerId], references: [id], onDelete: Cascade)
   groundIds            Json                    @default("[]") @map("ground_ids")
+  customAddress        String?                 @map("custom_address")
+  customLat            Float?                  @map("custom_lat")
+  customLng            Float?                  @map("custom_lng")
+  startTime            String?                 @default("10:00") @map("start_time")
   createdAt            DateTime                @default(now()) @map("created_at")
   updatedAt            DateTime                @updatedAt @map("updated_at")
 

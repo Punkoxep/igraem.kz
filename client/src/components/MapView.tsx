@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
 import { Navigation, Loader2, MapPin, X, Check } from 'lucide-react';
-import { CityName, Venue, Booking, PickupLobby, SportType } from '../types';
+import { CityName, Venue, Booking, PickupLobby, SportType, Tournament } from '../types';
 import { CITIES_CONFIG } from '../data/venuesData';
 import { formatDateDDMMYYYY } from '../utils/date';
 import { resolveFullLocationAddress, formatGeocodedAddress } from '../utils/geo';
@@ -25,6 +25,8 @@ interface MapViewProps {
   isPickingMapPoint?: boolean;
   onMapPointPicked?: (coords: { lat: number; lng: number; address?: string }) => void;
   onCancelPickMapPoint?: () => void;
+  tournaments?: Tournament[];
+  onSelectTournament?: (tournament: Tournament) => void;
 }
 
 export const MapView: React.FC<MapViewProps> = ({
@@ -45,11 +47,14 @@ export const MapView: React.FC<MapViewProps> = ({
   isPickingMapPoint,
   onMapPointPicked,
   onCancelPickMapPoint,
+  tournaments,
+  onSelectTournament,
 }) => {
   const mapRef = useRef<L.Map | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef<{ [key: string]: L.Marker }>({});
   const lobbyMarkersRef = useRef<{ [key: string]: L.Marker }>({});
+  const tournamentMarkersRef = useRef<{ [key: string]: L.Marker }>({});
   const userMarkerRef = useRef<L.Marker | null>(null);
   const pickedPointMarkerRef = useRef<L.Marker | null>(null);
   const [pendingPickedPoint, setPendingPickedPoint] = useState<{
@@ -422,6 +427,7 @@ export const MapView: React.FC<MapViewProps> = ({
       }).addTo(map);
 
       marker.on('click', (e) => {
+        if (isPickingMapPoint) return;
         L.DomEvent.stopPropagation(e);
         onSelectVenue(venue);
       });
@@ -512,13 +518,135 @@ export const MapView: React.FC<MapViewProps> = ({
       }).addTo(map);
 
       marker.on('click', (e) => {
+        if (isPickingMapPoint) return;
         L.DomEvent.stopPropagation(e);
         if (onSelectLobby) onSelectLobby(lobby);
       });
 
       lobbyMarkersRef.current[lobby.id] = marker;
     });
-  }, [venues, selectedVenue, onSelectVenue, tournamentVenueIds, lobbies, onSelectLobby, selectedSport]);
+  }, [venues, selectedVenue, onSelectVenue, tournamentVenueIds, lobbies, onSelectLobby, selectedSport, isPickingMapPoint]);
+
+  // Render Tournament pins on map (gold/amber badge with trophy 🏆 and sport emoji)
+  useEffect(() => {
+    if (!mapRef.current) return;
+    const map = mapRef.current;
+
+    // Clean up previous tournament markers
+    Object.values(tournamentMarkersRef.current).forEach((marker) => marker.remove());
+    tournamentMarkersRef.current = {};
+
+    if (!tournaments || tournaments.length === 0) return;
+
+    // Active tournaments: REGISTRATION, SEEDED, IN_PROGRESS
+    const activeTournaments = tournaments.filter(
+      (t) => t.status === 'REGISTRATION' || t.status === 'SEEDED' || t.status === 'IN_PROGRESS'
+    );
+
+    activeTournaments.forEach((tournament) => {
+      // Filter by selectedSport if not 'all'
+      if (selectedSport && selectedSport !== 'all') {
+        const tSport = (tournament.sportType || '').toLowerCase();
+        const sSport = selectedSport.toLowerCase();
+        if (tSport !== sSport && !tSport.includes(sSport) && !sSport.includes(tSport)) {
+          return;
+        }
+      }
+
+      // Determine lat / lng
+      let lat: number | null = tournament.customLat ?? null;
+      let lng: number | null = tournament.customLng ?? null;
+
+      if ((!lat || !lng) && tournament.grounds && tournament.grounds.length > 0) {
+        lat = tournament.grounds[0].latitude ?? tournament.grounds[0].lat ?? null;
+        lng = tournament.grounds[0].longitude ?? tournament.grounds[0].lng ?? null;
+      }
+
+      if ((!lat || !lng) && Array.isArray(tournament.groundIds) && tournament.groundIds.length > 0) {
+        const matchedVenue = venues.find((v) => tournament.groundIds.includes(v.id));
+        if (matchedVenue) {
+          lat = matchedVenue.lat;
+          lng = matchedVenue.lng;
+        }
+      }
+
+      if (!lat || !lng) return;
+
+      const sportEmoji = getSportIcon(tournament.sportType);
+
+      // Gold/amber pin with trophy
+      const tournamentPinHtml = `
+        <div class="custom-tournament-pin-hitbox" style="
+          width: 54px;
+          height: 54px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          pointer-events: auto !important;
+          touch-action: manipulation;
+        ">
+          <div class="custom-tournament-pin" style="
+            position: relative;
+            width: 40px;
+            height: 40px;
+            background: #FEF3C7;
+            border-radius: 50%;
+            border: 2.5px solid #D97706;
+            box-shadow: 0 0 0 3.5px rgba(217, 119, 6, 0.25), 0 4px 12px rgba(180, 83, 9, 0.35);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          ">
+            <span style="font-size: 19px; line-height: 1;">🏆</span>
+            <div style="
+              position: absolute;
+              bottom: -4px;
+              right: -6px;
+              background: #F59E0B;
+              color: white;
+              border: 1.5px solid #FFFFFF;
+              border-radius: 10px;
+              padding: 0.5px 3.5px;
+              font-size: 8px;
+              font-weight: 800;
+              line-height: 1.1;
+              box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+              white-space: nowrap;
+            ">
+              ${sportEmoji}
+            </div>
+          </div>
+        </div>
+      `;
+
+      const tournamentIcon = L.divIcon({
+        html: tournamentPinHtml,
+        className: 'custom-tournament-leaflet-icon',
+        iconSize: [54, 54],
+        iconAnchor: [27, 27],
+      });
+
+      const marker = L.marker([lat, lng], {
+        icon: tournamentIcon,
+        zIndexOffset: 1700,
+        interactive: true,
+      }).addTo(map);
+
+      marker.on('click', (e) => {
+        if (isPickingMapPoint) return;
+        L.DomEvent.stopPropagation(e);
+        if (onSelectTournament) onSelectTournament(tournament);
+      });
+
+      tournamentMarkersRef.current[tournament.id] = marker;
+    });
+
+    return () => {
+      Object.values(tournamentMarkersRef.current).forEach((marker) => marker.remove());
+      tournamentMarkersRef.current = {};
+    };
+  }, [tournaments, selectedSport, venues, onSelectTournament, isPickingMapPoint]);
 
   // Update user current GPS pin on map (completely non-interactive so taps pass through to venues underneath)
   useEffect(() => {

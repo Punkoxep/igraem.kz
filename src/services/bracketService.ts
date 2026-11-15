@@ -93,13 +93,19 @@ export class BracketService {
     const groundIds: string[] = Array.isArray(tournament.groundIds) ? (tournament.groundIds as string[]) : [];
     let defaultGroundId: string | null = groundIds.length > 0 ? groundIds[0] : null;
 
-    if (!defaultGroundId) {
+    if (!defaultGroundId && !tournament.customAddress) {
       const anyGround = await prisma.ground.findFirst({ select: { id: true } });
       defaultGroundId = anyGround?.id || null;
     }
 
     // Время начала матчей
     let currentMatchTime = new Date(tournament.startDate);
+    if (tournament.startTime && typeof tournament.startTime === 'string') {
+      const [hours, mins] = tournament.startTime.split(':').map(Number);
+      if (!isNaN(hours) && !isNaN(mins)) {
+        currentMatchTime.setHours(hours, mins, 0, 0);
+      }
+    }
     const matchDurationMinutes = tournament.matchDurationMinutes || 45;
 
     // 3. Генерация в зависимости от формата

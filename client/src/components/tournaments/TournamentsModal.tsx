@@ -25,6 +25,7 @@ import {
   Sparkles,
   Camera,
   Pencil,
+  Navigation,
 } from 'lucide-react';
 
 interface TournamentsModalProps {
@@ -36,6 +37,10 @@ interface TournamentsModalProps {
   onRequireAuth: () => void;
   initialTournamentId?: string | null;
   initialTeamId?: string | null;
+  isPickingOnMap?: boolean;
+  customPoint?: { lat: number; lng: number; address?: string } | null;
+  onPickOnMap?: () => void;
+  onTournamentCreated?: (tournament: Tournament) => void;
 }
 
 export const TournamentsModal: React.FC<TournamentsModalProps> = ({
@@ -47,6 +52,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
   onRequireAuth,
   initialTournamentId,
   initialTeamId,
+  isPickingOnMap = false,
+  customPoint,
+  onPickOnMap,
+  onTournamentCreated,
 }) => {
   if (!isOpen) return null;
 
@@ -98,9 +107,42 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
   const [newTournStartDate, setNewTournStartDate] = useState(
     new Date(Date.now() + 86400000).toISOString().split('T')[0]
   );
+  const [newTournStartTime, setNewTournStartTime] = useState('10:00');
+  const [tournLocationMode, setTournLocationMode] = useState<'VENUE' | 'CUSTOM'>('VENUE');
   const [newTournSelectedGrounds, setNewTournSelectedGrounds] = useState<string[]>(
     venues.length > 0 ? [venues[0].id] : []
   );
+  const [newTournCustomAddress, setNewTournCustomAddress] = useState('');
+  const [newTournLat, setNewTournLat] = useState<number | null>(null);
+  const [newTournLng, setNewTournLng] = useState<number | null>(null);
+
+  const resetCreateTournamentForm = () => {
+    setNewTournTitle('');
+    setNewTournSport('FOOTBALL');
+    setNewTournFormat('SINGLE_ELIMINATION');
+    setNewTournMaxTeams(8);
+    setNewTournMinPlayers(5);
+    setNewTournFee(0);
+    setNewTournStartDate(new Date(Date.now() + 86400000).toISOString().split('T')[0]);
+    setNewTournStartTime('10:00');
+    setTournLocationMode('VENUE');
+    setNewTournSelectedGrounds(venues.length > 0 ? [venues[0].id] : []);
+    setNewTournCustomAddress('');
+    setNewTournLat(null);
+    setNewTournLng(null);
+  };
+
+  useEffect(() => {
+    if (customPoint) {
+      setTournLocationMode('CUSTOM');
+      if (customPoint.address) {
+        setNewTournCustomAddress(customPoint.address);
+      }
+      setNewTournLat(customPoint.lat);
+      setNewTournLng(customPoint.lng);
+      setActiveTab('create_tournament');
+    }
+  }, [customPoint]);
 
   // Подача заявки команды
   const [applyModalOpen, setApplyModalOpen] = useState(false);
@@ -210,6 +252,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
     }
   };
 
+  const handlePickOnMap = () => {
+    if (onPickOnMap) {
+      onPickOnMap();
+    }
+  };
+
   const handleCreateTournamentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthenticated) {
@@ -220,20 +268,49 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
       setError('Введите название турнира');
       return;
     }
+
+    const payload: any = {
+      title: newTournTitle.trim(),
+      sportType: newTournSport,
+      format: newTournFormat,
+      maxTeams: newTournMaxTeams,
+      minPlayersPerTeam: newTournMinPlayers,
+      entryFee: newTournFee,
+      startDate: new Date(newTournStartDate).toISOString(),
+      startTime: newTournStartTime || '10:00',
+    };
+
+    if (tournLocationMode === 'VENUE') {
+      if (!newTournSelectedGrounds || newTournSelectedGrounds.length === 0) {
+        setError('Выберите хотя бы одну стационарную площадку');
+        return;
+      }
+      payload.groundIds = newTournSelectedGrounds;
+      payload.customAddress = null;
+      payload.customLat = null;
+      payload.customLng = null;
+    } else {
+      if (!newTournCustomAddress.trim()) {
+        setError('Укажите адрес или название стадиона');
+        return;
+      }
+      if (newTournLat === null || newTournLng === null) {
+        setError('Пожалуйста, выберите точку на карте (кнопка «На карте»)');
+        return;
+      }
+      payload.customAddress = newTournCustomAddress.trim();
+      payload.customLat = newTournLat;
+      payload.customLng = newTournLng;
+      payload.groundIds = [];
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const res = await api.createTournament({
-        title: newTournTitle.trim(),
-        sportType: newTournSport,
-        format: newTournFormat,
-        maxTeams: newTournMaxTeams,
-        minPlayersPerTeam: newTournMinPlayers,
-        entryFee: newTournFee,
-        startDate: new Date(newTournStartDate).toISOString(),
-        groundIds: newTournSelectedGrounds,
-      });
+      const res = await api.createTournament(payload);
       if (res.success && res.data) {
+        resetCreateTournamentForm();
+        if (onTournamentCreated) onTournamentCreated(res.data);
         await fetchTournaments();
         fetchTournamentDetail(res.data.id);
       } else {
@@ -306,7 +383,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
   const isOrganizer = selectedTournament && currentUserId && selectedTournament.organizerId === currentUserId;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
+    <div
+      data-testid="tournaments-modal"
+      className={`fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fade-in ${
+        isPickingOnMap ? 'hidden pointer-events-none' : ''
+      }`}
+    >
       <div className="relative w-[95vw] max-w-2xl max-h-[92dvh] bg-white rounded-3xl shadow-2xl border border-slate-100 flex flex-col overflow-hidden my-auto">
         {/* Header */}
         <div className="shrink-0 px-4 py-3.5 border-b border-slate-100 flex items-center justify-between bg-white">
@@ -471,15 +553,24 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                         </span>
                       </div>
 
-                      <h4 className="text-sm font-bold text-slate-900 truncate leading-tight">{t.title}</h4>
+                      <h4 className="text-sm font-bold text-slate-900 leading-tight">{t.title}</h4>
 
-                      <div className="text-[11px] text-slate-500 space-y-0.5">
+                      <div className="text-[11px] text-slate-500 space-y-1">
                         <div className="flex items-center gap-1">
-                          <Calendar className="w-3 h-3 text-slate-400" />
-                          <span>{new Date(t.startDate).toLocaleDateString()}</span>
+                          <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                          <span>{new Date(t.startDate).toLocaleDateString()} {t.startTime ? `в ${t.startTime}` : ''}</span>
+                        </div>
+                        <div className="flex items-start gap-1 text-slate-600">
+                          <MapPin className="w-3 h-3 text-[#00B050] shrink-0 mt-0.5" />
+                          <span className="leading-snug break-words">
+                            {t.customAddress ||
+                              (t.grounds && t.grounds.length > 0
+                                ? t.grounds.map((g) => `${g.name || g.title || 'Корт'} (${g.address})`).join(', ')
+                                : (venues.filter((v) => t.groundIds?.includes(v.id)).map((v) => `${v.title} (${v.address})`).join(', ') || 'Локация уточняется'))}
+                          </span>
                         </div>
                         <div className="flex items-center gap-1">
-                          <Users className="w-3 h-3 text-slate-400" />
+                          <Users className="w-3 h-3 text-slate-400 shrink-0" />
                           <span>
                             {t._count?.applications || 0} / {t.maxTeams} команд
                           </span>
@@ -648,14 +739,131 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Дата старта турнира</label>
-                <input
-                  type="date"
-                  value={newTournStartDate}
-                  onChange={(e) => setNewTournStartDate(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 outline-hidden"
-                />
+              {/* Блок «Место проведения турнира *» */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">Место проведения турнира *</label>
+
+                {/* Переключатель из двух кнопок */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTournLocationMode('VENUE')}
+                    className={`py-1.5 px-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      tournLocationMode === 'VENUE'
+                        ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050]'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    <span>📍 Стационарный корт</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTournLocationMode('CUSTOM')}
+                    className={`py-1.5 px-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      tournLocationMode === 'CUSTOM'
+                        ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050]'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Navigation className="w-3.5 h-3.5" />
+                    <span>🗺️ Своя локация / На карте</span>
+                  </button>
+                </div>
+
+                {tournLocationMode === 'VENUE' ? (
+                  <div className="space-y-1.5">
+                    {/* Список стационарных площадок города */}
+                    <div className="max-h-36 overflow-y-auto space-y-1 bg-slate-50 border border-slate-200 rounded-xl p-1.5">
+                      {venues.map((v) => {
+                        const isChecked = newTournSelectedGrounds.includes(v.id);
+                        return (
+                          <label
+                            key={v.id}
+                            className={`flex items-start gap-2 p-2 rounded-lg cursor-pointer transition-colors ${
+                              isChecked ? 'bg-[#E8F8F0] text-slate-900' : 'hover:bg-white text-slate-700'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => {
+                                if (isChecked) {
+                                  if (newTournSelectedGrounds.length > 1) {
+                                    setNewTournSelectedGrounds(newTournSelectedGrounds.filter((id) => id !== v.id));
+                                  }
+                                } else {
+                                  setNewTournSelectedGrounds([...newTournSelectedGrounds, v.id]);
+                                }
+                              }}
+                              className="mt-0.5 rounded text-[#00B050] focus:ring-[#00B050]"
+                            />
+                            <div className="min-w-0 flex-1 leading-snug">
+                              <div className="text-xs font-bold truncate">{v.title}</div>
+                              <div className="text-[10px] text-slate-500 break-words">{v.address}</div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      💡 Выберите 1 или несколько кортов города для проведения матчей турнира
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Адрес / Стадион (например: Проспект Металлургов, 25/3 (Стадион Строитель))"
+                        value={newTournCustomAddress}
+                        onChange={(e) => setNewTournCustomAddress(e.target.value)}
+                        className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#00B050] outline-hidden transition-all"
+                      />
+                      <button
+                        type="button"
+                        data-testid="pick-tournament-location-btn"
+                        onClick={handlePickOnMap}
+                        className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                        title="Выбрать точку на карте"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-[#00B050]" />
+                        <span>📍 На карте</span>
+                      </button>
+                    </div>
+                    {newTournLat && newTournLng ? (
+                      <p className="text-[11px] text-[#00B050] flex items-center gap-1 font-medium break-words">
+                        ✓ Выбрана точка: {newTournCustomAddress || `${newTournLat.toFixed(5)}, ${newTournLng.toFixed(5)}`}
+                      </p>
+                    ) : (
+                      <p className="text-[10px] text-slate-400">
+                        Нажмите кнопку «На карте», чтобы указать точные координаты стадиона или дворовой коробки
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Дата старта турнира и время начала */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Дата старта турнира</label>
+                  <input
+                    type="date"
+                    value={newTournStartDate}
+                    onChange={(e) => setNewTournStartDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Время первых матчей</label>
+                  <input
+                    type="time"
+                    value={newTournStartTime}
+                    onChange={(e) => setNewTournStartTime(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 outline-hidden"
+                  />
+                </div>
               </div>
 
               <button
@@ -756,6 +964,58 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 </div>
               </div>
 
+              {/* Tournament Meta Banner with Full Location */}
+              <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-base font-extrabold text-slate-900 leading-tight">
+                    {selectedTournament.title}
+                  </h3>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 shrink-0">
+                    {selectedTournament.status === 'REGISTRATION'
+                      ? 'Идет регистрация'
+                      : selectedTournament.status === 'SEEDED'
+                      ? 'Сетка сформирована'
+                      : selectedTournament.status === 'IN_PROGRESS'
+                      ? 'В процессе'
+                      : 'Завершен'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 pt-1 border-t border-slate-100">
+                  <div className="flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>
+                      {new Date(selectedTournament.startDate).toLocaleDateString()}{' '}
+                      {selectedTournament.startTime ? `в ${selectedTournament.startTime}` : ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>
+                      {selectedTournament._count?.applications || selectedTournament.applications?.length || 0} /{' '}
+                      {selectedTournament.maxTeams} команд
+                    </span>
+                  </div>
+                </div>
+
+                {/* Full Location with no truncation */}
+                <div className="flex items-start gap-1.5 text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                  <MapPin className="w-4 h-4 text-[#00B050] shrink-0 mt-0.5" />
+                  <div className="leading-snug break-words">
+                    <span className="font-semibold text-slate-800">Место проведения: </span>
+                    <span>
+                      {selectedTournament.customAddress ||
+                        (selectedTournament.grounds && selectedTournament.grounds.length > 0
+                          ? selectedTournament.grounds.map((g) => `${g.name || g.title || 'Корт'} (${g.address})`).join(', ')
+                          : venues
+                              .filter((v) => selectedTournament.groundIds?.includes(v.id))
+                              .map((v) => `${v.title} (${v.address})`)
+                              .join(', ') || 'Локация уточняется')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               {/* Sub-tabs inside tournament */}
               <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold text-slate-600">
                 <button
@@ -804,6 +1064,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   matches={selectedTournament.matches || []}
                   onOpenMatch={(match) => setActiveMatchForReferee(match)}
                   canManageMatches={Boolean(isOrganizer)}
+                  tournamentLocation={
+                    selectedTournament.customAddress ||
+                    (selectedTournament.grounds && selectedTournament.grounds[0] ? (selectedTournament.grounds[0].name || selectedTournament.grounds[0].title || 'Корт') : undefined)
+                  }
                 />
               )}
 

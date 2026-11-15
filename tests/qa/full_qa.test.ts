@@ -129,6 +129,14 @@ async function cleanupTestData() {
       },
     });
 
+    // 0. Турниры и команды
+    await prisma.tournament.deleteMany({
+      where: { organizerId: { in: userIds } },
+    });
+    await prisma.team.deleteMany({
+      where: { captainId: { in: userIds } },
+    });
+
     // 1. Сообщения чатов сборов
     await prisma.lobbyMessage.deleteMany({
       where: {
@@ -1933,5 +1941,110 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       // Очищаем тестовую команду
       await prisma.team.delete({ where: { id: testInviteTeam.id } }).catch(() => {});
     });
+
+    it('T9: Создание турнира: выбор точки на карте, сохранение названия, отображение адреса и маркер 🏆 на карте', async () => {
+      const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
+      try {
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, captainToken);
+
+        await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(500);
+
+        // 1. Открываем модальное окно «Турниры»
+        const tournBtn = page.locator('button[title="Турниры и Команды"]').first();
+        await tournBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await tournBtn.click();
+        await page.waitForTimeout(500);
+
+        // Переходим во вкладку «Создать турнир»
+        const createTournTabBtn = page.locator('button:has-text("Создать турнир")').first();
+        await createTournTabBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await createTournTabBtn.click();
+        await page.waitForTimeout(500);
+
+        // Вводим название турнира
+        const tournTitle = 'QA Кубок Стадиона ' + Date.now();
+        const titleInput = page.locator('input[placeholder*="Кубок Металлургов"]').first();
+        await titleInput.waitFor({ state: 'visible', timeout: 5000 });
+        await titleInput.fill(tournTitle);
+
+        // Переключаем на «🗺️ Своя локация / На карте»
+        const customLocBtn = page.locator('button:has-text("Своя локация / На карте")').first();
+        await customLocBtn.waitFor({ state: 'visible', timeout: 5000 });
+        await customLocBtn.click();
+
+        // Проверяем, что введенное название не сбросилось
+        expect(await titleInput.inputValue()).toBe(tournTitle);
+
+        // Нажимаем кнопку «📍 На карте»
+        const onMapBtn = page.locator('[data-testid="pick-tournament-location-btn"], button[title="Выбрать точку на карте"]').first();
+        await onMapBtn.waitFor({ state: 'visible', timeout: 5000 });
+        await onMapBtn.click();
+        await page.waitForTimeout(500);
+
+        // Модальное окно скрыто в режиме выбора точки на карте
+        const modalContainer = page.locator('[data-testid="tournaments-modal"]').first();
+        const isHidden = await modalContainer.evaluate((el) => {
+          return el.classList.contains('hidden') || el.classList.contains('pointer-events-none');
+        });
+        expect(isHidden).toBe(true);
+
+        // На главной карте кликаем для выбора точки
+        const mapContainer = page.locator('#map, .leaflet-container').first();
+        await mapContainer.waitFor({ state: 'visible', timeout: 8000 });
+        await mapContainer.click({ position: { x: 300, y: 300 } });
+        await page.waitForTimeout(500);
+
+        // Подтверждаем выбранную точку (зеленая кнопка)
+        const confirmBtn = page.locator('button:has-text("Подтвердить эту точку")').first();
+        await confirmBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await confirmBtn.click();
+        await page.waitForTimeout(500);
+
+        // Окно создания турнира открылось обратно с сохраненным названием и заполненным адресом
+        await titleInput.waitFor({ state: 'visible', timeout: 8000 });
+        expect(await titleInput.inputValue()).toBe(tournTitle);
+
+        // Проверяем наличие подписи выбранной точки
+        const chosenPointText = page.locator('text=✓ Выбрана точка').first();
+        expect(await chosenPointText.isVisible()).toBe(true);
+
+        // 2. Отправляем форму создания турнира
+        const submitBtn = page.locator('button[type="submit"]:has-text("Создать турнир")').first();
+        await submitBtn.waitFor({ state: 'visible', timeout: 5000 });
+        await submitBtn.click();
+        await page.waitForTimeout(1000);
+
+        // После создания турнир открывается в детальном виде: проверяем отображение адреса
+        const detailLocation = page.locator('text=Место проведения:').first();
+        await detailLocation.waitFor({ state: 'visible', timeout: 8000 });
+        expect(await detailLocation.isVisible()).toBe(true);
+
+        // Возвращаемся во вкладку всех турниров
+        const allTournsBtn = page.locator('button:has-text("← Все турниры")').first();
+        await allTournsBtn.waitFor({ state: 'visible', timeout: 5000 });
+        await allTournsBtn.click();
+        await page.waitForTimeout(500);
+
+        // В карточке созданного турнира отображается полный адрес
+        const tournCard = page.locator(`text=${tournTitle}`).first();
+        await tournCard.waitFor({ state: 'visible', timeout: 8000 });
+        expect(await tournCard.isVisible()).toBe(true);
+
+        // Закрываем модальное окно турниров
+        const closeBtn = page.locator('button[aria-label="Закрыть"], button[title="Закрыть"]').first();
+        if (await closeBtn.isVisible()) await closeBtn.click();
+        await page.waitForTimeout(500);
+
+        // 3. Проверяем наличие маркера турнира 🏆 на главной карте
+        const tournPin = page.locator('.custom-tournament-pin, .custom-tournament-pin-hitbox').first();
+        await tournPin.waitFor({ state: 'visible', timeout: 8000 });
+        expect(await tournPin.isVisible()).toBe(true);
+      } finally {
+        await b.close();
+      }
+    }, 45000);
   });
 });

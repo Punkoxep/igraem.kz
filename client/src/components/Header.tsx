@@ -11,11 +11,12 @@ interface HeaderProps {
   onSelectCity: (city: CityName) => void;
   currentLang: Language;
   onOpenLobby?: (lobbyId: string) => void;
+  onOpenTournaments?: () => void;
 }
 
 const CITIES: CityName[] = ['Темиртау', 'Караганды', 'Астана', 'Алматы'];
 
-export const Header: React.FC<HeaderProps> = ({ currentCity, onSelectCity, currentLang, onOpenLobby }) => {
+export const Header: React.FC<HeaderProps> = ({ currentCity, onSelectCity, currentLang, onOpenLobby, onOpenTournaments }) => {
   const [isOpen, setIsOpen] = useState(false);
   const t = translations[currentLang];
 
@@ -24,8 +25,20 @@ export const Header: React.FC<HeaderProps> = ({ currentCity, onSelectCity, curre
       {/* Brand Logo with Green Map Pin and Play Triangle */}
       <Logo size="md" />
 
-      {/* Actions: Notifications + City Selector */}
+      {/* Actions: Tournaments + Notifications + City Selector */}
       <div className="flex items-center gap-2">
+        {onOpenTournaments && (
+          <button
+            type="button"
+            onClick={onOpenTournaments}
+            className="flex items-center gap-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/90 px-3 py-2 rounded-2xl text-xs font-bold transition-all shadow-xs active:scale-98 cursor-pointer"
+            title="Турниры и Команды"
+          >
+            <span className="text-sm leading-none">🏆</span>
+            <span className="hidden sm:inline">Турниры</span>
+          </button>
+        )}
+
         <NotificationBell onOpenLobby={onOpenLobby} />
 
         {/* City Selector Pill Button - rounded-2xl matching date/time filter button */}

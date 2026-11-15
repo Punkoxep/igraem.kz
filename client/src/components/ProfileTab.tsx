@@ -63,6 +63,8 @@ interface ProfileTabProps {
   bookings?: any[];
   /** Список спортивных площадок для выбора корта при экстренном открытии */
   venues?: Venue[];
+  /** Обработчик открытия модалки Турниров и Команд */
+  onOpenTournaments?: () => void;
 }
 
 /**
@@ -87,6 +89,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   onProfileUpdated,
   bookings = [],
   venues = [],
+  onOpenTournaments,
 }) => {
   const t = translations[currentLang];
 
@@ -597,6 +600,32 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
             <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
           </div>
         </div>
+      </div>
+
+      {/* BLOCK: Турнирный движок (Команды и Турниры) */}
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Trophy className="w-4 h-4 text-amber-500 stroke-[2.2]" />
+            <span className="text-sm font-bold text-slate-900">
+              🏆 Турниры и Команды
+            </span>
+          </div>
+          <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+            Engine
+          </span>
+        </div>
+        <p className="text-xs text-slate-500 font-medium leading-relaxed">
+          Создавайте команды с собственным гербом, подавайте заявки на турниры с верификацией лиц, следите за турнирными сетками и результатами LIVE.
+        </p>
+        <button
+          type="button"
+          onClick={onOpenTournaments}
+          className="w-full bg-amber-500 hover:bg-amber-600 active:scale-[0.99] text-white font-bold py-3 rounded-xl text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+        >
+          <Trophy className="w-4 h-4" />
+          <span>Перейти к турнирам и командам</span>
+        </button>
       </div>
 
       {/* BLOCK 5: Привилегированный доступ (RBAC: Школа, Администратор, Тестировщик)

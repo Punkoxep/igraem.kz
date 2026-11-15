@@ -10,6 +10,9 @@ import { EventsController } from '../controllers/eventsController';
 import { AdminEventsController } from '../controllers/adminEventsController';
 import { LobbiesController } from '../controllers/lobbiesController';
 import { InAppNotificationsController } from '../controllers/inAppNotificationsController';
+import { TeamsController } from '../controllers/teamsController';
+import { TournamentsController } from '../controllers/tournamentsController';
+import { MatchesController } from '../controllers/matchesController';
 import { authenticateJwt, requireAdmin, requireAdminOrSchool, requireAdminTester } from '../middlewares/authMiddleware';
 import { requireFeature } from '../middlewares/featureMiddleware';
 import { FEATURES, isFeatureEnabled } from '../config/features';
@@ -233,13 +236,30 @@ router.get('/features', (req: any, res: any) => {
   return res.json({ success: true, data: featuresList });
 });
 
-router.get('/tournaments', authenticateJwt, requireFeature('events_tournaments'), (req: any, res: any) => {
-  return res.json({
-    success: true,
-    message: 'Доступ к модулю турниров открыт для тестировщиков и администраторов',
-    data: [],
-  });
-});
+// --- Teams & Roster Management Routes ---
+router.post('/teams', authenticateJwt, TeamsController.createTeam as any);
+router.get('/teams', TeamsController.getTeams as any);
+router.get('/teams/my', authenticateJwt, TeamsController.getMyTeams as any);
+router.get('/teams/by-invite/:inviteCode', TeamsController.getTeamByInvite as any);
+router.get('/teams/:id', TeamsController.getTeamById as any);
+router.post('/teams/join/:inviteCode', authenticateJwt, TeamsController.joinTeamByInvite as any);
+router.delete('/teams/:id/roster/:userId', authenticateJwt, TeamsController.removeRosterMember as any);
+
+// --- Tournament Engine Routes ---
+router.post('/tournaments', authenticateJwt, TournamentsController.createTournament as any);
+router.get('/tournaments', TournamentsController.getTournaments as any);
+router.get('/tournaments/:id', TournamentsController.getTournamentById as any);
+router.post('/tournaments/:id/apply', authenticateJwt, TournamentsController.applyTeam as any);
+router.get('/tournaments/:id/applications', authenticateJwt, TournamentsController.getApplications as any);
+router.patch('/tournaments/:id/applications/:appId', authenticateJwt, TournamentsController.updateApplicationStatus as any);
+router.put('/tournaments/:id/applications/:appId', authenticateJwt, TournamentsController.updateApplicationStatus as any);
+router.patch('/tournaments/:id/roster/:rosterId/verify', authenticateJwt, TournamentsController.verifyPlayerPhoto as any);
+router.post('/tournaments/:id/generate-bracket', authenticateJwt, TournamentsController.generateBracket as any);
+router.get('/tournaments/:id/standings', TournamentsController.getStandings as any);
+
+// --- Tournament Matches & Referee Console Routes ---
+router.get('/matches/:id', MatchesController.getMatchById as any);
+router.post('/matches/:id/action', authenticateJwt, MatchesController.handleMatchAction as any);
 
 // --- Issue Reports & User Complaints Routes ---
 router.post('/issues', authenticateJwt, IssuesController.createIssue as any);

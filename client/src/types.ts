@@ -207,6 +207,135 @@ export interface InAppNotification {
   title: string;
   message: string;
   lobbyId?: string | null;
+  teamId?: string | null;
+  tournamentId?: string | null;
   isRead: boolean;
   createdAt: string;
+}
+
+export type EmblemShape = 'shield' | 'circle' | 'hexagon' | 'diamond' | 'banner' | 'star';
+export type EmblemIcon = 'wolf' | 'eagle' | 'lion' | 'bolt' | 'flame' | 'crown' | 'ball' | 'trophy' | 'shield' | 'star' | 'text';
+
+export interface TeamEmblemConfig {
+  shape: EmblemShape;
+  bgColor: string;
+  accentColor: string;
+  icon: EmblemIcon;
+  initials?: string;
+}
+
+export interface TeamRosterMember {
+  id: string;
+  teamId: string;
+  userId: string;
+  role: 'CAPTAIN' | 'PLAYER' | 'GOALKEEPER';
+  jerseyNumber: number;
+  facePhotoData: string;
+  verificationStatus: 'PENDING' | 'VERIFIED' | 'REJECTED';
+  rejectionReason?: string | null;
+  createdAt?: string;
+  user?: {
+    id: string;
+    full_name: string;
+    phone_number?: string;
+    avatar_url?: string;
+  };
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  slug: string;
+  inviteCode: string;
+  sportType: string;
+  emblemConfig: TeamEmblemConfig;
+  captainId: string;
+  captain?: {
+    id: string;
+    full_name: string;
+    phone_number?: string;
+    avatar_url?: string;
+  };
+  roster?: TeamRosterMember[];
+  _count?: {
+    roster?: number;
+  };
+  createdAt?: string;
+}
+
+export interface TournamentApplication {
+  id: string;
+  tournamentId: string;
+  teamId: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  seedNumber?: number | null;
+  frozenRosterJson?: any;
+  createdAt: string;
+  team: Team;
+}
+
+export interface TournamentMatch {
+  id: string;
+  tournamentId: string;
+  stage: string;
+  roundNumber: number;
+  matchOrder: number;
+  nextMatchId?: string | null;
+  nextMatchSlot?: 'TEAM_A' | 'TEAM_B' | null;
+  teamAId?: string | null;
+  teamA?: Team | null;
+  teamBId?: string | null;
+  teamB?: Team | null;
+  scoreA: number;
+  scoreB: number;
+  winnerTeamId?: string | null;
+  groundId?: string | null;
+  ground?: any;
+  bookingId?: string | null;
+  booking?: any;
+  tournament?: Tournament | null;
+  refereeId?: string | null;
+  referee?: {
+    id: string;
+    full_name: string;
+    phone_number?: string;
+  } | null;
+  startTime?: string | null;
+  endTime?: string | null;
+  status: 'SCHEDULED' | 'LIVE' | 'COMPLETED' | 'CANCELLED';
+  matchDetails?: any;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Tournament {
+  id: string;
+  title: string;
+  sportType: string;
+  format: 'SINGLE_ELIMINATION' | 'DOUBLE_ELIMINATION' | 'ROUND_ROBIN';
+  status: 'REGISTRATION' | 'SEEDED' | 'IN_PROGRESS' | 'FINISHED' | 'CANCELLED';
+  maxTeams: number;
+  minPlayersPerTeam: number;
+  entryFee: number;
+  rulesText: string;
+  matchDurationMinutes: number;
+  startDate: string;
+  endDate: string;
+  organizerId: string;
+  organizer?: {
+    id: string;
+    full_name: string;
+    phone_number?: string;
+    avatar_url?: string;
+  };
+  groundIds: string[];
+  applications?: TournamentApplication[];
+  matches?: TournamentMatch[];
+  standings?: any[];
+  _count?: {
+    applications?: number;
+    matches?: number;
+  };
+  createdAt?: string;
+  updatedAt?: string;
 }

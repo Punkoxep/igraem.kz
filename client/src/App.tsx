@@ -33,6 +33,8 @@ import { AdminEventsModal } from './components/events/AdminEventsModal';
 import { CreateLobbyModal } from './components/lobbies/CreateLobbyModal';
 import { LobbyDetailModal } from './components/lobbies/LobbyDetailModal';
 import { GameInviteModal } from './components/lobbies/GameInviteModal';
+import { TournamentsModal } from './components/tournaments/TournamentsModal';
+import { TeamJoinModal } from './components/tournaments/TeamJoinModal';
 import { CheckCircle2, AlertCircle, Info, Users, Bell, X, ChevronRight } from 'lucide-react';
 import { isGenericAddress } from './utils/geo';
 import { getKazakhstanDateString } from './utils/date';
@@ -170,6 +172,12 @@ export const App: React.FC = () => {
   const [urlInviteCode, setUrlInviteCode] = useState<string | null>(null);
   const [isUrlEventModalOpen, setIsUrlEventModalOpen] = useState<boolean>(false);
   const [isAdminEventsUrlModalOpen, setIsAdminEventsUrlModalOpen] = useState<boolean>(false);
+
+  // Tournament Engine modal and URL routing states
+  const [isTournamentsModalOpen, setIsTournamentsModalOpen] = useState(false);
+  const [selectedTournamentUrlId, setSelectedTournamentUrlId] = useState<string | null>(null);
+  const [isTeamJoinModalOpen, setIsTeamJoinModalOpen] = useState(false);
+  const [teamJoinInviteCode, setTeamJoinInviteCode] = useState<string>('');
 
   // Approved events on selectedDate for map badges
   const [approvedEventsToday, setApprovedEventsToday] = useState<SportEvent[]>([]);
@@ -370,6 +378,23 @@ export const App: React.FC = () => {
         setUrlEventId(id);
         setUrlInviteCode(code);
         setIsUrlEventModalOpen(true);
+        return;
+      }
+
+      // Tournament Engine routing: /tournaments or /tournaments/:id
+      const tournamentMatch = path.match(/^\/tournaments(?:\/([a-zA-Z0-9_-]+))?/);
+      if (tournamentMatch) {
+        setSelectedTournamentUrlId(tournamentMatch[1] || null);
+        setIsTournamentsModalOpen(true);
+        return;
+      }
+
+      // Team Join by Invite Code: /team/join/:code
+      const teamJoinMatch = path.match(/^\/team\/join\/([a-zA-Z0-9_-]+)/);
+      if (teamJoinMatch) {
+        const inviteCode = teamJoinMatch[1];
+        setTeamJoinInviteCode(inviteCode);
+        setIsTeamJoinModalOpen(true);
         return;
       }
 
@@ -1356,6 +1381,7 @@ export const App: React.FC = () => {
           setSelectedLobbyId(id);
           setIsLobbyDetailModalOpen(true);
         }}
+        onOpenTournaments={() => setIsTournamentsModalOpen(true)}
       />
 
       <main className="flex-1 relative flex flex-col min-h-0 overflow-hidden w-full">
@@ -1481,6 +1507,7 @@ export const App: React.FC = () => {
               onProfileUpdated={(updated) => setUserProfile(updated)}
               bookings={bookings}
               venues={venues}
+              onOpenTournaments={() => setIsTournamentsModalOpen(true)}
             />
           </div>
         )}
@@ -1693,6 +1720,47 @@ export const App: React.FC = () => {
         onClose={() => setIsVenueClosedModalOpen(false)}
         sport={closedVenueSport}
       />
+
+      {/* Tournament Engine Modal */}
+      {isTournamentsModalOpen && (
+        <TournamentsModal
+          isOpen={isTournamentsModalOpen}
+          onClose={() => {
+            setIsTournamentsModalOpen(false);
+            setSelectedTournamentUrlId(null);
+            if (typeof window !== 'undefined' && window.location.pathname.startsWith('/tournaments')) {
+              window.history.replaceState({}, '', '/');
+            }
+          }}
+          initialTournamentId={selectedTournamentUrlId || undefined}
+          currentUserId={userProfile?.id}
+          isAuthenticated={isAuthenticated}
+          venues={venues}
+          onRequireAuth={() => setIsAuthModalOpen(true)}
+        />
+      )}
+
+      {/* Team Join by Invite Modal */}
+      {isTeamJoinModalOpen && (
+        <TeamJoinModal
+          isOpen={isTeamJoinModalOpen}
+          onClose={() => {
+            setIsTeamJoinModalOpen(false);
+            setTeamJoinInviteCode('');
+            if (typeof window !== 'undefined' && window.location.pathname.startsWith('/team/join')) {
+              window.history.replaceState({}, '', '/');
+            }
+          }}
+          inviteCode={teamJoinInviteCode}
+          isAuthenticated={isAuthenticated}
+          onSuccess={() => {
+            showToast('Вы успешно присоединились к команде!', 'success');
+            setIsTeamJoinModalOpen(false);
+            setIsTournamentsModalOpen(true);
+          }}
+          onRequireAuth={() => setIsAuthModalOpen(true)}
+        />
+      )}
 
       {/* Нижнее меню навигации - скрываем в режиме выбора точки на карте */}
       {!isPickingMapPoint && (

@@ -47,6 +47,10 @@ model User {
   lobbyParticipants   LobbyParticipant[]
   lobbyMessages       LobbyMessage[]
   inAppNotifications  InAppNotification[]
+  organizedTournaments Tournament[]       @relation("OrganizedTournaments")
+  captainTeams         Team[]             @relation("CaptainTeams")
+  teamRosters          TeamRoster[]       @relation("UserTeamRosters")
+  refereeMatches       TournamentMatch[]  @relation("RefereeMatches")
 
   @@map("users")
 }
@@ -80,6 +84,7 @@ model Ground {
   issues     IssueReport[]
   events     Event[]
   pickupLobbies PickupLobby[]
+  tournamentMatches TournamentMatch[] @relation("TournamentMatches")
 
   @@map("grounds")
 }
@@ -137,6 +142,7 @@ model Booking {
   joinRequests JoinRequest[]
   issues       IssueReport[]
   pickupLobby  PickupLobby?
+  tournamentMatch TournamentMatch? @relation("TournamentMatchBooking")
 
   @@map("bookings")
 }
@@ -376,17 +382,127 @@ model LobbyMessage {
 }
 
 model InAppNotification {
-  id         String   @id @default(uuid())
-  userId     String   @map("user_id")
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type       String   // "JOIN_REQUEST" | "REQUEST_APPROVED" | "REQUEST_REJECTED" | "LOBBY_FULL" | "VERIFY_GAME"
-  title      String
-  message    String
-  lobbyId    String?  @map("lobby_id")
-  isRead     Boolean  @default(false) @map("is_read")
-  createdAt  DateTime @default(now()) @map("created_at")
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type         String   // "JOIN_REQUEST" | "REQUEST_APPROVED" | "REQUEST_REJECTED" | "LOBBY_FULL" | "VERIFY_GAME" | "TOURNAMENT"
+  title        String
+  message      String
+  lobbyId      String?  @map("lobby_id")
+  teamId       String?  @map("team_id")
+  tournamentId String?  @map("tournament_id")
+  isRead       Boolean  @default(false) @map("is_read")
+  createdAt    DateTime @default(now()) @map("created_at")
 
   @@map("in_app_notifications")
+}
+
+model Tournament {
+  id                   String                  @id @default(uuid())
+  title                String
+  sportType            String                  @map("sport_type") // 'FOOTBALL', 'VOLLEYBALL', 'BASKETBALL', 'STREETBALL', 'TENNIS', 'OTHER'
+  format               String                  // 'SINGLE_ELIMINATION', 'DOUBLE_ELIMINATION', 'ROUND_ROBIN'
+  status               String                  @default("REGISTRATION") // 'REGISTRATION', 'SEEDED', 'IN_PROGRESS', 'FINISHED', 'CANCELLED'
+  maxTeams             Int                     @default(8) @map("max_teams")
+  minPlayersPerTeam    Int                     @default(5) @map("min_players_per_team")
+  entryFee             Int                     @default(0) @map("entry_fee")
+  rulesText            String                  @map("rules_text") @db.Text
+  matchDurationMinutes Int                     @default(45) @map("match_duration_minutes")
+  startDate            DateTime                @map("start_date")
+  endDate              DateTime                @map("end_date")
+  organizerId          String                  @map("organizer_id")
+  organizer            User                    @relation("OrganizedTournaments", fields: [organizerId], references: [id], onDelete: Cascade)
+  groundIds            Json                    @default("[]") @map("ground_ids")
+  createdAt            DateTime                @default(now()) @map("created_at")
+  updatedAt            DateTime                @updatedAt @map("updated_at")
+
+  applications         TournamentApplication[]
+  matches              TournamentMatch[]
+
+  @@map("tournaments")
+}
+
+model Team {
+  id           String                  @id @default(uuid())
+  name         String
+  slug         String                  @unique
+  inviteCode   String                  @unique @map("invite_code")
+  sportType    String                  @map("sport_type")
+  emblemConfig Json                    @map("emblem_config")
+  captainId    String                  @map("captain_id")
+  captain      User                    @relation("CaptainTeams", fields: [captainId], references: [id], onDelete: Cascade)
+  createdAt    DateTime                @default(now()) @map("created_at")
+
+  roster         TeamRoster[]
+  applications   TournamentApplication[]
+  matchesAsTeamA TournamentMatch[]     @relation("MatchesTeamA")
+  matchesAsTeamB TournamentMatch[]     @relation("MatchesTeamB")
+
+  @@map("teams")
+}
+
+model TeamRoster {
+  id                 String   @id @default(uuid())
+  teamId             String   @map("team_id")
+  team               Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId             String   @map("user_id")
+  user               User     @relation("UserTeamRosters", fields: [userId], references: [id], onDelete: Cascade)
+  role               String   @default("PLAYER") // 'CAPTAIN', 'PLAYER', 'GOALKEEPER'
+  jerseyNumber       Int      @default(10) @map("jersey_number")
+  facePhotoData      String   @map("face_photo_data") @db.Text
+  verificationStatus String   @default("PENDING") @map("verification_status") // 'PENDING', 'VERIFIED', 'REJECTED'
+  rejectionReason    String?  @map("rejection_reason")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@unique([teamId, userId])
+  @@map("team_rosters")
+}
+
+model TournamentApplication {
+  id               String     @id @default(uuid())
+  tournamentId     String     @map("tournament_id")
+  tournament       Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  teamId           String     @map("team_id")
+  team             Team       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  status           String     @default("PENDING") // 'PENDING', 'APPROVED', 'REJECTED'
+  seedNumber       Int?       @map("seed_number")
+  frozenRosterJson Json?      @map("frozen_roster_json")
+  createdAt        DateTime   @default(now()) @map("created_at")
+
+  @@unique([tournamentId, teamId])
+  @@map("tournament_applications")
+}
+
+model TournamentMatch {
+  id            String      @id @default(uuid())
+  tournamentId  String      @map("tournament_id")
+  tournament    Tournament  @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  stage         String      // 'ROUND_OF_16', 'QUARTER', 'SEMI', 'THIRD_PLACE', 'FINAL', 'LOSERS_ROUND', 'GROUP_ROUND'
+  roundNumber   Int         @map("round_number")
+  matchOrder    Int         @map("match_order")
+  nextMatchId   String?     @map("next_match_id")
+  nextMatchSlot String?     @map("next_match_slot") // 'TEAM_A' | 'TEAM_B'
+  teamAId       String?     @map("team_a_id")
+  teamA         Team?       @relation("MatchesTeamA", fields: [teamAId], references: [id], onDelete: SetNull)
+  teamBId       String?     @map("team_b_id")
+  teamB         Team?       @relation("MatchesTeamB", fields: [teamBId], references: [id], onDelete: SetNull)
+  scoreA        Int         @default(0) @map("score_a")
+  scoreB        Int         @default(0) @map("score_b")
+  winnerTeamId  String?     @map("winner_team_id")
+  groundId      String?     @map("ground_id")
+  ground        Ground?     @relation("TournamentMatches", fields: [groundId], references: [id], onDelete: SetNull)
+  bookingId     String?     @unique @map("booking_id")
+  booking       Booking?    @relation("TournamentMatchBooking", fields: [bookingId], references: [id], onDelete: SetNull)
+  refereeId     String?     @map("referee_id")
+  referee       User?       @relation("RefereeMatches", fields: [refereeId], references: [id], onDelete: SetNull)
+  startTime     DateTime?   @map("start_time")
+  endTime       DateTime?   @map("end_time")
+  status        String      @default("SCHEDULED") // 'SCHEDULED', 'LIVE', 'COMPLETED', 'CANCELLED'
+  matchDetails  Json?       @map("match_details")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
+
+  @@map("tournament_matches")
 }
 
 

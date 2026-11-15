@@ -44,8 +44,67 @@ export class LocksController {
       let ground = null;
 
       const lobby_id = req.body.lobby_id || req.body.lobbyId;
+      const match_id = req.body.match_id || req.body.matchId;
       let isLobbyUnlock = false;
       let activeLobby: any = null;
+      let isMatchUnlock = false;
+      let activeMatch: any = null;
+
+      // 0. Проверка турнирного матча (TournamentMatch): правило 30 минут для судьи, организатора и капитанов
+      if (match_id) {
+        const targetMatch = await prisma.tournamentMatch.findUnique({
+          where: { id: match_id },
+          include: {
+            ground: { include: { gateways: true } },
+            tournament: true,
+            teamA: true,
+            teamB: true,
+          },
+        });
+
+        if (!targetMatch) {
+          return res.status(404).json({
+            success: false,
+            message: 'Турнирный матч не найден',
+          });
+        }
+
+        const isReferee = targetMatch.refereeId === req.user?.id;
+        const isOrganizer = targetMatch.tournament.organizerId === req.user?.id;
+        const isCaptainA = targetMatch.teamA?.captainId === req.user?.id;
+        const isCaptainB = targetMatch.teamB?.captainId === req.user?.id;
+
+        if (!isReferee && !isOrganizer && !isCaptainA && !isCaptainB && !isAdmin) {
+          return res.status(403).json({
+            success: false,
+            message: 'У вас нет доступа к разблокировке замка для этого турнирного матча',
+          });
+        }
+
+        if (!targetMatch.ground) {
+          return res.status(400).json({
+            success: false,
+            message: 'Площадка для матча не назначена',
+          });
+        }
+
+        const now = new Date();
+        const startTime = targetMatch.startTime ? new Date(targetMatch.startTime) : new Date(targetMatch.tournament.startDate);
+        const endTime = targetMatch.endTime ? new Date(targetMatch.endTime) : new Date(startTime.getTime() + (targetMatch.tournament.matchDurationMinutes || 45) * 60 * 1000);
+        const unlockWindowStart = new Date(startTime.getTime() - 30 * 60 * 1000);
+
+        if (now < unlockWindowStart || now > endTime) {
+          return res.status(403).json({
+            success: false,
+            doorUnlocked: false,
+            message: 'Замок можно открыть только за 30 минут до начала матча турнира',
+          });
+        }
+
+        activeMatch = targetMatch;
+        isMatchUnlock = true;
+        ground = targetMatch.ground;
+      }
 
       // 1. Приоритетная проверка сбора игроков (PickupLobby): строгое ограничение за 30 мин для ВСЕХ
       if (lobby_id) {
@@ -117,10 +176,46 @@ export class LocksController {
             guests: true,
             joinRequests: true,
             pickupLobby: { include: { participants: true } },
+            tournamentMatch: {
+              include: {
+                tournament: true,
+                teamA: true,
+                teamB: true,
+              },
+            },
           },
         });
         if (booking) {
           ground = booking.ground;
+
+          // Если бронь привязана к турнирному матчу, проверяем правило 30 минут
+          if (booking.tournamentMatch) {
+            const tm = booking.tournamentMatch;
+            const isReferee = tm.refereeId === req.user?.id;
+            const isOrganizer = tm.tournament.organizerId === req.user?.id;
+            const isCaptainA = tm.teamA?.captainId === req.user?.id;
+            const isCaptainB = tm.teamB?.captainId === req.user?.id;
+
+            if (!isReferee && !isOrganizer && !isCaptainA && !isCaptainB && !isAdmin && booking.host_user_id !== req.user?.id) {
+              return res.status(403).json({
+                success: false,
+                message: 'У вас нет доступа к открытию корта для турнирного матча',
+              });
+            }
+
+            const now = new Date();
+            const startTime = tm.startTime ? new Date(tm.startTime) : new Date(tm.tournament.startDate);
+            const endTime = tm.endTime ? new Date(tm.endTime) : new Date(startTime.getTime() + (tm.tournament.matchDurationMinutes || 45) * 60 * 1000);
+            const unlockWindowStart = new Date(startTime.getTime() - 30 * 60 * 1000);
+
+            if (now < unlockWindowStart || now > endTime) {
+              return res.status(403).json({
+                success: false,
+                doorUnlocked: false,
+                message: 'Замок можно открыть только за 30 минут до начала матча турнира',
+              });
+            }
+          }
 
           // Если бронь привязана к сбору игроков, жестко применяем правило 30 минут для ВСЕХ
           if (booking.pickupLobby) {
@@ -600,6 +695,53 @@ export class LocksController {
               ground_name: activeLobby.ground.name,
               qr_code_token: activeLobby.ground.qr_code_token,
               timeSlot: `${formatTime(activeLobby.startTime)} - ${formatTime(activeLobby.endTime)}`,
+              role,
+            },
+          });
+        }
+
+        const activeMatch = await prisma.tournamentMatch.findFirst({
+          where: {
+            status: { in: ['SCHEDULED', 'LIVE'] },
+            groundId: { not: null },
+            startTime: { lte: new Date(now.getTime() + 30 * 60 * 1000) },
+            endTime: { gte: now },
+            OR: [
+              { refereeId: req.user.id },
+              { tournament: { organizerId: req.user.id } },
+              { teamA: { captainId: req.user.id } },
+              { teamB: { captainId: req.user.id } },
+            ],
+          },
+          include: {
+            ground: true,
+            tournament: true,
+            teamA: true,
+            teamB: true,
+          },
+        });
+
+        if (activeMatch && activeMatch.ground) {
+          let role = 'Участник матча';
+          if (activeMatch.refereeId === req.user.id) role = 'Судья матча';
+          else if (activeMatch.tournament.organizerId === req.user.id) role = 'Организатор турнира';
+          else if (activeMatch.teamA?.captainId === req.user.id) role = `Капитан ${activeMatch.teamA.name}`;
+          else if (activeMatch.teamB?.captainId === req.user.id) role = `Капитан ${activeMatch.teamB?.name || 'команды'}`;
+
+          const formatTime = (d: Date) => d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+          return res.json({
+            success: true,
+            hasAccess: true,
+            data: {
+              booking_id: activeMatch.bookingId || null,
+              match_id: activeMatch.id,
+              tournament_id: activeMatch.tournamentId,
+              ground_id: activeMatch.ground.id,
+              ground_name: activeMatch.ground.name,
+              qr_code_token: activeMatch.ground.qr_code_token,
+              timeSlot: activeMatch.startTime && activeMatch.endTime
+                ? `${formatTime(activeMatch.startTime)} - ${formatTime(activeMatch.endTime)}`
+                : 'Матч турнира',
               role,
             },
           });

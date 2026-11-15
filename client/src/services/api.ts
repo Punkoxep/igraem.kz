@@ -1,4 +1,12 @@
-import { PickupLobby, LobbyMessage, InAppNotification } from '../types';
+import {
+  PickupLobby,
+  LobbyMessage,
+  InAppNotification,
+  Team,
+  Tournament,
+  TournamentMatch,
+  TournamentApplication,
+} from '../types';
 
 const API_BASE_URL = '/api/v1';
 
@@ -827,6 +835,163 @@ class ApiService {
   public async markAllNotificationsRead(): Promise<{ success: boolean; message?: string }> {
     return this.request('/notifications/read-all', {
       method: 'PATCH',
+    });
+  }
+
+  // ==========================================
+  // Teams & Tournament Engine Methods
+  // ==========================================
+
+  public async getTeams(sportType?: string): Promise<{ success: boolean; data: Team[] }> {
+    const query = sportType && sportType !== 'all' ? `?sportType=${sportType}` : '';
+    return this.request(`/teams${query}`);
+  }
+
+  public async getMyTeams(): Promise<{ success: boolean; data: Team[] }> {
+    return this.request('/teams/my');
+  }
+
+  public async getTeamById(id: string): Promise<{ success: boolean; data: Team }> {
+    return this.request(`/teams/${id}`);
+  }
+
+  public async getTeamByInvite(inviteCode: string): Promise<{ success: boolean; data: Team }> {
+    return this.request(`/teams/by-invite/${inviteCode}`);
+  }
+
+  public async createTeam(payload: {
+    name: string;
+    sportType: string;
+    emblemConfig: any;
+  }): Promise<{ success: boolean; data: Team; inviteLink?: string; message?: string }> {
+    return this.request('/teams', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async joinTeamByInvite(
+    inviteCode: string,
+    payload: {
+      jerseyNumber: number;
+      role?: string;
+      facePhotoData: string;
+    }
+  ): Promise<{ success: boolean; data: any; message?: string }> {
+    return this.request(`/teams/join/${inviteCode}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async removeTeamMember(teamId: string, userId: string): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/teams/${teamId}/roster/${userId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async getTournaments(filters?: {
+    sportType?: string;
+    status?: string;
+  }): Promise<{ success: boolean; data: Tournament[] }> {
+    const params = new URLSearchParams();
+    if (filters?.sportType && filters.sportType !== 'all') params.append('sportType', filters.sportType);
+    if (filters?.status && filters.status !== 'all') params.append('status', filters.status);
+    const queryString = params.toString() ? `?${params.toString()}` : '';
+    return this.request(`/tournaments${queryString}`);
+  }
+
+  public async getTournamentById(id: string): Promise<{ success: boolean; data: Tournament }> {
+    return this.request(`/tournaments/${id}`);
+  }
+
+  public async createTournament(payload: any): Promise<{ success: boolean; data: Tournament; message?: string }> {
+    return this.request('/tournaments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async applyTournamentTeam(
+    tournamentId: string,
+    teamId: string
+  ): Promise<{ success: boolean; data: TournamentApplication; message?: string }> {
+    return this.request(`/tournaments/${tournamentId}/apply`, {
+      method: 'POST',
+      body: JSON.stringify({ teamId }),
+    });
+  }
+
+  public async getTournamentApplications(
+    tournamentId: string
+  ): Promise<{ success: boolean; data: TournamentApplication[] }> {
+    return this.request(`/tournaments/${tournamentId}/applications`);
+  }
+
+  public async updateTournamentApplication(
+    tournamentId: string,
+    appId: string,
+    status: 'APPROVED' | 'REJECTED'
+  ): Promise<{ success: boolean; data: any; message?: string }> {
+    return this.request(`/tournaments/${tournamentId}/applications/${appId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+  }
+
+  public async verifyTournamentPlayerPhoto(
+    tournamentId: string,
+    rosterId: string,
+    verificationStatus: 'VERIFIED' | 'REJECTED',
+    rejectionReason?: string
+  ): Promise<{ success: boolean; data: any; message?: string }> {
+    return this.request(`/tournaments/${tournamentId}/roster/${rosterId}/verify`, {
+      method: 'PATCH',
+      body: JSON.stringify({ verificationStatus, rejectionReason }),
+    });
+  }
+
+  public async generateTournamentBracket(
+    tournamentId: string
+  ): Promise<{ success: boolean; data: Tournament; message?: string }> {
+    return this.request(`/tournaments/${tournamentId}/generate-bracket`, {
+      method: 'POST',
+    });
+  }
+
+  public async getTournamentStandings(tournamentId: string): Promise<{ success: boolean; data: any[] }> {
+    return this.request(`/tournaments/${tournamentId}/standings`);
+  }
+
+  public async getMatchById(matchId: string): Promise<{ success: boolean; data: TournamentMatch }> {
+    return this.request(`/matches/${matchId}`);
+  }
+
+  public async handleMatchAction(
+    matchId: string,
+    action: string,
+    payload?: any
+  ): Promise<{ success: boolean; data: TournamentMatch; message?: string }> {
+    return this.request(`/matches/${matchId}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action, payload }),
+    });
+  }
+
+  public async unlockMatchDoor(payload: {
+    matchId: string;
+    groundId?: string;
+    latitude?: number;
+    longitude?: number;
+  }): Promise<{ success: boolean; message?: string; doorUnlocked?: boolean }> {
+    return this.request('/locks/open', {
+      method: 'POST',
+      body: JSON.stringify({
+        match_id: payload.matchId,
+        ground_id: payload.groundId,
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+      }),
     });
   }
 }

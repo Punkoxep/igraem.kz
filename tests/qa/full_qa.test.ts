@@ -66,12 +66,68 @@ async function cleanupTestData() {
   try {
     const qaUsers = await prisma.user.findMany({
       where: {
-        email: { in: [CAPTAIN_EMAIL, PLAYER_EMAIL] },
+        email: {
+          in: [
+            CAPTAIN_EMAIL,
+            PLAYER_EMAIL,
+            'qa_captain_b@igraem.kz',
+            'qa_player_b@igraem.kz',
+            'qa_captain_c@igraem.kz',
+            'qa_player_c@igraem.kz',
+            'qa_captain_d@igraem.kz',
+            'qa_player_d@igraem.kz',
+            'qa_extra1@igraem.kz',
+            'qa_extra2@igraem.kz',
+            'qa_extra3@igraem.kz',
+          ],
+        },
       },
     });
 
     const userIds = qaUsers.map((u) => u.id);
     if (userIds.length === 0) return;
+
+    // 0. Турнирные сущности (Матчи, Заявки, Ростеры, Команды, Турниры)
+    await prisma.tournamentMatch.deleteMany({
+      where: {
+        OR: [
+          { teamA: { captainId: { in: userIds } } },
+          { teamB: { captainId: { in: userIds } } },
+          { refereeId: { in: userIds } },
+          { tournament: { organizerId: { in: userIds } } },
+        ],
+      },
+    });
+
+    await prisma.tournamentApplication.deleteMany({
+      where: {
+        OR: [
+          { team: { captainId: { in: userIds } } },
+          { tournament: { organizerId: { in: userIds } } },
+        ],
+      },
+    });
+
+    await prisma.teamRoster.deleteMany({
+      where: {
+        OR: [
+          { userId: { in: userIds } },
+          { team: { captainId: { in: userIds } } },
+        ],
+      },
+    });
+
+    await prisma.team.deleteMany({
+      where: {
+        captainId: { in: userIds },
+      },
+    });
+
+    await prisma.tournament.deleteMany({
+      where: {
+        organizerId: { in: userIds },
+      },
+    });
 
     // 1. Сообщения чатов сборов
     await prisma.lobbyMessage.deleteMany({
@@ -1142,6 +1198,531 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
 
         // Удаляем временный сбор
         await prisma.pickupLobby.delete({ where: { id: tempLobby.id } }).catch(() => {});
+      } finally {
+        await b.close();
+      }
+    }, 45000);
+  });
+
+  describe('БЛОК Г. Турнирный движок (Tournament Engine)', () => {
+    let createdTeamA: any;
+    let createdTeamB: any;
+    let createdTournament: any;
+    let tournamentMatches: any[] = [];
+    const validWebp =
+      'data:image/webp;base64,UklGRkAAAABXRUJQVlA4WAoAAAAQAAAAAAAAAAAAQUxQSAIAAAAAAFZQOCAYAAAAMAEAnQEqAQABAAFAJiWkAANwAP79NvgA';
+
+    it('T1: Создание команды с конфигурацией векторного герба (emblemConfig) и проверка блокировки опасного контента (XSS, неверные Magic Bytes)', async () => {
+      // 1. Создание команды капитаном
+      const resCreate = await request(app)
+        .post('/api/teams')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          name: 'QA ФК Авангард',
+          sportType: 'FOOTBALL',
+          emblemConfig: {
+            shape: 'shield',
+            icon: 'ball',
+            bgColor: '#00B050',
+            accentColor: '#FFFFFF',
+          },
+        });
+
+      expect(resCreate.status).toBe(201);
+      expect(resCreate.body.success).toBe(true);
+      createdTeamA = resCreate.body.data;
+      expect(createdTeamA.name).toBe('QA ФК Авангард');
+      expect(createdTeamA.inviteCode).toBeDefined();
+      expect(createdTeamA.captainId).toBe(captainUser.id);
+      expect(createdTeamA.roster).toBeDefined();
+      expect(createdTeamA.roster.some((r: any) => r.userId === captainUser.id && r.role === 'CAPTAIN')).toBe(true);
+
+      // 2. Проверка санитизации фото лица игрока при попытке отправки XSS
+      const resXss = await request(app)
+        .post(`/api/teams/join/${createdTeamA.inviteCode}`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          facePhoto: 'data:image/webp;base64,<script>alert("XSS")</script>',
+          jerseyNumber: 10,
+          role: 'PLAYER',
+        });
+      expect(resXss.status).toBe(400);
+      expect(resXss.body.success).toBe(false);
+
+      // 3. Проверка неверных Magic Bytes (простой текст вместо WebP)
+      const resBadBytes = await request(app)
+        .post(`/api/teams/join/${createdTeamA.inviteCode}`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          facePhoto: 'data:image/webp;base64,ZmFrZSBpbWFnZSBkYXRhIHRleHQ=',
+          jerseyNumber: 10,
+          role: 'PLAYER',
+        });
+      expect(resBadBytes.status).toBe(400);
+      expect(resBadBytes.body.success).toBe(false);
+      expect(resBadBytes.body.message).toContain('Magic Bytes');
+
+      // 4. Проверка не-dataURL строки
+      const resBadUrl = await request(app)
+        .post(`/api/teams/join/${createdTeamA.inviteCode}`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          facePhoto: 'https://evil.com/shell.php',
+          jerseyNumber: 10,
+          role: 'PLAYER',
+        });
+      expect(resBadUrl.status).toBe(400);
+      expect(resBadUrl.body.success).toBe(false);
+    });
+
+    it('T2: Вступление игрока по инвайт-коду с валидным WebP селфи, подача заявки и серверный запрет одному игроку играть за 2 команды на одном турнире (400 Bad Request)', async () => {
+      // 1. Успешное вступление playerUser в команду А с валидным WebP селфи
+      const resJoin = await request(app)
+        .post(`/api/teams/join/${createdTeamA.inviteCode}`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          facePhoto: validWebp,
+          jerseyNumber: 7,
+          role: 'PLAYER',
+        });
+      expect([200, 201]).toContain(resJoin.status);
+      expect(resJoin.body.success).toBe(true);
+
+      // 2. Создание турнира организатором (captainUser)
+      const resTourn = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'QA Кубок Города Playoff',
+          sportType: 'FOOTBALL',
+          format: 'SINGLE_ELIMINATION',
+          maxTeams: 4,
+          minPlayersPerTeam: 2,
+          groundId: testGround.id,
+          startDate: new Date(Date.now() + 86400000).toISOString(),
+        });
+      expect(resTourn.status).toBe(201);
+      expect(resTourn.body.success).toBe(true);
+      createdTournament = resTourn.body.data;
+      expect(createdTournament.id).toBeDefined();
+
+      // 3. Подача заявки команды А на турнир капитаном (captainUser)
+      const resApplyA = await request(app)
+        .post(`/api/tournaments/${createdTournament.id}/apply`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          teamId: createdTeamA.id,
+        });
+      expect(resApplyA.status).toBe(201);
+      expect(resApplyA.body.success).toBe(true);
+
+      // 4. Создание второго капитана (extraCaptain) и второй команды Б
+      const extraCaptain = await prisma.user.upsert({
+        where: { email: 'qa_captain_b@igraem.kz' },
+        update: {},
+        create: {
+          email: 'qa_captain_b@igraem.kz',
+          password_hash: 'hashed',
+          full_name: 'QA Капитан Б',
+          phone_number: '+77009990020',
+          role: 'user',
+          roles: ['user'],
+        },
+      });
+      const extraCaptainToken = jwt.sign(
+        { id: extraCaptain.id, email: extraCaptain.email, full_name: extraCaptain.full_name, role: 'user', roles: ['user'] },
+        ENV.JWT_SECRET,
+        { expiresIn: '2h' }
+      );
+
+      const resCreateB = await request(app)
+        .post('/api/teams')
+        .set('Authorization', `Bearer ${extraCaptainToken}`)
+        .send({
+          name: 'QA ФК Спартак',
+          sportType: 'FOOTBALL',
+          emblemConfig: {
+            shape: 'circle',
+            icon: 'lion',
+            bgColor: '#DC2626',
+            accentColor: '#FFFFFF',
+          },
+        });
+      expect(resCreateB.status).toBe(201);
+      createdTeamB = resCreateB.body.data;
+
+      // Добавляем того же игрока (playerUser из команды А) во вторую команду Б
+      await prisma.teamRoster.create({
+        data: {
+          teamId: createdTeamB.id,
+          userId: playerUser.id,
+          jerseyNumber: 11,
+          role: 'PLAYER',
+          facePhotoData: validWebp,
+          verificationStatus: 'VERIFIED',
+        },
+      });
+
+      // 5. Попытка подачи заявки команды Б на этот же турнир (должна вернуть 400 Bad Request)
+      const resApplyB = await request(app)
+        .post(`/api/tournaments/${createdTournament.id}/apply`)
+        .set('Authorization', `Bearer ${extraCaptainToken}`)
+        .send({
+          teamId: createdTeamB.id,
+        });
+      expect(resApplyB.status).toBe(400);
+      expect(resApplyB.body.success).toBe(false);
+      expect(resApplyB.body.message).toMatch(/(уже заявлен|уже зарегистрирован)/i);
+    });
+
+    it('T3: Модерация заявки, генерация сетки SINGLE_ELIMINATION на 4 команды -> проверка создания слотов Booking на кортах и заморозки ростера', async () => {
+      // 1. Удаляем игрока-дубликата из команды Б, чтобы заявка команды Б стала валидной
+      await prisma.teamRoster.deleteMany({
+        where: {
+          teamId: createdTeamB.id,
+          userId: playerUser.id,
+        },
+      });
+
+      const extraCaptain = await prisma.user.findUnique({ where: { email: 'qa_captain_b@igraem.kz' } });
+      const extraCaptainToken = jwt.sign(
+        { id: extraCaptain!.id, email: extraCaptain!.email, full_name: extraCaptain!.full_name, role: 'user', roles: ['user'] },
+        ENV.JWT_SECRET,
+        { expiresIn: '2h' }
+      );
+
+      // Добавляем уникального второго игрока в команду Б
+      const userB_player = await prisma.user.upsert({
+        where: { email: 'qa_player_b@igraem.kz' },
+        update: {},
+        create: {
+          email: 'qa_player_b@igraem.kz',
+          password_hash: 'hashed',
+          full_name: 'QA Игрок Команды Б',
+          phone_number: '+77009990021',
+          role: 'user',
+          roles: ['user'],
+        },
+      });
+      await prisma.teamRoster.create({
+        data: {
+          teamId: createdTeamB.id,
+          userId: userB_player.id,
+          jerseyNumber: 9,
+          role: 'PLAYER',
+          facePhotoData: validWebp,
+          verificationStatus: 'VERIFIED',
+        },
+      });
+
+      // Подаем заявку команды Б
+      const resApplyBValid = await request(app)
+        .post(`/api/tournaments/${createdTournament.id}/apply`)
+        .set('Authorization', `Bearer ${extraCaptainToken}`)
+        .send({ teamId: createdTeamB.id });
+      expect(resApplyBValid.status).toBe(201);
+
+      // Создаем команду C
+      const userC = await prisma.user.upsert({
+        where: { email: 'qa_captain_c@igraem.kz' },
+        update: {},
+        create: {
+          email: 'qa_captain_c@igraem.kz',
+          password_hash: 'hashed',
+          full_name: 'QA Капитан Ц',
+          phone_number: '+77009990030',
+          role: 'user',
+          roles: ['user'],
+        },
+      });
+      const tokenC = jwt.sign(
+        { id: userC.id, email: userC.email, full_name: userC.full_name, role: 'user', roles: ['user'] },
+        ENV.JWT_SECRET,
+        { expiresIn: '2h' }
+      );
+      const userC_player = await prisma.user.upsert({
+        where: { email: 'qa_player_c@igraem.kz' },
+        update: {},
+        create: {
+          email: 'qa_player_c@igraem.kz',
+          password_hash: 'hashed',
+          full_name: 'QA Игрок Команды Ц',
+          phone_number: '+77009990031',
+          role: 'user',
+          roles: ['user'],
+        },
+      });
+      const teamC = await prisma.team.create({
+        data: {
+          name: 'QA ФК Кайрат',
+          slug: 'qa-kairat-' + Date.now(),
+          sportType: 'FOOTBALL',
+          captainId: userC.id,
+          inviteCode: 'TESTC1',
+          emblemConfig: { shape: 'hexagon', icon: 'eagle', bgColor: '#D97706', accentColor: '#FFFFFF' },
+          roster: {
+            create: [
+              { userId: userC.id, role: 'CAPTAIN', jerseyNumber: 10, facePhotoData: validWebp, verificationStatus: 'VERIFIED' },
+              { userId: userC_player.id, role: 'PLAYER', jerseyNumber: 8, facePhotoData: validWebp, verificationStatus: 'VERIFIED' },
+            ],
+          },
+        },
+      });
+      const resApplyC = await request(app)
+        .post(`/api/tournaments/${createdTournament.id}/apply`)
+        .set('Authorization', `Bearer ${tokenC}`)
+        .send({ teamId: teamC.id });
+      expect(resApplyC.status).toBe(201);
+
+      // Создаем команду D
+      const userD = await prisma.user.upsert({
+        where: { email: 'qa_captain_d@igraem.kz' },
+        update: {},
+        create: {
+          email: 'qa_captain_d@igraem.kz',
+          password_hash: 'hashed',
+          full_name: 'QA Капитан Д',
+          phone_number: '+77009990040',
+          role: 'user',
+          roles: ['user'],
+        },
+      });
+      const tokenD = jwt.sign(
+        { id: userD.id, email: userD.email, full_name: userD.full_name, role: 'user', roles: ['user'] },
+        ENV.JWT_SECRET,
+        { expiresIn: '2h' }
+      );
+      const userD_player = await prisma.user.upsert({
+        where: { email: 'qa_player_d@igraem.kz' },
+        update: {},
+        create: {
+          email: 'qa_player_d@igraem.kz',
+          password_hash: 'hashed',
+          full_name: 'QA Игрок Команды Д',
+          phone_number: '+77009990041',
+          role: 'user',
+          roles: ['user'],
+        },
+      });
+      const teamD = await prisma.team.create({
+        data: {
+          name: 'QA ФК Астана',
+          slug: 'qa-astana-' + Date.now(),
+          sportType: 'FOOTBALL',
+          captainId: userD.id,
+          inviteCode: 'TESTD1',
+          emblemConfig: { shape: 'diamond', icon: 'trophy', bgColor: '#0284C7', accentColor: '#FFFFFF' },
+          roster: {
+            create: [
+              { userId: userD.id, role: 'CAPTAIN', jerseyNumber: 1, facePhotoData: validWebp, verificationStatus: 'VERIFIED' },
+              { userId: userD_player.id, role: 'PLAYER', jerseyNumber: 5, facePhotoData: validWebp, verificationStatus: 'VERIFIED' },
+            ],
+          },
+        },
+      });
+      const resApplyD = await request(app)
+        .post(`/api/tournaments/${createdTournament.id}/apply`)
+        .set('Authorization', `Bearer ${tokenD}`)
+        .send({ teamId: teamD.id });
+      expect(resApplyD.status).toBe(201);
+
+      // Одобряем все 4 заявки организатором
+      const applications = await prisma.tournamentApplication.findMany({
+        where: { tournamentId: createdTournament.id },
+      });
+      expect(applications.length).toBe(4);
+      for (const appItem of applications) {
+        const resApprove = await request(app)
+          .patch(`/api/tournaments/${createdTournament.id}/applications/${appItem.id}`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({ status: 'APPROVED' });
+        expect(resApprove.status).toBe(200);
+      }
+
+      // Генерация сетки SINGLE_ELIMINATION
+      const resBracket = await request(app)
+        .post(`/api/tournaments/${createdTournament.id}/generate-bracket`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          groundId: testGround.id,
+          startDate: new Date(Date.now() + 86400000).toISOString(),
+        });
+      expect(resBracket.status).toBe(200);
+      expect(resBracket.body.success).toBe(true);
+
+      // Проверка структуры матчей: 4 команды в плей-офф = 2 полуфинала + 1 финал = 3 матча
+      tournamentMatches = await prisma.tournamentMatch.findMany({
+        where: { tournamentId: createdTournament.id },
+        orderBy: [{ roundNumber: 'asc' }, { matchOrder: 'asc' }],
+        include: { booking: true },
+      });
+      expect(tournamentMatches.length).toBe(3);
+
+      const semi1 = tournamentMatches[0];
+      const semi2 = tournamentMatches[1];
+      const finalM = tournamentMatches[2];
+
+      expect(semi1.roundNumber).toBe(1);
+      expect(semi2.roundNumber).toBe(1);
+      expect(finalM.roundNumber).toBe(2);
+
+      // Проверка связывания полуфиналов с финалом
+      expect(semi1.nextMatchId).toBe(finalM.id);
+      expect(semi2.nextMatchId).toBe(finalM.id);
+      expect(semi1.nextMatchSlot).toBe('TEAM_A');
+      expect(semi2.nextMatchSlot).toBe('TEAM_B');
+
+      // Проверка создания слота бронирования (Booking)
+      expect(semi1.bookingId).toBeDefined();
+      expect(semi1.booking).not.toBeNull();
+
+      // Проверка заморозки ростера (frozenRosterJson на TournamentApplication)
+      const appWithFrozen = await prisma.tournamentApplication.findFirst({
+        where: { tournamentId: createdTournament.id, teamId: semi1.teamAId! },
+      });
+      expect(appWithFrozen?.frozenRosterJson).toBeDefined();
+      const frozenRoster = appWithFrozen?.frozenRosterJson as any[];
+      expect(Array.isArray(frozenRoster)).toBe(true);
+      expect(frozenRoster.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('T4: Полный цикл судейского пульта (Referee Console): предматчевый чек-ин, LIVE-старт, гол, Undo, FINISH_MATCH и автопродвижение победителя в финал', async () => {
+      const matchToPlay = tournamentMatches[0];
+      expect(matchToPlay).toBeDefined();
+
+      // 1. Предматчевый чек-ин явившихся игроков
+      const resCheckIn = await request(app)
+        .post(`/api/matches/${matchToPlay.id}/action`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          action: 'CHECK_IN',
+          payload: { attendedUserIds: [captainUser.id, playerUser.id] },
+          attendedUserIds: [captainUser.id, playerUser.id],
+        });
+      expect(resCheckIn.status).toBe(200);
+      expect(resCheckIn.body.data.matchDetails.attendedUserIds).toEqual(
+        expect.arrayContaining([captainUser.id, playerUser.id])
+      );
+
+      // 2. Старт матча (START_MATCH -> статус LIVE)
+      const resStart = await request(app)
+        .post(`/api/matches/${matchToPlay.id}/action`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({ action: 'START_MATCH' });
+      expect(resStart.status).toBe(200);
+      expect(resStart.body.data.status).toBe('LIVE');
+
+      // 3. Фиксация гола команды А
+      const resGoal = await request(app)
+        .post(`/api/matches/${matchToPlay.id}/action`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          action: 'SCORE_EVENT',
+          payload: { type: 'GOAL', team: 'A', playerId: captainUser.id, minute: 12 },
+          eventType: 'GOAL',
+          team: 'A',
+          playerId: captainUser.id,
+          minute: 12,
+        });
+      expect(resGoal.status).toBe(200);
+      expect(resGoal.body.data.scoreA).toBe(1);
+      expect(resGoal.body.data.scoreB).toBe(0);
+
+      // 4. Проверка кнопки Undo (откат случайного гола)
+      const resUndo = await request(app)
+        .post(`/api/matches/${matchToPlay.id}/action`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({ action: 'UNDO' });
+      expect(resUndo.status).toBe(200);
+      expect(resUndo.body.data.scoreA).toBe(0);
+      expect(resUndo.body.data.scoreB).toBe(0);
+
+      // 5. Повторный победный гол команды А
+      const resGoalFinal = await request(app)
+        .post(`/api/matches/${matchToPlay.id}/action`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          action: 'SCORE_EVENT',
+          payload: { type: 'GOAL', team: 'A', playerId: captainUser.id, minute: 25 },
+          eventType: 'GOAL',
+          team: 'A',
+          playerId: captainUser.id,
+          minute: 25,
+        });
+      expect(resGoalFinal.status).toBe(200);
+      expect(resGoalFinal.body.data.scoreA).toBe(1);
+
+      // 6. Завершение матча (FINISH_MATCH)
+      const resFinish = await request(app)
+        .post(`/api/matches/${matchToPlay.id}/action`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          action: 'FINISH_MATCH',
+          payload: { winnerTeamId: matchToPlay.teamAId },
+          winnerTeamId: matchToPlay.teamAId,
+        });
+      expect(resFinish.status).toBe(200);
+      expect(resFinish.body.data.status).toBe('COMPLETED');
+      expect(resFinish.body.data.winnerTeamId).toBe(matchToPlay.teamAId);
+
+      // 7. Проверка автопродвижения: команда А автоматически попала в финальный матч в слот TEAM_A
+      const finalMatchUpdated = await prisma.tournamentMatch.findUnique({
+        where: { id: matchToPlay.nextMatchId! },
+      });
+      expect(finalMatchUpdated).not.toBeNull();
+      expect(finalMatchUpdated?.teamAId).toBe(matchToPlay.teamAId);
+    });
+
+    it('T5: Мобильная адаптивность (390x844) экрана Турниров и Судейского пульта Playwright', async () => {
+      const { browser: b, page } = await createBrowser({ width: 390, height: 844 });
+      try {
+        await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+
+        // Авторизуем пользователя через localStorage (ключ 'token' в api.ts)
+        await page.evaluate((token) => {
+          localStorage.setItem('token', token);
+        }, captainToken);
+
+        // Переходим на URL турниров
+        await page.goto('http://localhost:3000/tournaments', { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(1000);
+
+        // Если модалка не открылась автоматически по URL, кликаем кнопку в хедере
+        const tournBtn = page.locator('button[title="Турниры и Команды"]').first();
+        if (await tournBtn.isVisible()) {
+          const isModalOpen = await page.locator('div.relative.w-\\[95vw\\]').first().isVisible();
+          if (!isModalOpen) {
+            await tournBtn.click();
+            await page.waitForTimeout(500);
+          }
+        }
+
+        // Проверяем видимость модального окна Турниров
+        const tournModal = page.locator('div.relative.w-\\[95vw\\]').first();
+        await tournModal.waitFor({ state: 'visible', timeout: 10000 });
+        const box = await tournModal.boundingBox();
+        expect(box).not.toBeNull();
+        if (box) {
+          expect(box.width).toBeLessThanOrEqual(390 + 2);
+        }
+
+        // Проверяем что ширина страницы не превышает 390 (нет горизонтальной прокрутки)
+        const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+        expect(scrollWidth).toBeLessThanOrEqual(390 + 2);
+
+        // Проверяем наличие карточки турнира
+        const tournCard = page.locator(`text=${createdTournament.title}`).first();
+        if (await tournCard.isVisible()) {
+          await tournCard.click();
+          await page.waitForTimeout(500);
+
+          // Проверяем что карточка турнира и сетка отображаются
+          const bracket = page.locator('div:has-text("Сетка плей-офф")').first();
+          if (await bracket.isVisible()) {
+            const bracketBox = await bracket.boundingBox();
+            expect(bracketBox).not.toBeNull();
+          }
+        }
       } finally {
         await b.close();
       }

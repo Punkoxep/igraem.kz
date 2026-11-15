@@ -250,6 +250,11 @@ router.patch('/teams/:id/roster/:userId', authenticateJwt, TeamsController.updat
 router.post('/tournaments', authenticateJwt, TournamentsController.createTournament as any);
 router.get('/tournaments', TournamentsController.getTournaments as any);
 router.get('/tournaments/:id', TournamentsController.getTournamentById as any);
+router.put('/tournaments/:id', authenticateJwt, TournamentsController.updateTournament as any);
+router.patch('/tournaments/:id', authenticateJwt, TournamentsController.updateTournament as any);
+router.delete('/tournaments/:id', authenticateJwt, TournamentsController.deleteTournament as any);
+router.post('/tournaments/:id/teams/manual', authenticateJwt, TournamentsController.manualAddTeam as any);
+router.delete('/tournaments/:id/teams/:teamId', authenticateJwt, TournamentsController.removeTeamFromTournament as any);
 router.post('/tournaments/:id/apply', authenticateJwt, TournamentsController.applyTeam as any);
 router.get('/tournaments/:id/applications', authenticateJwt, TournamentsController.getApplications as any);
 router.patch('/tournaments/:id/applications/:appId', authenticateJwt, TournamentsController.updateApplicationStatus as any);

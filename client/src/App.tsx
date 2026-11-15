@@ -1804,6 +1804,7 @@ export const App: React.FC = () => {
           initialTournamentId={selectedTournamentUrlId || undefined}
           initialTeamId={selectedTeamUrlId || undefined}
           currentUserId={userProfile?.id}
+          currentUser={userProfile}
           isAuthenticated={isAuthenticated}
           venues={venues}
           onRequireAuth={() => setIsAuthModalOpen(true)}

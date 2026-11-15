@@ -928,6 +928,49 @@ class ApiService {
     });
   }
 
+  public async updateTournament(
+    id: string,
+    payload: any
+  ): Promise<{ success: boolean; data: Tournament; message?: string }> {
+    return this.request(`/tournaments/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async deleteTournament(id: string): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/tournaments/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async manualAddTeamToTournament(
+    tournamentId: string,
+    payload: { teamId?: string; teamName?: string; emblemConfig?: any }
+  ): Promise<{ success: boolean; data: any; message?: string }> {
+    return this.request(`/tournaments/${tournamentId}/teams/manual`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async removeTeamFromTournament(
+    tournamentId: string,
+    teamId: string
+  ): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/tournaments/${tournamentId}/teams/${teamId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async getAllTeams(params?: { sportType?: string; search?: string }): Promise<{ success: boolean; data: Team[] }> {
+    const searchParams = new URLSearchParams();
+    if (params?.sportType && params.sportType !== 'all') searchParams.append('sportType', params.sportType);
+    if (params?.search) searchParams.append('search', params.search);
+    const queryString = searchParams.toString() ? `?${searchParams.toString()}` : '';
+    return this.request(`/teams${queryString}`);
+  }
+
   public async applyTournamentTeam(
     tournamentId: string,
     teamId: string

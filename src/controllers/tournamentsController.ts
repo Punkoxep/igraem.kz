@@ -5,14 +5,25 @@
  */
 
 import { Response } from 'express';
+import crypto from 'crypto';
 import { prisma } from '../config/prisma';
-import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import { AuthenticatedRequest, isAdmin, AuthUser } from '../middlewares/authMiddleware';
 import { sanitizeAndValidateInput } from '../utils/sanitize';
 import { getDefaultRulesForSport } from '../utils/tournamentRules';
+import { validateEmblemConfig } from '../utils/mediaSanitizer';
 import { BracketService } from '../services/bracketService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
 
 export class TournamentsController {
+  /**
+   * Единая проверка прав управления турниром (Администратор сайта или Организатор турнира)
+   */
+  public static canManage(user?: AuthUser, tournament?: { organizerId: string } | null): boolean {
+    if (!user || !tournament) return false;
+    const userIsAdmin = isAdmin(user);
+    const userIsOrganizer = tournament.organizerId === user.id;
+    return Boolean(userIsAdmin || userIsOrganizer);
+  }
   /**
    * Создание турнира
    */
@@ -456,11 +467,15 @@ export class TournamentsController {
       });
 
       if (!tournament) {
-        return res.status(404).json({ success: false, message: 'Турнир не найден' });
+        return res.status(404).json({ success: false, message: 'Турнир не найден', error: 'Турнир не найден' });
       }
 
-      if (tournament.organizerId !== userId && !req.user?.roles?.includes('admin')) {
-        return res.status(403).json({ success: false, message: 'Недостаточно прав для модерации' });
+      if (!TournamentsController.canManage(req.user, tournament)) {
+        return res.status(403).json({
+          success: false,
+          message: 'У вас нет прав на управление этим турниром',
+          error: 'У вас нет прав на управление этим турниром',
+        });
       }
 
       const normalizedStatus = status === 'APPROVED' ? 'APPROVED' : 'REJECTED';
@@ -597,6 +612,435 @@ export class TournamentsController {
     } catch (err: any) {
       console.error('[TournamentsController.getStandings] Error:', err);
       return res.status(500).json({ success: false, message: 'Ошибка при получении таблицы' });
+    }
+  }
+
+  /**
+   * Полное редактирование параметров и регламента турнира (Admin или Создатель турнира)
+   */
+  public static async updateTournament(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { id } = req.params;
+      const tournament = await prisma.tournament.findUnique({
+        where: { id },
+      });
+
+      if (!tournament) {
+        return res.status(404).json({ success: false, message: 'Турнир не найден', error: 'Турнир не найден' });
+      }
+
+      if (!TournamentsController.canManage(req.user, tournament)) {
+        return res.status(403).json({
+          success: false,
+          message: 'У вас нет прав на управление этим турниром',
+          error: 'У вас нет прав на управление этим турниром',
+        });
+      }
+
+      const {
+        title,
+        sportType,
+        format,
+        maxTeams,
+        minPlayersPerTeam,
+        entryFee,
+        rulesText,
+        matchDurationMinutes,
+        startDate,
+        endDate,
+        groundIds,
+        groundId,
+        customAddress,
+        customLat,
+        customLng,
+        startTime,
+        status,
+      } = req.body;
+
+      const updateData: any = {};
+
+      if (title !== undefined) {
+        const titleValidation = sanitizeAndValidateInput(title, {
+          fieldName: 'Название турнира',
+          required: true,
+          minLength: 3,
+          maxLength: 80,
+        });
+        if (!titleValidation.isValid) {
+          return res.status(400).json({ success: false, message: titleValidation.error });
+        }
+        updateData.title = titleValidation.sanitized;
+      }
+
+      if (sportType !== undefined) {
+        const normalizedSport = String(sportType).toUpperCase();
+        const validSports = ['FOOTBALL', 'VOLLEYBALL', 'BASKETBALL', 'STREETBALL', 'TENNIS', 'OTHER'];
+        if (!validSports.includes(normalizedSport)) {
+          return res.status(400).json({ success: false, message: 'Недопустимый вид спорта' });
+        }
+        updateData.sportType = normalizedSport;
+      }
+
+      if (format !== undefined) {
+        const normalizedFormat = String(format).toUpperCase();
+        const validFormats = ['SINGLE_ELIMINATION', 'DOUBLE_ELIMINATION', 'ROUND_ROBIN'];
+        if (!validFormats.includes(normalizedFormat)) {
+          return res.status(400).json({ success: false, message: 'Недопустимый формат турнира' });
+        }
+        updateData.format = normalizedFormat;
+      }
+
+      if (maxTeams !== undefined) {
+        const parsedMaxTeams = [4, 8, 16, 32].includes(Number(maxTeams)) ? Number(maxTeams) : tournament.maxTeams;
+        updateData.maxTeams = parsedMaxTeams;
+      }
+
+      if (minPlayersPerTeam !== undefined) {
+        const parsedMinPlayers = Number(minPlayersPerTeam) > 0 ? Number(minPlayersPerTeam) : tournament.minPlayersPerTeam;
+        updateData.minPlayersPerTeam = parsedMinPlayers;
+      }
+
+      if (entryFee !== undefined) {
+        updateData.entryFee = Math.max(0, Number(entryFee) || 0);
+      }
+
+      if (matchDurationMinutes !== undefined) {
+        updateData.matchDurationMinutes = Math.max(10, Number(matchDurationMinutes) || 45);
+      }
+
+      if (rulesText !== undefined) {
+        updateData.rulesText = typeof rulesText === 'string' && rulesText.trim().length > 0
+          ? rulesText.trim()
+          : tournament.rulesText;
+      }
+
+      if (startDate !== undefined) {
+        const parsedStart = new Date(startDate);
+        if (!isNaN(parsedStart.getTime())) {
+          updateData.startDate = parsedStart;
+        }
+      }
+
+      if (endDate !== undefined) {
+        const parsedEnd = new Date(endDate);
+        if (!isNaN(parsedEnd.getTime())) {
+          updateData.endDate = parsedEnd;
+        }
+      }
+
+      if (startTime !== undefined) {
+        updateData.startTime = typeof startTime === 'string' && startTime.trim().length > 0 ? startTime.trim() : '10:00';
+      }
+
+      if (status !== undefined) {
+        const validStatuses = ['REGISTRATION', 'SEEDED', 'IN_PROGRESS', 'FINISHED', 'CANCELLED'];
+        if (validStatuses.includes(status)) {
+          updateData.status = status;
+        }
+      }
+
+      // Переключение площадки: стационарные корты с TTLock vs кастомная точка на карте
+      const parsedGroundIds = Array.isArray(groundIds)
+        ? groundIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
+        : (groundId && typeof groundId === 'string' && groundId.trim().length > 0 ? [groundId.trim()] : null);
+
+      const parsedLat = customLat !== undefined && customLat !== null && customLat !== '' ? Number(customLat) : null;
+      const parsedLng = customLng !== undefined && customLng !== null && customLng !== '' ? Number(customLng) : null;
+      const hasCustomLocation = parsedLat !== null && !isNaN(parsedLat) && parsedLng !== null && !isNaN(parsedLng);
+
+      if (parsedGroundIds !== null && parsedGroundIds.length > 0) {
+        // Режим 1: Стационарные площадки
+        updateData.groundIds = parsedGroundIds;
+        updateData.customAddress = null;
+        updateData.customLat = null;
+        updateData.customLng = null;
+      } else if (hasCustomLocation || (customAddress !== undefined && customAddress !== null && customAddress.trim().length > 0)) {
+        // Режим 2: Своя локация на карте
+        let sanitizedAddress: string | null = null;
+        if (customAddress && typeof customAddress === 'string') {
+          const addressValidation = sanitizeAndValidateInput(customAddress, {
+            fieldName: 'Адрес турнира',
+            maxLength: 200,
+          });
+          sanitizedAddress = addressValidation.sanitized || null;
+        }
+        updateData.groundIds = [];
+        updateData.customAddress = sanitizedAddress;
+        updateData.customLat = parsedLat;
+        updateData.customLng = parsedLng;
+      }
+
+      const updated = await prisma.tournament.update({
+        where: { id },
+        data: updateData,
+        include: {
+          organizer: {
+            select: { id: true, full_name: true, phone_number: true, email: true },
+          },
+          applications: {
+            include: { team: true },
+          },
+          matches: true,
+        },
+      });
+
+      let tournamentGrounds: any[] = [];
+      if (Array.isArray(updated.groundIds) && updated.groundIds.length > 0) {
+        tournamentGrounds = await prisma.ground.findMany({
+          where: { id: { in: updated.groundIds as string[] } },
+          select: { id: true, name: true, address: true, latitude: true, longitude: true, type: true, ttlock_lock_id: true },
+        });
+      }
+
+      return res.json({
+        success: true,
+        message: 'Параметры турнира успешно обновлены',
+        data: {
+          ...updated,
+          grounds: tournamentGrounds,
+        },
+      });
+    } catch (err: any) {
+      console.error('[TournamentsController.updateTournament] Error:', err);
+      return res.status(500).json({ success: false, message: 'Ошибка при обновлении турнира' });
+    }
+  }
+
+  /**
+   * Полное удаление турнира (Admin или Создатель турнира)
+   */
+  public static async deleteTournament(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { id } = req.params;
+      const tournament = await prisma.tournament.findUnique({
+        where: { id },
+      });
+
+      if (!tournament) {
+        return res.status(404).json({ success: false, message: 'Турнир не найден', error: 'Турнир не найден' });
+      }
+
+      if (!TournamentsController.canManage(req.user, tournament)) {
+        return res.status(403).json({
+          success: false,
+          message: 'У вас нет прав на управление этим турниром',
+          error: 'У вас нет прав на управление этим турниром',
+        });
+      }
+
+      await prisma.$transaction(async (tx) => {
+        // Находим все матчи турнира и их бронирования
+        const matches = await tx.tournamentMatch.findMany({
+          where: { tournamentId: id },
+          select: { id: true, bookingId: true },
+        });
+
+        const bookingIds = matches
+          .map((m) => m.bookingId)
+          .filter((b): b is string => typeof b === 'string' && b.length > 0);
+
+        // Удаляем матчи
+        await tx.tournamentMatch.deleteMany({
+          where: { tournamentId: id },
+        });
+
+        // Удаляем связанные брони площадок
+        if (bookingIds.length > 0) {
+          await tx.booking.deleteMany({
+            where: { id: { in: bookingIds } },
+          });
+        }
+
+        // Удаляем заявки
+        await tx.tournamentApplication.deleteMany({
+          where: { tournamentId: id },
+        });
+
+        // Удаляем сам турнир
+        await tx.tournament.delete({
+          where: { id },
+        });
+      });
+
+      return res.json({ success: true, message: 'Турнир успешно удален' });
+    } catch (err: any) {
+      console.error('[TournamentsController.deleteTournament] Error:', err);
+      return res.status(500).json({ success: false, message: 'Ошибка при удалении турнира' });
+    }
+  }
+
+  /**
+   * Ручное добавление команды в турнир организатором или админом
+   */
+  public static async manualAddTeam(req: AuthenticatedRequest, res: Response) {
+    try {
+      const userId = req.user?.id;
+      if (!userId) {
+        return res.status(401).json({ success: false, message: 'Необходима авторизация' });
+      }
+
+      const { id: tournamentId } = req.params;
+      const tournament = await prisma.tournament.findUnique({
+        where: { id: tournamentId },
+      });
+
+      if (!tournament) {
+        return res.status(404).json({ success: false, message: 'Турнир не найден', error: 'Турнир не найден' });
+      }
+
+      if (!TournamentsController.canManage(req.user, tournament)) {
+        return res.status(403).json({
+          success: false,
+          message: 'У вас нет прав на управление этим турниром',
+          error: 'У вас нет прав на управление этим турниром',
+        });
+      }
+
+      const { teamId, teamName, emblemConfig } = req.body;
+
+      let targetTeamId = teamId;
+
+      if (!targetTeamId) {
+        // Сценарий Б: Быстрое создание новой команды
+        const nameValidation = sanitizeAndValidateInput(teamName, {
+          fieldName: 'Название команды',
+          required: true,
+          minLength: 3,
+          maxLength: 50,
+        });
+
+        if (!nameValidation.isValid) {
+          return res.status(400).json({ success: false, message: nameValidation.error });
+        }
+
+        const emblemResult = validateEmblemConfig(emblemConfig);
+        const baseSlug = nameValidation.sanitized
+          .toLowerCase()
+          .replace(/[^a-z0-9а-яё]/gi, '-')
+          .replace(/-+/g, '-')
+          .slice(0, 30);
+        const randomSuffix = crypto.randomBytes(3).toString('hex');
+        const slug = `${baseSlug}-${randomSuffix}`;
+        const inviteCode = crypto.randomBytes(4).toString('hex').toUpperCase();
+
+        const createdTeam = await prisma.$transaction(async (tx) => {
+          const newTeam = await tx.team.create({
+            data: {
+              name: nameValidation.sanitized,
+              slug,
+              inviteCode,
+              sportType: tournament.sportType,
+              emblemConfig: emblemResult.config as any,
+              captainId: userId,
+            },
+          });
+
+          await tx.teamRoster.create({
+            data: {
+              teamId: newTeam.id,
+              userId: userId,
+              role: 'CAPTAIN',
+              jerseyNumber: 10,
+              facePhotoData: '',
+              verificationStatus: 'VERIFIED',
+            },
+          });
+
+          return newTeam;
+        });
+
+        targetTeamId = createdTeam.id;
+      }
+
+      // Проверяем существование команды
+      const team = await prisma.team.findUnique({
+        where: { id: targetTeamId },
+      });
+
+      if (!team) {
+        return res.status(404).json({ success: false, message: 'Команда не найдена' });
+      }
+
+      // Создаем/обновляем заявку со статусом APPROVED
+      const application = await prisma.tournamentApplication.upsert({
+        where: {
+          tournamentId_teamId: {
+            tournamentId,
+            teamId: targetTeamId,
+          },
+        },
+        create: {
+          tournamentId,
+          teamId: targetTeamId,
+          status: 'APPROVED',
+        },
+        update: {
+          status: 'APPROVED',
+        },
+        include: {
+          team: {
+            include: {
+              captain: { select: { id: true, full_name: true, phone_number: true, email: true } },
+              roster: { include: { user: { select: { id: true, full_name: true, avatar_url: true } } } },
+            },
+          },
+        },
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: 'Команда успешно добавлена в турнир',
+        data: application,
+      });
+    } catch (err: any) {
+      console.error('[TournamentsController.manualAddTeam] Error:', err);
+      return res.status(500).json({ success: false, message: 'Ошибка при добавлении команды в турнир' });
+    }
+  }
+
+  /**
+   * Удаление (снятие) команды из списка участников турнира
+   */
+  public static async removeTeamFromTournament(req: AuthenticatedRequest, res: Response) {
+    try {
+      const { id: tournamentId, teamId } = req.params;
+      const tournament = await prisma.tournament.findUnique({
+        where: { id: tournamentId },
+      });
+
+      if (!tournament) {
+        return res.status(404).json({ success: false, message: 'Турнир не найден', error: 'Турнир не найден' });
+      }
+
+      if (!TournamentsController.canManage(req.user, tournament)) {
+        return res.status(403).json({
+          success: false,
+          message: 'У вас нет прав на управление этим турниром',
+          error: 'У вас нет прав на управление этим турниром',
+        });
+      }
+
+      const application = await prisma.tournamentApplication.findUnique({
+        where: {
+          tournamentId_teamId: {
+            tournamentId,
+            teamId,
+          },
+        },
+      });
+
+      if (!application) {
+        return res.status(404).json({ success: false, message: 'Заявка команды не найдена в этом турнире' });
+      }
+
+      await prisma.tournamentApplication.delete({
+        where: { id: application.id },
+      });
+
+      return res.json({ success: true, message: 'Команда успешно удалена из турнира' });
+    } catch (err: any) {
+      console.error('[TournamentsController.removeTeamFromTournament] Error:', err);
+      return res.status(500).json({ success: false, message: 'Ошибка при удалении команды из турнира' });
     }
   }
 }

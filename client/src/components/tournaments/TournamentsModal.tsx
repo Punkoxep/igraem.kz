@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Tournament, Team, TournamentMatch, Venue, TeamEmblemConfig } from '../../types';
-import { api } from '../../services/api';
+import { api, UserProfile } from '../../services/api';
 import { TeamEmblem } from './TeamEmblem';
 import { TeamEmblemBuilder } from './TeamEmblemBuilder';
 import { BracketViewer } from './BracketViewer';
@@ -26,6 +26,8 @@ import {
   Camera,
   Pencil,
   Navigation,
+  Trash2,
+  Lock,
 } from 'lucide-react';
 
 interface TournamentsModalProps {
@@ -33,6 +35,7 @@ interface TournamentsModalProps {
   onClose: () => void;
   venues: Venue[];
   currentUserId?: string;
+  currentUser?: UserProfile | null;
   isAuthenticated: boolean;
   onRequireAuth: () => void;
   initialTournamentId?: string | null;
@@ -48,6 +51,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
   onClose,
   venues,
   currentUserId,
+  currentUser,
   isAuthenticated,
   onRequireAuth,
   initialTournamentId,
@@ -59,9 +63,9 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  // Главная вкладка: 'tournaments' | 'teams' | 'create_tournament' | 'create_team' | 'detail' | 'team_detail'
+  // Главная вкладка: 'tournaments' | 'teams' | 'create_tournament' | 'create_team' | 'detail' | 'team_detail' | 'edit_tournament'
   const [activeTab, setActiveTab] = useState<
-    'tournaments' | 'teams' | 'create_tournament' | 'create_team' | 'detail' | 'team_detail'
+    'tournaments' | 'teams' | 'create_tournament' | 'create_team' | 'detail' | 'team_detail' | 'edit_tournament'
   >(initialTournamentId ? 'detail' : initialTeamId ? 'team_detail' : 'tournaments');
 
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
@@ -116,6 +120,31 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
   const [newTournLat, setNewTournLat] = useState<number | null>(null);
   const [newTournLng, setNewTournLng] = useState<number | null>(null);
 
+  // Форма редактирования турнира
+  const [editTournTitle, setEditTournTitle] = useState('');
+  const [editTournSport, setEditTournSport] = useState('FOOTBALL');
+  const [editTournFormat, setEditTournFormat] = useState<'SINGLE_ELIMINATION' | 'DOUBLE_ELIMINATION' | 'ROUND_ROBIN'>('SINGLE_ELIMINATION');
+  const [editTournMaxTeams, setEditTournMaxTeams] = useState<number>(8);
+  const [editTournMinPlayers, setEditTournMinPlayers] = useState<number>(5);
+  const [editTournFee, setEditTournFee] = useState<number>(0);
+  const [editTournDuration, setEditTournDuration] = useState<number>(45);
+  const [editTournRules, setEditTournRules] = useState('');
+  const [editTournStartDate, setEditTournStartDate] = useState('');
+  const [editTournStartTime, setEditTournStartTime] = useState('10:00');
+  const [editTournLocationMode, setEditTournLocationMode] = useState<'VENUE' | 'CUSTOM'>('VENUE');
+  const [editTournSelectedGrounds, setEditTournSelectedGrounds] = useState<string[]>([]);
+  const [editTournCustomAddress, setEditTournCustomAddress] = useState('');
+  const [editTournLat, setEditTournLat] = useState<number | null>(null);
+  const [editTournLng, setEditTournLng] = useState<number | null>(null);
+
+  // Состояние мини-модалки ручного добавления команды
+  const [manualAddTeamModalOpen, setManualAddTeamModalOpen] = useState(false);
+  const [manualAddMode, setManualAddMode] = useState<'EXISTING' | 'NEW'>('EXISTING');
+  const [allTeams, setAllTeams] = useState<Team[]>([]);
+  const [selectedTeamIdForManual, setSelectedTeamIdForManual] = useState<string>('');
+  const [manualNewTeamName, setManualNewTeamName] = useState<string>('');
+  const [manualAddLoading, setManualAddLoading] = useState(false);
+
   const resetCreateTournamentForm = () => {
     setNewTournTitle('');
     setNewTournSport('FOOTBALL');
@@ -134,13 +163,22 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
   useEffect(() => {
     if (customPoint) {
-      setTournLocationMode('CUSTOM');
-      if (customPoint.address) {
-        setNewTournCustomAddress(customPoint.address);
+      if (activeTab === 'edit_tournament') {
+        setEditTournLocationMode('CUSTOM');
+        if (customPoint.address) {
+          setEditTournCustomAddress(customPoint.address);
+        }
+        setEditTournLat(customPoint.lat);
+        setEditTournLng(customPoint.lng);
+      } else {
+        setTournLocationMode('CUSTOM');
+        if (customPoint.address) {
+          setNewTournCustomAddress(customPoint.address);
+        }
+        setNewTournLat(customPoint.lat);
+        setNewTournLng(customPoint.lng);
+        setActiveTab('create_tournament');
       }
-      setNewTournLat(customPoint.lat);
-      setNewTournLng(customPoint.lng);
-      setActiveTab('create_tournament');
     }
   }, [customPoint]);
 
@@ -380,7 +418,217 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
     }
   };
 
-  const isOrganizer = selectedTournament && currentUserId && selectedTournament.organizerId === currentUserId;
+  const userIsAdmin = Boolean(
+    currentUser && (
+      currentUser.role?.toUpperCase() === 'ADMIN' ||
+      (currentUser.roles && currentUser.roles.some((r) => r.toUpperCase() === 'ADMIN'))
+    )
+  );
+
+  const canManageTournament = Boolean(
+    selectedTournament && (
+      userIsAdmin ||
+      (currentUser && selectedTournament.organizerId === currentUser.id) ||
+      (currentUserId && selectedTournament.organizerId === currentUserId)
+    )
+  );
+
+  const isOrganizer = canManageTournament;
+
+  const handleStartEditTournament = () => {
+    if (!selectedTournament) return;
+    setEditTournTitle(selectedTournament.title);
+    setEditTournSport(selectedTournament.sportType);
+    setEditTournFormat(selectedTournament.format as any);
+    setEditTournMaxTeams(selectedTournament.maxTeams);
+    setEditTournMinPlayers(selectedTournament.minPlayersPerTeam);
+    setEditTournFee(selectedTournament.entryFee);
+    setEditTournDuration(selectedTournament.matchDurationMinutes || 45);
+    setEditTournRules(selectedTournament.rulesText || '');
+    setEditTournStartDate(new Date(selectedTournament.startDate).toISOString().split('T')[0]);
+    setEditTournStartTime(selectedTournament.startTime || '10:00');
+
+    if (selectedTournament.customAddress || selectedTournament.customLat) {
+      setEditTournLocationMode('CUSTOM');
+      setEditTournCustomAddress(selectedTournament.customAddress || '');
+      setEditTournLat(selectedTournament.customLat ?? null);
+      setEditTournLng(selectedTournament.customLng ?? null);
+      setEditTournSelectedGrounds([]);
+    } else {
+      setEditTournLocationMode('VENUE');
+      setEditTournSelectedGrounds(
+        Array.isArray(selectedTournament.groundIds) && selectedTournament.groundIds.length > 0
+          ? (selectedTournament.groundIds as string[])
+          : venues.length > 0 ? [venues[0].id] : []
+      );
+      setEditTournCustomAddress('');
+      setEditTournLat(null);
+      setEditTournLng(null);
+    }
+    setActiveTab('edit_tournament');
+    setError(null);
+  };
+
+  const handleEditTournamentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTournament) return;
+
+    if (!editTournTitle.trim()) {
+      setError('Введите название турнира');
+      return;
+    }
+
+    const payload: any = {
+      title: editTournTitle.trim(),
+      sportType: editTournSport,
+      format: editTournFormat,
+      maxTeams: editTournMaxTeams,
+      minPlayersPerTeam: editTournMinPlayers,
+      entryFee: editTournFee,
+      matchDurationMinutes: editTournDuration,
+      rulesText: editTournRules.trim() || undefined,
+      startDate: new Date(editTournStartDate).toISOString(),
+      startTime: editTournStartTime || '10:00',
+    };
+
+    if (editTournLocationMode === 'VENUE') {
+      if (!editTournSelectedGrounds || editTournSelectedGrounds.length === 0) {
+        setError('Выберите хотя бы одну стационарную площадку');
+        return;
+      }
+      payload.groundIds = editTournSelectedGrounds;
+      payload.customAddress = null;
+      payload.customLat = null;
+      payload.customLng = null;
+    } else {
+      if (!editTournCustomAddress.trim()) {
+        setError('Укажите адрес или название стадиона');
+        return;
+      }
+      payload.customAddress = editTournCustomAddress.trim();
+      payload.customLat = editTournLat;
+      payload.customLng = editTournLng;
+      payload.groundIds = [];
+    }
+
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.updateTournament(selectedTournament.id, payload);
+      if (res.success && res.data) {
+        setSelectedTournament(res.data);
+        setActiveTab('detail');
+        fetchTournaments();
+        if (onTournamentCreated) onTournamentCreated(res.data);
+      } else {
+        throw new Error(res.message || 'Не удалось обновить турнир');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка обновления турнира');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteTournament = async () => {
+    if (!selectedTournament) return;
+    if (!window.confirm('Вы уверены, что хотите полностью удалить этот турнир? Это действие необратимо.')) return;
+    setLoading(true);
+    try {
+      const res = await api.deleteTournament(selectedTournament.id);
+      if (res.success) {
+        setSelectedTournament(null);
+        setActiveTab('tournaments');
+        fetchTournaments();
+        if (onTournamentCreated) onTournamentCreated(null as any);
+      } else {
+        setError(res.message || 'Не удалось удалить турнир');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка при удалении турнира');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadAllTeamsForManualAdd = async () => {
+    try {
+      setManualAddLoading(true);
+      const res = await api.getAllTeams({ sportType: selectedTournament?.sportType });
+      if (res.success && res.data) {
+        setAllTeams(res.data);
+        if (res.data.length > 0) {
+          setSelectedTeamIdForManual(res.data[0].id);
+        }
+      }
+    } catch (err) {
+      console.error('[TournamentsModal.loadAllTeamsForManualAdd]', err);
+    } finally {
+      setManualAddLoading(false);
+    }
+  };
+
+  const handleManualAddTeamSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTournament) return;
+    setManualAddLoading(true);
+    setError(null);
+    try {
+      const payload: any = {};
+      if (manualAddMode === 'EXISTING') {
+        if (!selectedTeamIdForManual) {
+          setError('Выберите команду из списка');
+          setManualAddLoading(false);
+          return;
+        }
+        payload.teamId = selectedTeamIdForManual;
+      } else {
+        if (!manualNewTeamName.trim() || manualNewTeamName.trim().length < 3) {
+          setError('Введите корректное название команды (от 3 символов)');
+          setManualAddLoading(false);
+          return;
+        }
+        payload.teamName = manualNewTeamName.trim();
+      }
+
+      const res = await api.manualAddTeamToTournament(selectedTournament.id, payload);
+      if (res.success) {
+        const updatedRes = await api.getTournamentById(selectedTournament.id);
+        if (updatedRes.success && updatedRes.data) {
+          setSelectedTournament(updatedRes.data);
+        }
+        setManualAddTeamModalOpen(false);
+        setManualNewTeamName('');
+      } else {
+        setError(res.message || 'Не удалось добавить команду');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка при добавлении команды');
+    } finally {
+      setManualAddLoading(false);
+    }
+  };
+
+  const handleRemoveTeamFromTournament = async (teamId: string) => {
+    if (!selectedTournament) return;
+    if (!window.confirm('Вы уверены, что хотите удалить эту команду из турнира?')) return;
+    setLoading(true);
+    try {
+      const res = await api.removeTeamFromTournament(selectedTournament.id, teamId);
+      if (res.success) {
+        const updatedRes = await api.getTournamentById(selectedTournament.id);
+        if (updatedRes.success && updatedRes.data) {
+          setSelectedTournament(updatedRes.data);
+        }
+      } else {
+        setError(res.message || 'Не удалось удалить команду');
+      }
+    } catch (err: any) {
+      setError(err.message || 'Ошибка при удалении команды');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <div
@@ -400,6 +648,8 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               <h2 className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
                 {activeTab === 'detail' && selectedTournament
                   ? selectedTournament.title
+                  : activeTab === 'edit_tournament' && selectedTournament
+                  ? `Редактирование: ${selectedTournament.title}`
                   : activeTab === 'team_detail' && selectedTeam
                   ? selectedTeam.name
                   : 'Турнирный движок'}
@@ -407,6 +657,8 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               <p className="text-[11px] text-slate-500">
                 {activeTab === 'detail' && selectedTournament
                   ? `${selectedTournament.sportType} • ${selectedTournament.format} • ${selectedTournament.status}`
+                  : activeTab === 'edit_tournament'
+                  ? 'Изменение параметров, регламента и места проведения'
                   : activeTab === 'team_detail' && selectedTeam
                   ? `${selectedTeam.sportType} • Состав команды • ${selectedTeam.roster?.length || 0} игроков`
                   : 'Официальные соревнования, команды и судейские протоколы'}
@@ -424,8 +676,8 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
           </button>
         </div>
 
-        {/* Global Navigation Tabs (hidden when viewing tournament detail or team detail) */}
-        {activeTab !== 'detail' && activeTab !== 'team_detail' && (
+        {/* Global Navigation Tabs (hidden when viewing tournament detail, edit or team detail) */}
+        {activeTab !== 'detail' && activeTab !== 'team_detail' && activeTab !== 'edit_tournament' && (
           <div className="shrink-0 px-4 pt-2.5 bg-slate-50/70 border-b border-slate-200/80 flex gap-1 text-xs font-bold text-slate-600 overflow-x-auto">
             <button
               type="button"
@@ -755,7 +1007,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     }`}
                   >
                     <MapPin className="w-3.5 h-3.5" />
-                    <span>📍 Стационарный корт</span>
+                    <span>📍 Стационарная площадка (TTLock)</span>
                   </button>
                   <button
                     type="button"
@@ -773,7 +1025,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
                 {tournLocationMode === 'VENUE' ? (
                   <div className="space-y-1.5">
-                    {/* Список стационарных площадок города */}
+                    {/* Список стационарных площадок города с TTLock */}
                     <div className="max-h-36 overflow-y-auto space-y-1 bg-slate-50 border border-slate-200 rounded-xl p-1.5">
                       {venues.map((v) => {
                         const isChecked = newTournSelectedGrounds.includes(v.id);
@@ -799,7 +1051,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                               className="mt-0.5 rounded text-[#00B050] focus:ring-[#00B050]"
                             />
                             <div className="min-w-0 flex-1 leading-snug">
-                              <div className="text-xs font-bold truncate">{v.title}</div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-bold truncate">{v.title}</span>
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100 text-[#00873D] text-[9px] font-extrabold border border-emerald-200 shrink-0">
+                                  🔒 TTLock (Автодоступ)
+                                </span>
+                              </div>
                               <div className="text-[10px] text-slate-500 break-words">{v.address}</div>
                             </div>
                           </label>
@@ -828,7 +1085,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                         title="Выбрать точку на карте"
                       >
                         <MapPin className="w-3.5 h-3.5 text-[#00B050]" />
-                        <span>📍 На карте</span>
+                        <span>📍 Выбрать на карте</span>
                       </button>
                     </div>
                     {newTournLat && newTournLng ? (
@@ -950,7 +1207,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     </button>
                   )}
 
-                  {isOrganizer && selectedTournament.status === 'REGISTRATION' && (
+                  {canManageTournament && selectedTournament.status === 'REGISTRATION' && (
                     <button
                       type="button"
                       onClick={handleGenerateBracket}
@@ -960,6 +1217,31 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       <Sparkles className="w-3.5 h-3.5" />
                       <span>⚡ Сформировать сетку</span>
                     </button>
+                  )}
+
+                  {/* Панель управления турниром: строго для Admin и Организатора */}
+                  {canManageTournament && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleStartEditTournament}
+                        className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 shadow-2xs cursor-pointer flex items-center gap-1 transition-all"
+                        title="Редактировать параметры турнира"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-blue-600" />
+                        <span>✏️ Редактировать турнир</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDeleteTournament}
+                        disabled={loading}
+                        className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold rounded-xl border border-rose-200 shadow-2xs cursor-pointer flex items-center gap-1 transition-all"
+                        title="Полностью удалить турнир"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                        <span>🗑️ Удалить турнир</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -1074,6 +1356,23 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               {/* Sub-tab 2: Teams & Face Verification */}
               {detailSubTab === 'teams' && (
                 <div className="space-y-3">
+                  {canManageTournament && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualAddTeamModalOpen(true);
+                          loadAllTeamsForManualAdd();
+                        }}
+                        className="px-3 py-1.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer flex items-center gap-1.5 transition-all"
+                        title="Добавить команду вручную"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>➕ Добавить команду вручную</span>
+                      </button>
+                    </div>
+                  )}
+
                   {(selectedTournament.applications || []).map((app) => (
                     <div
                       key={app.id}
@@ -1108,7 +1407,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                               : 'На проверке'}
                           </span>
 
-                          {isOrganizer && app.status === 'PENDING' && (
+                          {canManageTournament && app.status === 'PENDING' && (
                             <div className="flex gap-1">
                               <button
                                 type="button"
@@ -1125,6 +1424,17 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                                 ✕ Отклонить
                               </button>
                             </div>
+                          )}
+
+                          {canManageTournament && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTeamFromTournament(app.team.id)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                              title="Удалить из турнира"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           )}
                         </div>
                       </div>
@@ -1227,6 +1537,281 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {/* TAB: EDIT TOURNAMENT */}
+          {activeTab === 'edit_tournament' && selectedTournament && (
+            <form onSubmit={handleEditTournamentSubmit} className="space-y-3">
+              <div className="flex items-center justify-between pb-1 border-b border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('detail')}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
+                >
+                  <span>← Назад к турниру</span>
+                </button>
+                <span className="text-xs font-bold text-slate-700">Редактирование параметров турнира</span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Название турнира *</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  placeholder="Например: Кубок Металлургов 2026"
+                  value={editTournTitle}
+                  onChange={(e) => setEditTournTitle(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Вид спорта</label>
+                  <select
+                    value={editTournSport}
+                    onChange={(e) => setEditTournSport(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
+                  >
+                    <option value="FOOTBALL">⚽ Футбол</option>
+                    <option value="VOLLEYBALL">🏐 Волейбол</option>
+                    <option value="BASKETBALL">🏀 Баскетбол</option>
+                    <option value="STREETBALL">🏀 Стритбол 3х3</option>
+                    <option value="TENNIS">🎾 Теннис</option>
+                    <option value="OTHER">🏆 Другое</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Формат сетки</label>
+                  <select
+                    value={editTournFormat}
+                    onChange={(e) => setEditTournFormat(e.target.value as any)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
+                  >
+                    <option value="SINGLE_ELIMINATION">Олимпийская (Playoff)</option>
+                    <option value="DOUBLE_ELIMINATION">Double Elimination</option>
+                    <option value="ROUND_ROBIN">Круговая (Лига)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Команд</label>
+                  <select
+                    value={editTournMaxTeams}
+                    onChange={(e) => setEditTournMaxTeams(Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
+                  >
+                    <option value={4}>4 команды</option>
+                    <option value={8}>8 команд</option>
+                    <option value={16}>16 команд</option>
+                    <option value={32}>32 команды</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Мин. состав</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={editTournMinPlayers}
+                    onChange={(e) => setEditTournMinPlayers(Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Взнос (₸)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    value={editTournFee}
+                    onChange={(e) => setEditTournFee(Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Матч (мин)</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={120}
+                    step={5}
+                    value={editTournDuration}
+                    onChange={(e) => setEditTournDuration(Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
+                  />
+                </div>
+              </div>
+
+              {/* Блок «Место проведения турнира *» */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">Место проведения турнира *</label>
+
+                {/* Переключатель из двух кнопок */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditTournLocationMode('VENUE')}
+                    className={`py-1.5 px-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      editTournLocationMode === 'VENUE'
+                        ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050]'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    <span>📍 Стационарная площадка (TTLock)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditTournLocationMode('CUSTOM')}
+                    className={`py-1.5 px-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      editTournLocationMode === 'CUSTOM'
+                        ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050]'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Navigation className="w-3.5 h-3.5" />
+                    <span>🗺️ Своя локация / На карте</span>
+                  </button>
+                </div>
+
+                {editTournLocationMode === 'VENUE' ? (
+                  <div className="space-y-1.5">
+                    {/* Список стационарных площадок города с TTLock */}
+                    <div className="max-h-36 overflow-y-auto space-y-1 bg-slate-50 border border-slate-200 rounded-xl p-1.5">
+                      {venues.map((v) => {
+                        const isChecked = editTournSelectedGrounds.includes(v.id);
+                        return (
+                          <label
+                            key={v.id}
+                            className={`flex items-start gap-2 p-2 rounded-lg cursor-pointer transition-colors ${
+                              isChecked ? 'bg-[#E8F8F0] text-slate-900' : 'hover:bg-white text-slate-700'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => {
+                                if (isChecked) {
+                                  if (editTournSelectedGrounds.length > 1) {
+                                    setEditTournSelectedGrounds(editTournSelectedGrounds.filter((id) => id !== v.id));
+                                  }
+                                } else {
+                                  setEditTournSelectedGrounds([...editTournSelectedGrounds, v.id]);
+                                }
+                              }}
+                              className="mt-0.5 rounded text-[#00B050] focus:ring-[#00B050]"
+                            />
+                            <div className="min-w-0 flex-1 leading-snug">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-bold truncate">{v.title}</span>
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100 text-[#00873D] text-[9px] font-extrabold border border-emerald-200 shrink-0">
+                                  🔒 TTLock (Автодоступ)
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-500 break-words">{v.address}</div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      💡 Выберите 1 или несколько кортов города для проведения матчей турнира
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Адрес / Стадион (например: Проспект Металлургов, 25/3 (Стадион Строитель))"
+                        value={editTournCustomAddress}
+                        onChange={(e) => setEditTournCustomAddress(e.target.value)}
+                        className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#00B050] outline-hidden transition-all"
+                      />
+                      <button
+                        type="button"
+                        data-testid="pick-tournament-location-btn"
+                        onClick={handlePickOnMap}
+                        className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
+                        title="Выбрать точку на карте"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-[#00B050]" />
+                        <span>📍 Выбрать на карте</span>
+                      </button>
+                    </div>
+                    {editTournLat && editTournLng ? (
+                      <p className="text-[11px] text-[#00B050] flex items-center gap-1 font-medium break-words">
+                        ✓ Выбрана точка: {editTournCustomAddress || `${editTournLat.toFixed(5)}, ${editTournLng.toFixed(5)}`}
+                      </p>
+                    ) : (
+                      <p className="text-[10px] text-slate-400">
+                        Нажмите кнопку «Выбрать на карте», чтобы указать точные координаты стадиона или дворовой коробки
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Дата старта турнира и время начала */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Дата начала</label>
+                  <input
+                    type="date"
+                    value={editTournStartDate}
+                    onChange={(e) => setEditTournStartDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 outline-hidden"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Время первых матчей</label>
+                  <input
+                    type="time"
+                    value={editTournStartTime}
+                    onChange={(e) => setEditTournStartTime(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 outline-hidden"
+                  />
+                </div>
+              </div>
+
+              {/* Регламент турнира */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Регламент и правила проведения турнира</label>
+                <textarea
+                  rows={4}
+                  value={editTournRules}
+                  onChange={(e) => setEditTournRules(e.target.value)}
+                  placeholder="Опишите регламент, форму проведения, правила судейства и награждения..."
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden resize-none font-mono"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('detail')}
+                  className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex-1 py-2.5 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm shadow-md active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
+                >
+                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                  <span>💾 Сохранить изменения</span>
+                </button>
+              </div>
+            </form>
           )}
 
           {/* TAB 6: TEAM DETAIL VIEW */}
@@ -1744,6 +2329,114 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               >
                 Отправить заявку
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* Manual Add Team Modal */}
+        {manualAddTeamModalOpen && (
+          <div className="fixed inset-0 z-60 flex items-center justify-center p-3 bg-black/60 backdrop-blur-xs animate-fade-in">
+            <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-4 space-y-3.5">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-[#00B050]" />
+                  <h3 className="text-sm font-bold text-slate-900">Добавить команду в турнир</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setManualAddTeamModalOpen(false)}
+                  className="w-6 h-6 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Toggle Existing vs New */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl text-xs font-bold text-slate-600">
+                <button
+                  type="button"
+                  onClick={() => setManualAddMode('EXISTING')}
+                  className={`py-1.5 rounded-lg transition-all cursor-pointer ${
+                    manualAddMode === 'EXISTING'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Выбрать существующую
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setManualAddMode('NEW')}
+                  className={`py-1.5 rounded-lg transition-all cursor-pointer ${
+                    manualAddMode === 'NEW'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Создать новую команду
+                </button>
+              </div>
+
+              <form onSubmit={handleManualAddTeamSubmit} className="space-y-3">
+                {manualAddMode === 'EXISTING' ? (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Выберите команду из списка
+                    </label>
+                    {manualAddLoading ? (
+                      <div className="py-4 flex justify-center text-slate-400">
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                      </div>
+                    ) : allTeams.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-2">Команды не найдены</p>
+                    ) : (
+                      <select
+                        value={selectedTeamIdForManual}
+                        onChange={(e) => setSelectedTeamIdForManual(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
+                      >
+                        {allTeams.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} ({t.sportType}) • Капитан: {t.captain?.full_name || 'Не указан'}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Название новой команды *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Например: Спартак-2"
+                      value={manualNewTeamName}
+                      onChange={(e) => setManualNewTeamName(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#00B050] outline-hidden"
+                    />
+                  </div>
+                )}
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setManualAddTeamModalOpen(false)}
+                    className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                  >
+                    Отмена
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={manualAddLoading}
+                    className="flex-1 py-2 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs shadow-md active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    {manualAddLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                    <span>Добавить в турнир</span>
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}

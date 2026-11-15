@@ -2046,5 +2046,136 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await b.close();
       }
     }, 45000);
+
+    it('T10: Полное управление турниром (RBAC, редактирование параметров и регламента, переключение локации TTLock/карта, ручные команды, удаление турнира)', async () => {
+      // 1. Создаем турнир через captainToken (captainUser - организатор)
+      const resCreate = await request(app)
+        .post('/api/tournaments')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'QA Турнир для Управления',
+          sportType: 'FOOTBALL',
+          format: 'SINGLE_ELIMINATION',
+          maxTeams: 8,
+          minPlayersPerTeam: 3,
+          groundId: testGround.id,
+          startDate: new Date(Date.now() + 86400000).toISOString(),
+          startTime: '10:00',
+        });
+      expect(resCreate.status).toBe(201);
+      const testTourn = resCreate.body.data;
+      expect(testTourn?.id).toBeDefined();
+
+      // Создаем тестовую команду
+      const testTeamRes = await request(app)
+        .post('/api/teams')
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          name: 'QA Команда Управления ' + Date.now(),
+          sportType: 'FOOTBALL',
+          emblemConfig: { shape: 'shield', bgColor: '#00B050', accentColor: '#FFFFFF', icon: 'ball' },
+        });
+      const testTeam = testTeamRes.body.data;
+      expect(testTeam?.id).toBeDefined();
+
+      // 2. ПРОВЕРКА ПРАВ (RBAC): попытка обычного пользователя (playerToken) вызвать управляющие эндпоинты -> 403 Forbidden
+      const resPlayerPut = await request(app)
+        .put(`/api/tournaments/${testTourn.id}`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({ title: 'Хакнутый турнир' });
+      expect(resPlayerPut.status).toBe(403);
+      expect(resPlayerPut.body.success).toBe(false);
+
+      const resPlayerManualAdd = await request(app)
+        .post(`/api/tournaments/${testTourn.id}/teams/manual`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({ teamId: testTeam.id });
+      expect(resPlayerManualAdd.status).toBe(403);
+      expect(resPlayerManualAdd.body.success).toBe(false);
+
+      const resPlayerRemoveTeam = await request(app)
+        .delete(`/api/tournaments/${testTourn.id}/teams/${testTeam.id}`)
+        .set('Authorization', `Bearer ${playerToken}`);
+      expect(resPlayerRemoveTeam.status).toBe(403);
+      expect(resPlayerRemoveTeam.body.success).toBe(false);
+
+      const resPlayerDelete = await request(app)
+        .delete(`/api/tournaments/${testTourn.id}`)
+        .set('Authorization', `Bearer ${playerToken}`);
+      expect(resPlayerDelete.status).toBe(403);
+      expect(resPlayerDelete.body.success).toBe(false);
+
+      // 3. УСПЕШНОЕ РЕДАКТИРОВАНИЕ ПАРАМЕТРОВ ОРГАНИЗАТОРОМ (captainToken):
+      // Смена названия, времени, регламента и переключение на кастомную локацию на карте
+      const resEdit = await request(app)
+        .put(`/api/tournaments/${testTourn.id}`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          title: 'QA Турнир Отредактирован Организатором',
+          startTime: '12:30',
+          matchDurationMinutes: 60,
+          rulesText: 'Новый строгий регламент турнира 2026: матчи по 60 минут.',
+          customAddress: 'Проспект Металлургов, 25/3 (Стадион Строитель)',
+          customLat: 50.0612,
+          customLng: 72.9924,
+        });
+      expect(resEdit.status).toBe(200);
+      expect(resEdit.body.success).toBe(true);
+      expect(resEdit.body.data.title).toBe('QA Турнир Отредактирован Организатором');
+      expect(resEdit.body.data.startTime).toBe('12:30');
+      expect(resEdit.body.data.customAddress).toBe('Проспект Металлургов, 25/3 (Стадион Строитель)');
+      expect(resEdit.body.data.customLat).toBe(50.0612);
+
+      // 4. РУЧНОЕ ДОБАВЛЕНИЕ КОМАНДЫ (Сценарий А: выбор существующей команды)
+      const resManualAddA = await request(app)
+        .post(`/api/tournaments/${testTourn.id}/teams/manual`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({ teamId: testTeam.id });
+      expect(resManualAddA.status).toBe(200);
+      expect(resManualAddA.body.success).toBe(true);
+      expect(resManualAddA.body.data.status).toBe('APPROVED');
+
+      // РУЧНОЕ ДОБАВЛЕНИЕ КОМАНДЫ (Сценарий Б: быстрое создание новой команды)
+      const resManualAddB = await request(app)
+        .post(`/api/tournaments/${testTourn.id}/teams/manual`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({
+          teamName: 'QA Новая Ручная Команда ' + Date.now(),
+        });
+      expect(resManualAddB.status).toBe(200);
+      expect(resManualAddB.body.success).toBe(true);
+      expect(resManualAddB.body.data.status).toBe('APPROVED');
+
+      // 5. УДАЛЕНИЕ (СНЯТИЕ) КОМАНДЫ ИЗ ТУРНИРА
+      const resRemoveTeam = await request(app)
+        .delete(`/api/tournaments/${testTourn.id}/teams/${testTeam.id}`)
+        .set('Authorization', `Bearer ${captainToken}`);
+      expect(resRemoveTeam.status).toBe(200);
+      expect(resRemoveTeam.body.success).toBe(true);
+
+      // Проверяем, что заявка удалена
+      const checkApp = await prisma.tournamentApplication.findUnique({
+        where: {
+          tournamentId_teamId: {
+            tournamentId: testTourn.id,
+            teamId: testTeam.id,
+          },
+        },
+      });
+      expect(checkApp).toBeNull();
+
+      // 6. ПОЛНОЕ УДАЛЕНИЕ ТУРНИРА АДМИНИСТРАТОРОМ (adminToken)
+      const resAdminDelete = await request(app)
+        .delete(`/api/tournaments/${testTourn.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(resAdminDelete.status).toBe(200);
+      expect(resAdminDelete.body.success).toBe(true);
+
+      // Проверяем удаление из базы данных
+      const checkTourn = await prisma.tournament.findUnique({
+        where: { id: testTourn.id },
+      });
+      expect(checkTourn).toBeNull();
+    });
   });
 });

@@ -210,13 +210,13 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
             </div>
           </div>
 
-          {/* 1. ПРЕДМАТЧЕВЫЙ ЧЕК-ИН (Фейс-контроль у поля) */}
+          {/* 1. ПРЕДМАТЧЕВЫЙ ЧЕК-ИН (Проверка состава) */}
           {!isLive && !isCompleted && (
             <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                   <Users className="w-4 h-4 text-[#00B050]" />
-                  Предматчевый чек-ин (Фейс-контроль)
+                  Явка состава на матч
                 </span>
                 <span className="text-[10px] font-bold text-[#00B050] bg-[#E8F8F0] px-2 py-0.5 rounded-md">
                   Отмечено: {attendedIds.length}
@@ -252,8 +252,8 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                             className="w-6 h-6 rounded-full object-cover shrink-0 border border-slate-200"
                           />
                         ) : (
-                          <div className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-[10px] shrink-0">
-                            👤
+                          <div className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 font-bold flex items-center justify-center text-[10px] shrink-0">
+                            {(player.user?.full_name || 'И').charAt(0).toUpperCase()}
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
@@ -293,8 +293,8 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                             className="w-6 h-6 rounded-full object-cover shrink-0 border border-slate-200"
                           />
                         ) : (
-                          <div className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-[10px] shrink-0">
-                            👤
+                          <div className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 font-bold flex items-center justify-center text-[10px] shrink-0">
+                            {(player.user?.full_name || 'И').charAt(0).toUpperCase()}
                           </div>
                         )}
                         <div className="min-w-0 flex-1">

@@ -1442,9 +1442,9 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       {/* Roster & Face photos grid */}
                       <div className="pt-2 border-t border-slate-100">
                         <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1.5">
-                          Состав и фейс-контроль игроков:
+                          Заявленный состав игроков:
                         </span>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                           {(app.team.roster || []).map((player) => (
                             <div
                               key={player.id}
@@ -1453,36 +1453,26 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                               {player.facePhotoData ? (
                                 <img
                                   src={player.facePhotoData}
-                                  alt="Face"
+                                  alt={player.user?.full_name || 'Игрок'}
                                   className="w-8 h-8 rounded-full object-cover shrink-0 border border-slate-300"
                                 />
                               ) : (
-                                <div className="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center text-xs shrink-0">
-                                  👤
+                                <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-600 font-bold flex items-center justify-center text-xs shrink-0">
+                                  {(player.user?.full_name || 'И').charAt(0).toUpperCase()}
                                 </div>
                               )}
                               <div className="min-w-0 flex-1">
-                                <div className="text-[11px] font-bold text-slate-800 truncate">
-                                  #{player.jerseyNumber} {player.user?.full_name}
+                                <div className="text-[11px] font-bold text-slate-800 leading-tight">
+                                  #{player.jerseyNumber} {player.user?.full_name || 'Игрок'}
                                 </div>
-                                <div className="text-[10px] text-slate-400 flex items-center gap-1">
-                                  <span>{player.role}</span>
-                                  {player.verificationStatus === 'VERIFIED' && (
-                                    <span className="text-[#00B050] font-bold">✓</span>
-                                  )}
+                                <div className="text-[10px] text-slate-500 mt-0.5">
+                                  {player.role === 'CAPTAIN'
+                                    ? '👑 Капитан'
+                                    : player.role === 'GOALKEEPER'
+                                    ? '🧤 Вратарь'
+                                    : '⚽ Игрок'}
                                 </div>
                               </div>
-
-                              {isOrganizer && player.verificationStatus !== 'VERIFIED' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleVerifyPlayer(player.id, 'VERIFIED')}
-                                  className="p-1 bg-[#00B050] text-white rounded-md text-[10px]"
-                                  title="Верифицировать лицо"
-                                >
-                                  ✓
-                                </button>
-                              )}
                             </div>
                           ))}
                         </div>
@@ -1907,7 +1897,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     </div>
 
                     <p className="text-[11px] text-slate-500 leading-snug">
-                      💡 Отправьте эту ссылку игрокам. При переходе они смогут выбрать номер, амплуа, сделать селфи-верификацию и сразу вступить в вашу команду.
+                      💡 Отправьте эту ссылку игрокам. При переходе они смогут выбрать игровой номер, амплуа, добавить фото (по желанию) и сразу вступить в вашу команду.
                     </p>
                   </div>
                 );
@@ -1919,7 +1909,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   <div className="flex items-center justify-between">
                     <h4 className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
                       <Camera className="w-4 h-4 text-[#00B050]" />
-                      <span>Обновление фото лица и игрового номера</span>
+                      <span>Обновление фото и игрового номера</span>
                     </h4>
                     <button
                       type="button"
@@ -2014,7 +2004,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     Сетка игроков в команде ({selectedTeam.roster?.length || 0})
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    Фейс-контроль и игровые номера
+                    Состав и игровые номера
                   </span>
                 </div>
 
@@ -2047,8 +2037,8 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                                 className="w-12 h-12 rounded-xl object-cover border border-slate-200 shadow-2xs"
                               />
                             ) : (
-                              <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-base text-slate-400">
-                                👤
+                              <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-sm font-bold text-slate-500">
+                                {(member.user?.full_name || 'И').charAt(0).toUpperCase()}
                               </div>
                             )}
                             <div className="absolute -bottom-1.5 -right-1.5">
@@ -2060,7 +2050,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
                           {/* Member Info */}
                           <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <h5 className="text-xs sm:text-sm font-bold text-slate-900 break-words leading-tight">
                                 {member.user?.full_name || 'Участник'}
                               </h5>
@@ -2079,16 +2069,6 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                                   ? '🧤 Вратарь'
                                   : '⚽ Игрок'}
                               </span>
-                              <span>•</span>
-                              {member.verificationStatus === 'VERIFIED' ? (
-                                <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60">
-                                  ✓ Верифицирован
-                                </span>
-                              ) : (
-                                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60">
-                                  ⏳ На проверке
-                                </span>
-                              )}
                             </div>
 
                             {/* Inline Jersey Edit Mode for Captain */}

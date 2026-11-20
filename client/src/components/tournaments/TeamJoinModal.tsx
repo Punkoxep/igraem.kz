@@ -75,11 +75,6 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
       return;
     }
 
-    if (!facePhoto) {
-      setError('Загрузите фотографию лица для прохождения фейс-контроля');
-      return;
-    }
-
     setSubmitting(true);
     setError(null);
 
@@ -87,7 +82,7 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
       const res = await api.joinTeamByInvite(code.trim().toUpperCase(), {
         jerseyNumber: Number(jerseyNumber),
         role,
-        facePhotoData: facePhoto,
+        facePhotoData: facePhoto || '',
       });
 
       if (res.success) {
@@ -142,7 +137,7 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
               </div>
               <h4 className="text-base font-bold text-slate-900">Вы успешно вступили в команду!</h4>
               <p className="text-xs text-slate-500">
-                Ваша заявка и фото лица направлены капитану и организаторам турнира.
+                Вы успешно добавлены в официальный состав команды.
               </p>
               <button
                 type="button"
@@ -239,7 +234,7 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={submitting || !code.trim() || !facePhoto}
+                  disabled={submitting || !code.trim()}
                   className="w-full py-3 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-98 disabled:opacity-50 cursor-pointer"
                 >
                   {submitting ? (

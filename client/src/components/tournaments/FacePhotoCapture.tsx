@@ -97,10 +97,10 @@ export const FacePhotoCapture: React.FC<FacePhotoCaptureProps> = ({ value, onCha
       <div className="flex items-center justify-between">
         <div>
           <label className="text-xs font-bold text-slate-800 block">
-            Фотография лица для фейс-контроля <span className="text-red-500">*</span>
+            Фото игрока (по желанию)
           </label>
           <p className="text-[10px] text-slate-500">
-            Обязательно для предматчевой проверки судьей у поля (Canvas-санитизация)
+            Аватар в составе команды и протоколе матча (Canvas-очистка файла)
           </p>
         </div>
         {previewUrl && (

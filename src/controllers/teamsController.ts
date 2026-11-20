@@ -72,8 +72,8 @@ export class TeamsController {
             userId,
             role: 'CAPTAIN',
             jerseyNumber: 10,
-            facePhotoData: '', // капитан может добавить свое фото позже при вступлении в турнир
-            verificationStatus: 'PENDING',
+            facePhotoData: '',
+            verificationStatus: 'VERIFIED',
           },
         });
 
@@ -269,7 +269,7 @@ export class TeamsController {
 
       const { inviteCode } = req.params;
       const { jerseyNumber, role, facePhotoData, facePhoto } = req.body;
-      const photoToValidate = facePhotoData || facePhoto;
+      const photoToValidate = facePhotoData !== undefined ? facePhotoData : facePhoto;
 
       const team = await prisma.team.findUnique({
         where: { inviteCode: inviteCode.toUpperCase() },
@@ -297,10 +297,14 @@ export class TeamsController {
       // Проверка роли
       const playerRole = role === 'GOALKEEPER' ? 'GOALKEEPER' : 'PLAYER';
 
-      // 100% валидация фото лица через mediaSanitizer (Magic Bytes, лимит 500 КБ, защита от XSS)
-      const photoResult = validateAndSanitizeFacePhoto(photoToValidate);
-      if (!photoResult.isValid) {
-        return res.status(400).json({ success: false, message: photoResult.error });
+      // Добровольная загрузка фото игрока (Canvas-санитизация, Magic Bytes, лимит 500 КБ)
+      let sanitizedPhoto = '';
+      if (photoToValidate && typeof photoToValidate === 'string' && photoToValidate.trim().length > 0) {
+        const photoResult = validateAndSanitizeFacePhoto(photoToValidate);
+        if (!photoResult.isValid) {
+          return res.status(400).json({ success: false, message: photoResult.error });
+        }
+        sanitizedPhoto = photoResult.sanitized;
       }
 
       const newMember = await prisma.teamRoster.create({
@@ -309,8 +313,8 @@ export class TeamsController {
           userId,
           role: playerRole,
           jerseyNumber: num,
-          facePhotoData: photoResult.sanitized,
-          verificationStatus: 'PENDING',
+          facePhotoData: sanitizedPhoto,
+          verificationStatus: 'VERIFIED',
         },
         include: {
           user: {
@@ -408,7 +412,7 @@ export class TeamsController {
 
       const { id: teamId, userId: targetUserId } = req.params;
       const { jerseyNumber, role, facePhotoData, facePhoto } = req.body;
-      const photoToValidate = facePhotoData || facePhoto;
+      const photoToValidate = facePhotoData !== undefined ? facePhotoData : facePhoto;
 
       const team = await prisma.team.findUnique({
         where: { id: teamId },
@@ -475,13 +479,18 @@ export class TeamsController {
         }
       }
 
-      if (photoToValidate !== undefined && photoToValidate !== '') {
-        const photoResult = validateAndSanitizeFacePhoto(photoToValidate);
-        if (!photoResult.isValid) {
-          return res.status(400).json({ success: false, message: photoResult.error });
+      if (photoToValidate !== undefined) {
+        if (photoToValidate && typeof photoToValidate === 'string' && photoToValidate.trim().length > 0) {
+          const photoResult = validateAndSanitizeFacePhoto(photoToValidate);
+          if (!photoResult.isValid) {
+            return res.status(400).json({ success: false, message: photoResult.error });
+          }
+          updateData.facePhotoData = photoResult.sanitized;
+          updateData.verificationStatus = 'VERIFIED';
+        } else {
+          updateData.facePhotoData = '';
+          updateData.verificationStatus = 'VERIFIED';
         }
-        updateData.facePhotoData = photoResult.sanitized;
-        updateData.verificationStatus = 'PENDING';
       }
 
       const updated = await prisma.teamRoster.update({

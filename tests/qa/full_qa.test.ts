@@ -2563,5 +2563,200 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         expect(appCode).toContain('handleMarkIssueReplyRead');
       });
     });
+
+    describe('БЛОК Е. Отключение модерации фото игроков и фейс-контроля', () => {
+      it('E1: Вступление в команду без фото, обновление фото с Canvas-очисткой, допуск команды без фото в турнирную сетку', async () => {
+        // 1. Создаем команду без фото у капитана
+        const noPhotoTeam = await prisma.team.create({
+          data: {
+            name: 'QA Без Фото ФК ' + Date.now(),
+            slug: 'qa-no-photo-team-' + Date.now(),
+            sportType: 'FOOTBALL',
+            captainId: captainUser.id,
+            inviteCode: 'NOPH' + Math.floor(1000 + Math.random() * 9000),
+            emblemConfig: { shape: 'shield', icon: 'ball', bgColor: '#00B050', accentColor: '#FFFFFF' },
+            roster: {
+              create: [
+                { userId: captainUser.id, role: 'CAPTAIN', jerseyNumber: 10, facePhotoData: '', verificationStatus: 'VERIFIED' },
+              ],
+            },
+          },
+        });
+
+        // Сценарий 1: Игрок вступает по инвайт-коду БЕЗ ЗАГРУЗКИ ФОТО
+        const joinNoPhotoRes = await request(app)
+          .post(`/api/teams/join/${noPhotoTeam.inviteCode}`)
+          .set('Authorization', `Bearer ${playerToken}`)
+          .send({
+            jerseyNumber: 11,
+            role: 'PLAYER',
+            // facePhotoData НЕ передается!
+          });
+
+        expect([200, 201]).toContain(joinNoPhotoRes.status);
+        expect(joinNoPhotoRes.body.success).toBe(true);
+        expect(joinNoPhotoRes.body.data.jerseyNumber).toBe(11);
+        expect(joinNoPhotoRes.body.data.facePhotoData).toBe('');
+
+        // Сценарий 2: Игрок обновляет фото через «Обновить фото и номер» с Canvas WebP санитизацией
+        const updatePhotoRes = await request(app)
+          .patch(`/api/teams/${noPhotoTeam.id}/roster/${playerUser.id}`)
+          .set('Authorization', `Bearer ${playerToken}`)
+          .send({
+            facePhotoData: validWebp,
+          });
+
+        expect(updatePhotoRes.status).toBe(200);
+        expect(updatePhotoRes.body.success).toBe(true);
+        expect(updatePhotoRes.body.data.facePhotoData).toBe(validWebp);
+        expect(updatePhotoRes.body.data.verificationStatus).toBe('VERIFIED');
+
+        // Очистка фото обратно в пустую строку
+        const clearPhotoRes = await request(app)
+          .patch(`/api/teams/${noPhotoTeam.id}/roster/${playerUser.id}`)
+          .set('Authorization', `Bearer ${playerToken}`)
+          .send({
+            facePhotoData: '',
+          });
+        expect(clearPhotoRes.status).toBe(200);
+        expect(clearPhotoRes.body.data.facePhotoData).toBe('');
+
+        // Сценарий 3: Команда с игроками без фото без проблем подает заявку на турнир, одобряется организатором и попадает в сгенерированную сетку
+        const userC = await prisma.user.upsert({
+          where: { email: 'qa_captain_c_nophoto@igraem.kz' },
+          update: {},
+          create: {
+            email: 'qa_captain_c_nophoto@igraem.kz',
+            password_hash: 'hashed',
+            full_name: 'QA Капитан Без Фото',
+            phone_number: '+77009990091',
+            role: 'user',
+            roles: ['user'],
+          },
+        });
+        const userC_player = await prisma.user.upsert({
+          where: { email: 'qa_player_c_nophoto@igraem.kz' },
+          update: {},
+          create: {
+            email: 'qa_player_c_nophoto@igraem.kz',
+            password_hash: 'hashed',
+            full_name: 'QA Игрок Без Фото',
+            phone_number: '+77009990092',
+            role: 'user',
+            roles: ['user'],
+          },
+        });
+        const tokenC = jwt.sign(
+          { id: userC.id, email: userC.email, full_name: userC.full_name, role: 'user', roles: ['user'] },
+          ENV.JWT_SECRET,
+          { expiresIn: '2h' }
+        );
+
+        const noPhotoTeamB = await prisma.team.create({
+          data: {
+            name: 'QA Соперники Без Фото ' + Date.now(),
+            slug: 'qa-no-photo-b-' + Date.now(),
+            sportType: 'FOOTBALL',
+            captainId: userC.id,
+            inviteCode: 'NOPB' + Math.floor(1000 + Math.random() * 9000),
+            emblemConfig: { shape: 'circle', icon: 'eagle', bgColor: '#DC2626', accentColor: '#FFFFFF' },
+            roster: {
+              create: [
+                { userId: userC.id, role: 'CAPTAIN', jerseyNumber: 1, facePhotoData: '', verificationStatus: 'VERIFIED' },
+                { userId: userC_player.id, role: 'PLAYER', jerseyNumber: 9, facePhotoData: '', verificationStatus: 'VERIFIED' },
+              ],
+            },
+          },
+        });
+
+        const tournNoPhoto = await prisma.tournament.create({
+          data: {
+            title: 'QA Кубок Без Фейсконтроля',
+            sportType: 'FOOTBALL',
+            format: 'SINGLE_ELIMINATION',
+            status: 'REGISTRATION',
+            maxTeams: 2,
+            minPlayersPerTeam: 2,
+            rulesText: 'Регламент тестового турнира',
+            matchDurationMinutes: 45,
+            startDate: new Date(Date.now() + 86400000),
+            endDate: new Date(Date.now() + 86400000 * 2),
+            organizerId: captainUser.id,
+          },
+        });
+
+        const applyResA = await request(app)
+          .post(`/api/tournaments/${tournNoPhoto.id}/apply`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({ teamId: noPhotoTeam.id });
+        expect(applyResA.status).toBe(201);
+
+        const applyResB = await request(app)
+          .post(`/api/tournaments/${tournNoPhoto.id}/apply`)
+          .set('Authorization', `Bearer ${tokenC}`)
+          .send({ teamId: noPhotoTeamB.id });
+        expect(applyResB.status).toBe(201);
+
+        await prisma.tournamentApplication.updateMany({
+          where: { tournamentId: tournNoPhoto.id },
+          data: { status: 'APPROVED' },
+        });
+
+        const bracketRes = await request(app)
+          .post(`/api/tournaments/${tournNoPhoto.id}/generate-bracket`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            groundId: testGround.id,
+            startDate: new Date(Date.now() + 86400000).toISOString(),
+          });
+
+        expect(bracketRes.status).toBe(200);
+        expect(bracketRes.body.success).toBe(true);
+        expect(bracketRes.body.data.matches.length).toBeGreaterThanOrEqual(1);
+
+        // Очистка
+        await prisma.tournamentMatch.deleteMany({ where: { tournamentId: tournNoPhoto.id } });
+        await prisma.tournamentApplication.deleteMany({ where: { tournamentId: tournNoPhoto.id } });
+        await prisma.tournament.delete({ where: { id: tournNoPhoto.id } });
+        await prisma.teamRoster.deleteMany({ where: { teamId: { in: [noPhotoTeam.id, noPhotoTeamB.id] } } });
+        await prisma.team.deleteMany({ where: { id: { in: [noPhotoTeam.id, noPhotoTeamB.id] } } });
+      });
+
+      it('E2: UI верификация: отсутствие бейджей фейс-контроля, переименование подзаголовков и текстов инвайта', () => {
+        const tournModalPath = path.resolve(__dirname, '../../client/src/components/tournaments/TournamentsModal.tsx');
+        const joinModalPath = path.resolve(__dirname, '../../client/src/components/tournaments/TeamJoinModal.tsx');
+        const photoCapturePath = path.resolve(__dirname, '../../client/src/components/tournaments/FacePhotoCapture.tsx');
+        const refModalPath = path.resolve(__dirname, '../../client/src/components/tournaments/RefereeConsoleModal.tsx');
+
+        expect(fs.existsSync(tournModalPath)).toBe(true);
+        expect(fs.existsSync(joinModalPath)).toBe(true);
+        expect(fs.existsSync(photoCapturePath)).toBe(true);
+        expect(fs.existsSync(refModalPath)).toBe(true);
+
+        const tournCode = fs.readFileSync(tournModalPath, 'utf8');
+        const joinCode = fs.readFileSync(joinModalPath, 'utf8');
+        const photoCaptureCode = fs.readFileSync(photoCapturePath, 'utf8');
+        const refCode = fs.readFileSync(refModalPath, 'utf8');
+
+        // Проверяем TournamentsModal: обновленный подзаголовок, отсутствие На проверке в сетке
+        expect(tournCode).toContain('Состав и игровые номера');
+        expect(tournCode).toContain('добавить фото (по желанию) и сразу вступить в вашу команду');
+        expect(tournCode).not.toContain('⏳ На проверке');
+        expect(tournCode).not.toContain('✓ Верифицирован');
+        expect(tournCode).not.toContain('title="Верифицировать лицо"');
+
+        // Проверяем TeamJoinModal: опциональное фото, отсутствие требования фейс-контроля
+        expect(joinCode).not.toContain('!facePhoto');
+        expect(joinCode).not.toContain('Загрузите фотографию лица для прохождения фейс-контроля');
+
+        // Проверяем FacePhotoCapture: добровольная загрузка с сохранением Canvas
+        expect(photoCaptureCode).toContain('Фото игрока (по желанию)');
+        expect(photoCaptureCode).toContain('canvas.toDataURL');
+
+        // Проверяем RefereeConsoleModal: переименование чек-ина
+        expect(refCode).toContain('Явка состава на матч');
+        expect(refCode).not.toContain('Предматчевый чек-ин (Фейс-контроль)');
+      });
+    });
   });
 });

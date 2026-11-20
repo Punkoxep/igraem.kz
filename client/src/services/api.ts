@@ -557,6 +557,26 @@ class ApiService {
     });
   }
 
+  public async replyToIssue(
+    issueId: string,
+    payload: { replyText: string; status?: 'NEW' | 'IN_PROGRESS' | 'RESOLVED' | string }
+  ): Promise<{ success: boolean; message?: string; data?: any }> {
+    return this.request(`/admin/issues/${issueId}/reply`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async getUnreadIssueReplies(): Promise<{ success: boolean; data: any[] }> {
+    return this.request('/reports/unread-replies');
+  }
+
+  public async markIssueReplyRead(issueId: string): Promise<{ success: boolean; message?: string }> {
+    return this.request(`/reports/${issueId}/mark-reply-read`, {
+      method: 'PATCH',
+    });
+  }
+
   // --- Events & Tournaments APIs ---
   public async applyForEvent(payload: {
     title: string;

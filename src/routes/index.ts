@@ -269,9 +269,21 @@ router.post('/matches/:id/action', authenticateJwt, MatchesController.handleMatc
 
 // --- Issue Reports & User Complaints Routes ---
 router.post('/issues', authenticateJwt, IssuesController.createIssue as any);
+router.post('/reports', authenticateJwt, IssuesController.createIssue as any);
 router.get('/admin/issues', authenticateJwt, requireAdmin, IssuesController.getAdminIssues as any);
+router.get('/admin/reports', authenticateJwt, requireAdmin, IssuesController.getAdminIssues as any);
 router.patch('/admin/issues/:id', authenticateJwt, requireAdmin, IssuesController.updateAdminIssueStatus as any);
+router.patch('/admin/reports/:id', authenticateJwt, requireAdmin, IssuesController.updateAdminIssueStatus as any);
 router.post('/admin/issues/:id/status', authenticateJwt, requireAdmin, IssuesController.updateAdminIssueStatus as any);
+router.post('/admin/reports/:id/status', authenticateJwt, requireAdmin, IssuesController.updateAdminIssueStatus as any);
+router.post('/admin/issues/:id/reply', authenticateJwt, requireAdmin, IssuesController.replyToIssue as any);
+router.post('/admin/reports/:id/reply', authenticateJwt, requireAdmin, IssuesController.replyToIssue as any);
+router.get('/reports/unread-replies', authenticateJwt, IssuesController.getUnreadReplies as any);
+router.get('/issues/unread-replies', authenticateJwt, IssuesController.getUnreadReplies as any);
+router.patch('/reports/:id/mark-reply-read', authenticateJwt, IssuesController.markReplyRead as any);
+router.patch('/issues/:id/mark-reply-read', authenticateJwt, IssuesController.markReplyRead as any);
+router.post('/reports/:id/mark-reply-read', authenticateJwt, IssuesController.markReplyRead as any);
+router.post('/issues/:id/mark-reply-read', authenticateJwt, IssuesController.markReplyRead as any);
 
 // --- Pickup Games / Matchmaking (Lobbies) Routes ---
 router.post('/lobbies', authenticateJwt, LobbiesController.createLobby as any);

@@ -2416,6 +2416,152 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         expect(appCode).toContain('🚪');
         expect(appCode).toContain('Открыть дверь для выхода');
       });
+
+      it('D1: Полный цикл ответа на жалобу: создание жалобы -> ответ админа со сменой статуса -> получение непрочитанного ответа -> отметка о прочтении', async () => {
+        // 1. Создаем обращение от имени captainToken (обычный игрок)
+        const createRes = await request(app)
+          .post('/api/issues')
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            groundId: testGround.id,
+            message: 'В сетке ворот большая дыра, мяч улетает в кусты!',
+          });
+
+        expect(createRes.status).toBe(201);
+        expect(createRes.body.success).toBe(true);
+        const issueId = createRes.body.data.id;
+        expect(issueId).toBeDefined();
+
+        // Проверяем, что админу было создано inAppNotification
+        const adminNotif = await prisma.inAppNotification.findFirst({
+          where: {
+            userId: adminUser.id,
+            type: 'NEW_ISSUE',
+            issueId: issueId,
+          },
+        });
+        expect(adminNotif).not.toBeNull();
+        expect(adminNotif?.title).toContain('жалоба');
+
+        // 2. Обычный игрок не может отправить ответ (403 Forbidden)
+        const forbiddenRes = await request(app)
+          .post(`/api/admin/reports/${issueId}/reply`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            replyText: 'Я сам себе админ',
+          });
+        expect(forbiddenRes.status).toBe(403);
+        expect(forbiddenRes.body.success).toBe(false);
+
+        // 3. Админ запрашивает список жалоб и видит новую жалобу
+        const listRes = await request(app)
+          .get('/api/admin/issues')
+          .set('Authorization', `Bearer ${adminToken}`);
+        expect(listRes.status).toBe(200);
+        expect(listRes.body.success).toBe(true);
+        const found = listRes.body.data.find((iss: any) => iss.id === issueId);
+        expect(found).toBeDefined();
+        expect(found.status).toBe('NEW');
+
+        // 4. Админ отправляет ответ через /api/admin/reports/:id/reply со сменой статуса на RESOLVED
+        const replyRes = await request(app)
+          .post(`/api/admin/reports/${issueId}/reply`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({
+            replyText: 'Сетку на воротах полностью заменили новой. Приятной игры!',
+            status: 'RESOLVED',
+          });
+
+        expect(replyRes.status).toBe(200);
+        expect(replyRes.body.success).toBe(true);
+        expect(replyRes.body.data.status).toBe('RESOLVED');
+        expect(replyRes.body.data.adminReply).toContain('Сетку на воротах полностью заменили');
+
+        // Проверяем, что игроку создано inAppNotification с типом ISSUE_REPLY
+        const userNotif = await prisma.inAppNotification.findFirst({
+          where: {
+            userId: captainUser.id,
+            type: 'ISSUE_REPLY',
+            issueId: issueId,
+          },
+        });
+        expect(userNotif).not.toBeNull();
+        expect(userNotif?.title).toContain('Ответ');
+
+        // 5. Игрок запрашивает /api/reports/unread-replies и видит свой ответ
+        const unreadRes = await request(app)
+          .get('/api/reports/unread-replies')
+          .set('Authorization', `Bearer ${captainToken}`);
+
+        expect(unreadRes.status).toBe(200);
+        expect(unreadRes.body.success).toBe(true);
+        expect(Array.isArray(unreadRes.body.data)).toBe(true);
+        const myUnread = unreadRes.body.data.find((iss: any) => iss.id === issueId);
+        expect(myUnread).toBeDefined();
+        expect(myUnread.adminReply).toContain('Сетку на воротах полностью заменили');
+        expect(myUnread.replyReadByUser).toBe(false);
+
+        // 6. Игрок отмечает ответ прочитанным через PATCH /api/reports/:id/mark-reply-read
+        const markRes = await request(app)
+          .patch(`/api/reports/${issueId}/mark-reply-read`)
+          .set('Authorization', `Bearer ${captainToken}`);
+
+        expect(markRes.status).toBe(200);
+        expect(markRes.body.success).toBe(true);
+        expect(markRes.body.data.replyReadByUser).toBe(true);
+
+        // 7. Повторный запрос /api/reports/unread-replies больше не содержит этого ответа
+        const secondUnreadRes = await request(app)
+          .get('/api/reports/unread-replies')
+          .set('Authorization', `Bearer ${captainToken}`);
+
+        expect(secondUnreadRes.status).toBe(200);
+        const stillUnread = secondUnreadRes.body.data.find((iss: any) => iss.id === issueId);
+        expect(stillUnread).toBeUndefined();
+
+        // Очистка тестовых данных
+        await prisma.inAppNotification.deleteMany({ where: { issueId } });
+        await prisma.issueReport.delete({ where: { id: issueId } });
+      });
+
+      it('D2: Верстка таблицы админки и модалок: min-width для действий, кнопка Ответить/Изменить ответ, бейдж в ProfileTab', () => {
+        const adminHtmlPath = path.resolve(__dirname, '../../src/public/index.html');
+        const modalPath = path.resolve(__dirname, '../../client/src/components/IssueReplyModal.tsx');
+        const profileTabPath = path.resolve(__dirname, '../../client/src/components/ProfileTab.tsx');
+        const appPath = path.resolve(__dirname, '../../client/src/App.tsx');
+
+        expect(fs.existsSync(adminHtmlPath)).toBe(true);
+        expect(fs.existsSync(modalPath)).toBe(true);
+        expect(fs.existsSync(profileTabPath)).toBe(true);
+        expect(fs.existsSync(appPath)).toBe(true);
+
+        const adminHtml = fs.readFileSync(adminHtmlPath, 'utf8');
+        const modalCode = fs.readFileSync(modalPath, 'utf8');
+        const profileCode = fs.readFileSync(profileTabPath, 'utf8');
+        const appCode = fs.readFileSync(appPath, 'utf8');
+
+        // Проверяем админку: min-width колонки действий, кнопку ответа, модалку
+        expect(adminHtml).toContain('min-width: 170px;');
+        expect(adminHtml).toContain('openIssueReplyModal');
+        expect(adminHtml).toContain('adminIssueReplyModal');
+        expect(adminHtml).toContain('submitAdminIssueReply');
+        expect(adminHtml).toContain('Ответ админа');
+
+        // Проверяем модалку пользователя на клиенте
+        expect(modalCode).toContain('Ответ от администрации IGRAEM.KZ');
+        expect(modalCode).toContain('Понятно');
+        expect(modalCode).toContain('Официальный ответ администрации');
+
+        // Проверяем бейдж и кнопку перехода в админку в ProfileTab
+        expect(profileCode).toContain('newIssuesCount');
+        expect(profileCode).toContain('/admin');
+        expect(profileCode).toContain('Админ-панель');
+
+        // Проверяем интеграцию в App.tsx
+        expect(appCode).toContain('IssueReplyModal');
+        expect(appCode).toContain('unreadIssueReplies');
+        expect(appCode).toContain('handleMarkIssueReplyRead');
+      });
     });
   });
 });

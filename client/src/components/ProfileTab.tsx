@@ -140,10 +140,30 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   const [isForceUnlocking, setIsForceUnlocking] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [isAdminEventsModalOpen, setIsAdminEventsModalOpen] = useState(false);
+  const [newIssuesCount, setNewIssuesCount] = useState<number>(0);
 
   useEffect(() => {
     if (userProfile?.email !== undefined) {
       setLocalEmail(userProfile.email || '');
+    }
+  }, [userProfile]);
+
+  // Load new complaints count for admin badge
+  useEffect(() => {
+    const userRoles = Array.isArray(userProfile?.roles)
+      ? userProfile.roles.map((r: string) => r.toLowerCase())
+      : [(userProfile?.role || '').toLowerCase()];
+    const isAdmin = userRoles.includes('admin') || userRoles.includes('superadmin');
+    if (isAdmin) {
+      api.getAdminIssues({ status: 'NEW' })
+        .then((res) => {
+          if (res && res.metrics && typeof res.metrics.new === 'number') {
+            setNewIssuesCount(res.metrics.new);
+          } else if (res && Array.isArray(res.data)) {
+            setNewIssuesCount(res.data.filter((i: any) => (i.status || '').toUpperCase() === 'NEW').length);
+          }
+        })
+        .catch(() => {});
     }
   }, [userProfile]);
 
@@ -773,6 +793,26 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
                 <Trophy className="w-4 h-4" />
                 <span>Управление турнирами и мероприятиями</span>
               </button>
+            )}
+            {isAdmin && (
+              <a
+                href="/admin"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white font-bold py-3.5 px-4 rounded-xl text-xs transition-all flex items-center justify-between cursor-pointer shadow-xs border border-slate-700"
+              >
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Админ-панель (Жалобы, Брони, Мониторинг)</span>
+                </div>
+                {newIssuesCount > 0 ? (
+                  <span className="bg-red-500 text-white font-black text-[10px] px-2 py-0.5 rounded-full shadow-xs animate-pulse">
+                    {newIssuesCount}
+                  </span>
+                ) : (
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                )}
+              </a>
             )}
           </div>
         );

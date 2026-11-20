@@ -466,6 +466,63 @@ export class NotificationService {
   }
 
   /**
+   * Send a Web Push notification to a specific user by userId
+   */
+  public static async sendPushToUser(
+    userId: string,
+    payload: {
+      title: string;
+      body: string;
+      icon?: string;
+      badge?: string;
+      vibrate?: number[];
+      data?: any;
+    }
+  ) {
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        include: { pushSubscriptions: true },
+      });
+
+      if (!user) return { success: false, error: 'User not found' };
+
+      const subs: any[] = [];
+      if (user.pushSubscriptions && user.pushSubscriptions.length > 0) {
+        for (const s of user.pushSubscriptions) {
+          subs.push({
+            endpoint: s.endpoint,
+            keys: { p256dh: s.p256dh, auth: s.auth },
+          });
+        }
+      } else if (user.push_subscription) {
+        try {
+          subs.push(JSON.parse(user.push_subscription));
+        } catch (e) {}
+      }
+
+      if (subs.length === 0) return { success: false, error: 'No subscriptions' };
+
+      const fullPayload = {
+        title: payload.title,
+        body: payload.body,
+        icon: payload.icon || '/icons/icon-192x192.png',
+        badge: payload.badge || '/icons/badge-72x72.png',
+        vibrate: payload.vibrate || [200, 100, 200],
+        data: payload.data || {},
+      };
+
+      for (const sub of subs) {
+        await this.sendPush(sub, fullPayload);
+      }
+      return { success: true };
+    } catch (err: any) {
+      console.error(`[NotificationService.sendPushToUser] Error:`, err.message);
+      return { success: false, error: err.message };
+    }
+  }
+
+  /**
    * Periodic scheduler task: scans active bookings starting in ~30 minutes
    * and sends push reminders to hosts and guests.
    */

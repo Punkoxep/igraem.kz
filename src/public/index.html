@@ -1128,7 +1128,7 @@
                   <th style="padding: 10px;">Спортивная площадка</th>
                   <th style="padding: 10px; width: 35%;">Суть проблемы / Сообщение</th>
                   <th style="padding: 10px;">Статус</th>
-                  <th style="padding: 10px; text-align: right;">Действие / Смена статуса</th>
+                  <th style="padding: 10px; text-align: right; min-width: 170px;">Действие / Смена статуса</th>
                 </tr>
               </thead>
               <tbody id="adminIssuesTableBody">
@@ -1875,6 +1875,8 @@
             issues = result.issues;
           }
 
+          window.lastLoadedIssues = issues;
+
           if (!tbody) return;
 
           if (issues.length === 0) {
@@ -1892,7 +1894,7 @@
             let statusBadge = '';
             const st = (iss.status || 'NEW').toUpperCase();
             if (st === 'NEW') {
-              statusBadge = `<span class="tag" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);">🔴 Новое</span>`;
+              statusBadge = `<span class="tag" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);">🔴 Новая</span>`;
             } else if (st === 'IN_PROGRESS') {
               statusBadge = `<span class="tag" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4);">🟡 В работе</span>`;
             } else {
@@ -1906,6 +1908,27 @@
             const groundName = iss.ground?.name || 'Школа №11';
             const groundAddress = iss.ground?.address || '';
             const messageText = iss.message || '—';
+
+            let adminReplyHtml = '';
+            if (iss.adminReply) {
+              const repD = iss.repliedAt ? new Date(iss.repliedAt) : null;
+              const repDateStr = repD && !isNaN(repD.getTime())
+                ? repD.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + repD.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+                : '';
+              const readBadge = iss.replyReadByUser
+                ? `<span style="color: #10b981; font-weight: 700; font-size: 10px;">✓ Прочитано игроком</span>`
+                : `<span style="color: #f59e0b; font-weight: 600; font-size: 10px;">⏳ Еще не прочитано</span>`;
+
+              adminReplyHtml = `
+                <div style="margin-top: 8px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-left: 3px solid #10b981; border-radius: 8px; padding: 8px 12px; font-size: 11px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; flex-wrap: wrap; gap: 4px;">
+                    <span style="font-weight: 700; color: #34d399;">💬 Ответ админа${repDateStr ? ` (${repDateStr})` : ''}</span>
+                    ${readBadge}
+                  </div>
+                  <div style="color: #e2e8f0; white-space: pre-wrap; word-break: break-word;">${iss.adminReply}</div>
+                </div>
+              `;
+            }
 
             return `
               <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); vertical-align: top;">
@@ -1926,16 +1949,22 @@
                 </td>
                 <td style="padding: 12px 10px; line-height: 1.4;">
                   <div style="background: rgba(0,0,0,0.3); padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); color: #f3f4f6; font-size: 12px; white-space: pre-wrap; word-break: break-word;">${messageText}</div>
+                  ${adminReplyHtml}
                 </td>
                 <td style="padding: 12px 10px; white-space: nowrap;">
                   ${statusBadge}
                 </td>
-                <td style="padding: 12px 10px; text-align: right; white-space: nowrap;">
-                  <select onchange="changeIssueStatus('${iss.id}', this.value)" style="padding: 6px 10px; font-size: 11px; border-radius: 8px; background: #1e293b; color: #fff; border: 1px solid var(--card-border); cursor: pointer;">
-                    <option value="NEW" ${st === 'NEW' ? 'selected' : ''}>🔴 Новое</option>
-                    <option value="IN_PROGRESS" ${st === 'IN_PROGRESS' ? 'selected' : ''}>🟡 В работе</option>
-                    <option value="RESOLVED" ${st === 'RESOLVED' ? 'selected' : ''}>🟢 Решено</option>
-                  </select>
+                <td style="padding: 12px 10px; text-align: right; min-width: 170px;">
+                  <div style="display: flex; flex-direction: column; gap: 6px; align-items: stretch;">
+                    <select onchange="changeIssueStatus('${iss.id}', this.value)" style="width: 100%; min-width: 140px; padding: 6px 10px; font-size: 11px; border-radius: 8px; background: #1e293b; color: #fff; border: 1px solid var(--card-border); cursor: pointer;">
+                      <option value="NEW" ${st === 'NEW' ? 'selected' : ''}>🔴 Новая</option>
+                      <option value="IN_PROGRESS" ${st === 'IN_PROGRESS' ? 'selected' : ''}>🟡 В работе</option>
+                      <option value="RESOLVED" ${st === 'RESOLVED' ? 'selected' : ''}>🟢 Решено</option>
+                    </select>
+                    <button onclick="openIssueReplyModal('${iss.id}')" style="width: 100%; padding: 6px 10px; font-size: 11px; font-weight: 700; border-radius: 8px; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; transition: opacity 0.2s; ${iss.adminReply ? 'background: #334155; color: #cbd5e1;' : 'background: #00B050; color: #fff;'}">
+                      ${iss.adminReply ? '✏️ Изменить ответ' : '✉️ Ответить'}
+                    </button>
+                  </div>
                 </td>
               </tr>
             `;
@@ -1966,6 +1995,73 @@
         }
       } catch (err) {
         showAlert('Ошибка при смене статуса: ' + err.message, 'error');
+      }
+    }
+
+    function toggleIssueReplyModal(show) {
+      const modal = document.getElementById('adminIssueReplyModal');
+      if (modal) modal.style.display = show ? 'flex' : 'none';
+    }
+
+    function openIssueReplyModal(issueId) {
+      const issue = (window.lastLoadedIssues || []).find(i => String(i.id) === String(issueId));
+      if (!issue) {
+        showAlert('Обращение не найдено в списке', 'error');
+        return;
+      }
+      document.getElementById('replyModalIssueId').value = issue.id;
+      document.getElementById('issueReplyModalTitle').innerText = `✉️ Ответ пользователю на обращение #${issue.id.slice(0, 8)}`;
+      document.getElementById('replyModalUserName').innerText = issue.user?.full_name || issue.user?.name || 'Игрок';
+      document.getElementById('replyModalGroundInfo').innerText = issue.ground?.name || 'Площадка';
+      
+      const rawDate = issue.created_at || issue.createdAt;
+      const d = new Date(rawDate);
+      document.getElementById('replyModalDate').innerText = !isNaN(d.getTime())
+        ? d.toLocaleDateString('ru-RU') + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+        : '—';
+      document.getElementById('replyModalOriginalMessage').innerText = issue.message ? `«${issue.message}»` : '—';
+      document.getElementById('replyModalText').value = issue.adminReply || '';
+      
+      const statusSel = document.getElementById('replyModalStatusSelect');
+      if (statusSel) {
+        statusSel.value = 'RESOLVED';
+      }
+
+      toggleIssueReplyModal(true);
+    }
+
+    async function submitAdminIssueReply() {
+      const issueId = document.getElementById('replyModalIssueId').value;
+      const replyText = document.getElementById('replyModalText').value.trim();
+      const statusChoice = document.getElementById('replyModalStatusSelect').value;
+
+      if (!replyText || replyText.length < 3) {
+        showAlert('Введите текст ответа (минимум 3 символа)', 'error');
+        return;
+      }
+
+      const payload = {
+        replyText: replyText,
+      };
+      if (statusChoice !== 'SAME') {
+        payload.status = statusChoice;
+      }
+
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/issues/${issueId}/reply`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.success) {
+          showAlert('Ответ пользователю успешно отправлен!', 'success');
+          toggleIssueReplyModal(false);
+          await loadAdminIssues();
+        } else {
+          showAlert(data.message || 'Ошибка отправки ответа', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка при отправке ответа: ' + err.message, 'error');
       }
     }
 
@@ -4629,6 +4725,57 @@
         <button class="btn btn-secondary" onclick="toggleEventModerationModal(false)" style="width: auto; padding: 10px 22px;">
           Закрыть
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Admin Reply to Issue Report -->
+  <div id="adminIssueReplyModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(5px); padding: 16px;">
+    <div style="background: #111827; border: 1px solid rgba(255,255,255,0.12); width: 100%; max-width: 520px; border-radius: 20px; padding: 24px; box-shadow: 0 25px 60px rgba(0,0,0,0.7); display: flex; flex-direction: column; overflow: hidden; color: #fff;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.08);">
+        <h3 id="issueReplyModalTitle" style="font-size: 16px; font-weight: 800; color: #fff; margin: 0; display: flex; align-items: center; gap: 8px;">
+          ✉️ Ответ пользователю на обращение
+        </h3>
+        <button onclick="toggleIssueReplyModal(false)" style="background: rgba(255,255,255,0.06); border: none; color: var(--text-muted); font-size: 18px; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;">✕</button>
+      </div>
+
+      <input type="hidden" id="replyModalIssueId">
+
+      <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 12px; margin-bottom: 16px; font-size: 12px;">
+        <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+          <span style="color: var(--text-muted);">Игрок:</span>
+          <span id="replyModalUserName" style="font-weight: 700; color: #fff;">--</span>
+        </div>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+          <span style="color: var(--text-muted);">Площадка / Бронь:</span>
+          <span id="replyModalGroundInfo" style="font-weight: 600; color: #38bdf8;">--</span>
+        </div>
+        <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+          <span style="color: var(--text-muted);">Дата обращения:</span>
+          <span id="replyModalDate" style="color: #9ca3af; font-family: monospace;">--</span>
+        </div>
+        <div style="background: rgba(0,0,0,0.4); border-left: 3px solid #64748b; padding: 8px 10px; border-radius: 6px; color: #cbd5e1; font-style: italic; white-space: pre-wrap; word-break: break-word;" id="replyModalOriginalMessage">
+          --
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-bottom: 14px;">
+        <label style="font-size: 12px; font-weight: 700; color: #e2e8f0; margin-bottom: 6px; display: block;">Текст ответа игроку:</label>
+        <textarea id="replyModalText" rows="4" style="width: 100%; background: #0f172a; border: 1px solid rgba(255,255,255,0.18); border-radius: 10px; padding: 10px; color: #fff; font-size: 13px; outline: none; resize: vertical;" placeholder="Опишите решение или причину..."></textarea>
+      </div>
+
+      <div class="form-group" style="margin-bottom: 18px;">
+        <label style="font-size: 12px; font-weight: 700; color: #e2e8f0; margin-bottom: 6px; display: block;">Изменить статус обращения:</label>
+        <select id="replyModalStatusSelect" style="width: 100%; background: #0f172a; border: 1px solid rgba(255,255,255,0.18); border-radius: 10px; padding: 8px 12px; color: #fff; font-size: 12px;">
+          <option value="RESOLVED" selected>🟢 Перевести в РЕШЕНО</option>
+          <option value="IN_PROGRESS">🟡 Перевести в В РАБОТЕ</option>
+          <option value="SAME">⚪ Оставить текущий статус</option>
+        </select>
+      </div>
+
+      <div style="display: flex; gap: 10px;">
+        <button class="btn" onclick="submitAdminIssueReply()" style="flex: 1; background: #00B050; color: #fff; font-weight: 700;">📨 Отправить ответ пользователю</button>
+        <button class="btn btn-secondary" onclick="toggleIssueReplyModal(false)" style="width: auto;">Отмена</button>
       </div>
     </div>
   </div>

@@ -35,6 +35,7 @@ import { LobbyDetailModal } from './components/lobbies/LobbyDetailModal';
 import { GameInviteModal } from './components/lobbies/GameInviteModal';
 import { TournamentsModal } from './components/tournaments/TournamentsModal';
 import { TeamJoinModal } from './components/tournaments/TeamJoinModal';
+import { IssueReplyModal, UnreadReply } from './components/IssueReplyModal';
 import { CheckCircle2, AlertCircle, Info, Users, Bell, X, ChevronRight } from 'lucide-react';
 import { isGenericAddress } from './utils/geo';
 import { getKazakhstanDateString } from './utils/date';
@@ -179,6 +180,35 @@ export const App: React.FC = () => {
   const [selectedTeamUrlId, setSelectedTeamUrlId] = useState<string | null>(null);
   const [isTeamJoinModalOpen, setIsTeamJoinModalOpen] = useState(false);
   const [teamJoinInviteCode, setTeamJoinInviteCode] = useState<string>('');
+
+  // User Issue Replies popup state
+  const [unreadIssueReplies, setUnreadIssueReplies] = useState<UnreadReply[]>([]);
+  const [isIssueReplyModalOpen, setIsIssueReplyModalOpen] = useState(false);
+
+  const fetchUnreadIssueReplies = useCallback(async () => {
+    if (!api.getToken()) return;
+    try {
+      const res = await api.getUnreadIssueReplies();
+      if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+        setUnreadIssueReplies(res.data);
+        setIsIssueReplyModalOpen(true);
+      } else {
+        setUnreadIssueReplies([]);
+        setIsIssueReplyModalOpen(false);
+      }
+    } catch (err) {
+      console.warn('[App] Error fetching unread issue replies:', err);
+    }
+  }, []);
+
+  const handleMarkIssueReplyRead = useCallback(async (issueId: string) => {
+    try {
+      await api.markIssueReplyRead(issueId);
+      setUnreadIssueReplies((prev) => prev.filter((r) => r.id !== issueId));
+    } catch (err) {
+      console.error('[App] Error marking reply read:', err);
+    }
+  }, []);
 
   // Approved events on selectedDate for map badges
   const [approvedEventsToday, setApprovedEventsToday] = useState<SportEvent[]>([]);
@@ -741,6 +771,7 @@ export const App: React.FC = () => {
       fetchMyBookings();
       fetchMyRequests();
       fetchHostRequests();
+      fetchUnreadIssueReplies();
 
       const pollInterval = setInterval(() => {
         fetchMyBookings();
@@ -753,8 +784,10 @@ export const App: React.FC = () => {
       setBookings([]);
       setIncomingVenueRequests([]);
       setMyRequests([]);
+      setUnreadIssueReplies([]);
+      setIsIssueReplyModalOpen(false);
     }
-  }, [isAuthenticated, fetchGrounds, fetchMyBookings, fetchMyRequests, fetchHostRequests]);
+  }, [isAuthenticated, fetchGrounds, fetchMyBookings, fetchMyRequests, fetchHostRequests, fetchUnreadIssueReplies]);
 
   const totalPendingRequestsCount = useMemo(() => {
     return incomingVenueRequests.reduce((acc, venue) => {
@@ -1140,6 +1173,8 @@ export const App: React.FC = () => {
       setTeamJoinInviteCode(pendingTeamInvite);
       setIsTeamJoinModalOpen(true);
     }
+
+    fetchUnreadIssueReplies();
   };
 
   const handleLogout = () => {
@@ -1150,6 +1185,8 @@ export const App: React.FC = () => {
     setBookings([]);
     setIncomingVenueRequests([]);
     setMyRequests([]);
+    setUnreadIssueReplies([]);
+    setIsIssueReplyModalOpen(false);
     setOpenedVenueBooking(null);
     setCurrentBookingSuccess(null);
     setActiveTab('map');
@@ -2052,6 +2089,14 @@ export const App: React.FC = () => {
           </div>
         </aside>
       )}
+
+      {/* User Popup: Admin Replies to Complaints */}
+      <IssueReplyModal
+        isOpen={isIssueReplyModalOpen && unreadIssueReplies.length > 0}
+        replies={unreadIssueReplies}
+        onMarkRead={handleMarkIssueReplyRead}
+        onClose={() => setIsIssueReplyModalOpen(false)}
+      />
 
       {/* Global Toast Notification */}
       {toastMessage && (

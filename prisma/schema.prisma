@@ -236,17 +236,21 @@ model UserBan {
 }
 
 model IssueReport {
-  id         String   @id @default(uuid())
-  user_id    String
-  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  ground_id  String
-  ground     Ground   @relation(fields: [ground_id], references: [id], onDelete: Cascade)
-  booking_id String?
-  booking    Booking? @relation(fields: [booking_id], references: [id], onDelete: SetNull)
-  message    String
-  status     String   @default("NEW") // 'NEW' | 'IN_PROGRESS' | 'RESOLVED'
-  created_at DateTime @default(now())
-  updated_at DateTime @updatedAt
+  id              String    @id @default(uuid())
+  user_id         String
+  user            User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  ground_id       String
+  ground          Ground    @relation(fields: [ground_id], references: [id], onDelete: Cascade)
+  booking_id      String?
+  booking         Booking?  @relation(fields: [booking_id], references: [id], onDelete: SetNull)
+  message         String
+  status          String    @default("NEW") // 'NEW' | 'IN_PROGRESS' | 'RESOLVED'
+  adminReply      String?   @map("admin_reply")
+  repliedAt       DateTime? @map("replied_at")
+  repliedById     String?   @map("replied_by_id")
+  replyReadByUser Boolean   @default(false) @map("reply_read_by_user")
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
 
   @@map("issue_reports")
 }
@@ -391,6 +395,7 @@ model InAppNotification {
   lobbyId      String?  @map("lobby_id")
   teamId       String?  @map("team_id")
   tournamentId String?  @map("tournament_id")
+  issueId      String?  @map("issue_id")
   isRead       Boolean  @default(false) @map("is_read")
   createdAt    DateTime @default(now()) @map("created_at")
 

@@ -44,3 +44,8 @@ test_*.js
 test_*.ps1
 playwright-report/
 test-results/
+
+# Backups
+_db_backup/
+scripts/backup.ps1
+*.zip

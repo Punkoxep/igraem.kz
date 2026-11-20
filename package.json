@@ -15,7 +15,8 @@
     "client:build": "npm --prefix client run build",
     "prisma:generate": "prisma generate",
     "prisma:db-push": "prisma db push",
-    "prisma:seed": "ts-node prisma/seed.ts"
+    "prisma:seed": "ts-node prisma/seed.ts",
+    "backup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup.ps1"
   },
   "dependencies": {
     "@prisma/client": "^5.14.0",

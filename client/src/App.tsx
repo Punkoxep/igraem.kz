@@ -982,6 +982,39 @@ export const App: React.FC = () => {
   const [isVenueClosedModalOpen, setIsVenueClosedModalOpen] = useState(false);
   const [closedVenueSport, setClosedVenueSport] = useState<SportType>('football');
 
+  // 5-Minute Exit Grace Period after booking completion
+  const [exitGraceBooking, setExitGraceBooking] = useState<Booking | null>(null);
+  const [exitGraceSeconds, setExitGraceSeconds] = useState<number>(0);
+  const [isExitUnlocking, setIsExitUnlocking] = useState(false);
+  const [exitUnlockedTimer, setExitUnlockedTimer] = useState<number | null>(null);
+
+  // Exit grace timer countdown
+  useEffect(() => {
+    if (exitGraceSeconds <= 0) {
+      if (exitGraceBooking) {
+        setExitGraceBooking(null);
+      }
+      return;
+    }
+    const interval = setInterval(() => {
+      setExitGraceSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [exitGraceSeconds, exitGraceBooking]);
+
+  // Exit unlocked toast/timer countdown
+  useEffect(() => {
+    if (exitUnlockedTimer === null) return;
+    if (exitUnlockedTimer <= 0) {
+      setExitUnlockedTimer(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setExitUnlockedTimer((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [exitUnlockedTimer]);
+
   // Filtered Venues List for Map
   const filteredVenues = useMemo(() => {
     return venues.filter((venue) => {
@@ -1251,16 +1284,24 @@ export const App: React.FC = () => {
 
     if (foundBooking) {
       setClosedVenueSport(foundBooking.sport);
+      setExitGraceBooking(foundBooking);
+      setExitGraceSeconds(300); // 5-minute exit grace window
     }
 
+    let completeRes: any = null;
     try {
       if (isParticipant) {
-        await api.leaveBooking(bookingId);
+        completeRes = await api.leaveBooking(bookingId);
       } else {
-        await api.completeBooking(bookingId);
+        completeRes = await api.completeBooking(bookingId);
       }
     } catch (err) {
       console.warn('[App] finish/leave booking backend error:', err);
+    }
+
+    if (completeRes?.doorUnlocked) {
+      showToast('✅ Бронь завершена. Дверь разблокирована для выхода!', 'success');
+      (navigator as any).vibrate?.(100);
     }
 
     if (isParticipant) {
@@ -1269,7 +1310,9 @@ export const App: React.FC = () => {
       setOpenedVenueBooking(null);
       setCurrentBookingSuccess(null);
       setActiveTab('map');
-      showToast('Вы вышли из совместной игры', 'info');
+      if (!completeRes?.doorUnlocked) {
+        showToast('Вы вышли из совместной игры', 'info');
+      }
     } else {
       // Organizer finished: mark booking as completed, open venue closed modal
       setBookings((prev) =>
@@ -1284,6 +1327,69 @@ export const App: React.FC = () => {
     // Refresh data from DB
     await fetchMyBookings();
     await fetchGrounds();
+  };
+
+  // 5-Minute Exit Door Unlock Handler
+  const handleUnlockExitDoor = async () => {
+    if (!exitGraceBooking) return;
+    setIsExitUnlocking(true);
+    try {
+      const hasGeo = typeof navigator !== 'undefined' && Boolean(navigator.geolocation);
+      if (hasGeo) {
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            try {
+              const res = await api.unlockDoor({
+                bookingId: exitGraceBooking.id,
+                latitude: pos.coords.latitude,
+                longitude: pos.coords.longitude,
+              });
+              if (res && res.success) {
+                setExitUnlockedTimer(5);
+                (navigator as any).vibrate?.(100);
+                showToast('✅ Дверь открыта! Проходите (5 сек)', 'success');
+              } else {
+                showToast(res?.message || 'Не удалось открыть замок', 'error');
+              }
+            } catch (err: any) {
+              showToast(err.message || 'Ошибка открытия замка', 'error');
+            } finally {
+              setIsExitUnlocking(false);
+            }
+          },
+          async () => {
+            try {
+              const res = await api.unlockDoor({ bookingId: exitGraceBooking.id });
+              if (res && res.success) {
+                setExitUnlockedTimer(5);
+                (navigator as any).vibrate?.(100);
+                showToast('✅ Дверь открыта! Проходите (5 сек)', 'success');
+              } else {
+                showToast(res?.message || 'Не удалось открыть замок', 'error');
+              }
+            } catch (err: any) {
+              showToast(err.message || 'Ошибка открытия замка', 'error');
+            } finally {
+              setIsExitUnlocking(false);
+            }
+          },
+          { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
+        );
+      } else {
+        const res = await api.unlockDoor({ bookingId: exitGraceBooking.id });
+        if (res && res.success) {
+          setExitUnlockedTimer(5);
+          (navigator as any).vibrate?.(100);
+          showToast('✅ Дверь открыта! Проходите (5 сек)', 'success');
+        } else {
+          showToast(res?.message || 'Не удалось открыть замок', 'error');
+        }
+        setIsExitUnlocking(false);
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Ошибка открытия замка', 'error');
+      setIsExitUnlocking(false);
+    }
   };
 
   // Handle booking extension / update
@@ -1776,6 +1882,10 @@ export const App: React.FC = () => {
         isOpen={isVenueClosedModalOpen}
         onClose={() => setIsVenueClosedModalOpen(false)}
         sport={closedVenueSport}
+        exitGraceSeconds={exitGraceSeconds}
+        onUnlockExit={handleUnlockExitDoor}
+        isExitUnlocking={isExitUnlocking}
+        exitUnlockedTimer={exitUnlockedTimer}
       />
 
       {/* Tournament Engine Modal */}
@@ -1832,6 +1942,40 @@ export const App: React.FC = () => {
           }}
           onRequireAuth={() => setIsAuthModalOpen(true)}
         />
+      )}
+
+      {/* Floating Exit Door Unlock Bar (5-minute Grace Period) on Map/Main screen */}
+      {exitGraceBooking && exitGraceSeconds > 0 && !isVenueClosedModalOpen && !openedVenueBooking && (
+        <aside
+          aria-label="Быстрый выход с площадки"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-2rem)] max-w-sm animate-fade-in"
+        >
+          {exitUnlockedTimer !== null && exitUnlockedTimer > 0 ? (
+            <div className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 text-white shadow-xl flex items-center justify-center gap-2 border border-emerald-400 animate-pulse text-center">
+              <CheckCircle2 className="w-5 h-5 text-white shrink-0" />
+              <span className="font-extrabold text-xs sm:text-sm">
+                ✅ Дверь открыта! Проходите ({exitUnlockedTimer} сек)
+              </span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleUnlockExitDoor}
+              disabled={isExitUnlocking}
+              className="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold py-3.5 px-4 rounded-2xl text-xs flex items-center justify-between shadow-2xl shadow-emerald-600/40 border border-emerald-400/50 transition-all cursor-pointer disabled:opacity-80"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-base">🚪</span>
+                <span className="text-left font-bold leading-tight">
+                  {isExitUnlocking ? 'Открываем замок...' : 'Открыть дверь для выхода'}
+                </span>
+              </div>
+              <span className="font-mono text-[11px] bg-white/20 px-2 py-0.5 rounded-lg shrink-0">
+                доступно {Math.floor(exitGraceSeconds / 60)}:{(exitGraceSeconds % 60).toString().padStart(2, '0')}
+              </span>
+            </button>
+          )}
+        </aside>
       )}
 
       {/* Нижнее меню навигации - скрываем в режиме выбора точки на карте */}

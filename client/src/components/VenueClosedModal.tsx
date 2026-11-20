@@ -1,26 +1,36 @@
 import React, { useEffect } from 'react';
+import { DoorOpen, Check, Loader2 } from 'lucide-react';
 import { SportType } from '../types';
 
 interface VenueClosedModalProps {
   isOpen: boolean;
   onClose: () => void;
   sport?: SportType;
+  exitGraceSeconds?: number;
+  onUnlockExit?: () => void;
+  isExitUnlocking?: boolean;
+  exitUnlockedTimer?: number | null;
 }
 
 export const VenueClosedModal: React.FC<VenueClosedModalProps> = ({
   isOpen,
   onClose,
   sport = 'football',
+  exitGraceSeconds = 0,
+  onUnlockExit,
+  isExitUnlocking = false,
+  exitUnlockedTimer = null,
 }) => {
-  // Auto-close after 5 seconds as requested
+  // Auto-close after 10 seconds if exit grace is active, or 5 seconds otherwise
   useEffect(() => {
     if (!isOpen) return;
+    const timeoutMs = exitGraceSeconds > 0 ? 12000 : 5000;
     const timer = setTimeout(() => {
       onClose();
-    }, 5000);
+    }, timeoutMs);
 
     return () => clearTimeout(timer);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, exitGraceSeconds]);
 
   if (!isOpen) return null;
 
@@ -71,6 +81,39 @@ export const VenueClosedModal: React.FC<VenueClosedModalProps> = ({
             Надеемся что вы сегодня отлично поиграли
           </p>
         </div>
+
+        {/* 5-Minute Exit Door Unlock Button */}
+        {onUnlockExit && exitGraceSeconds > 0 && (
+          <div className="pt-1">
+            {exitUnlockedTimer !== null && exitUnlockedTimer > 0 ? (
+              <div className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 text-white shadow-md flex items-center justify-center gap-2 border border-emerald-400 animate-pulse text-center">
+                <Check className="w-5 h-5 stroke-[3] text-white shrink-0" />
+                <span className="font-extrabold text-xs sm:text-sm">
+                  ✅ Дверь открыта! Проходите ({exitUnlockedTimer} сек)
+                </span>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onUnlockExit}
+                disabled={isExitUnlocking}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold py-3.5 px-4 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition-all cursor-pointer disabled:opacity-80"
+              >
+                {isExitUnlocking ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                ) : (
+                  <DoorOpen className="w-4 h-4 stroke-[2.2px] text-white" />
+                )}
+                <span>
+                  {isExitUnlocking ? 'Открываем замок...' : '🚪 Открыть дверь для выхода'}
+                </span>
+                <span className="opacity-90 font-mono text-[11px] bg-white/20 px-1.5 py-0.5 rounded-md ml-1">
+                  ({Math.floor(exitGraceSeconds / 60)}:{(exitGraceSeconds % 60).toString().padStart(2, '0')})
+                </span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Bottom Button "Понятно" */}
         <button

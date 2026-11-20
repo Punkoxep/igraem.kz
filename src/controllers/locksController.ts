@@ -183,6 +183,11 @@ export class LocksController {
                 teamB: true,
               },
             },
+            lockLogs: {
+              where: { details: 'EXIT_UNLOCKED_ON_COMPLETE' },
+              orderBy: { created_at: 'desc' },
+              take: 1,
+            },
           },
         });
         if (booking) {
@@ -361,35 +366,64 @@ export class LocksController {
         }
 
         if (!activeEvent && !isLobbyUnlock) {
-          // Auto-detect active booking for regular user right now
+          // Auto-detect active booking for regular user right now (including 5-minute Exit Grace Period)
           const activeBookings = await prisma.booking.findMany({
             where: {
               booking_date: currentDateStr,
-              status: 'confirmed',
+              status: { in: ['confirmed', 'completed'] },
             },
             include: {
               ground: { include: { gateways: true } },
               guests: true,
               joinRequests: true,
               pickupLobby: { include: { participants: true } },
+              lockLogs: {
+                where: { details: 'EXIT_UNLOCKED_ON_COMPLETE' },
+                orderBy: { created_at: 'desc' },
+                take: 1,
+              },
             },
           });
 
+          const now = new Date();
           booking = activeBookings.find((b) => {
-            if (currentTimeStr < b.start_time || currentTimeStr > b.end_time) return false;
+            const isCompleted = b.status?.toLowerCase() === 'completed';
+            const [startH, startM] = (b.start_time || '00:00').split(':').map(Number);
+            const [endH, endM] = (b.end_time || '23:59').split(':').map(Number);
+            let bY = now.getFullYear(), bM = now.getMonth() + 1, bD = now.getDate();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(b.booking_date)) {
+              const [y, m, d] = b.booking_date.split('-').map(Number);
+              bY = y; bM = m; bD = d;
+            } else if (/^\d{2}\.\d{2}\.\d{4}$/.test(b.booking_date)) {
+              const [d, m, y] = b.booking_date.split('.').map(Number);
+              bY = y; bM = m; bD = d;
+            }
+            const bEnd = new Date(bY, bM - 1, bD, endH || 0, endM || 0, 0, 0);
+            const completedAt = b.lockLogs?.[0]?.created_at
+              ? new Date(b.lockLogs[0].created_at).getTime()
+              : bEnd.getTime();
+            const exitGraceEnd = Math.max(completedAt + 5 * 60 * 1000, bEnd.getTime() + 5 * 60 * 1000);
+
+            if (isCompleted) {
+              if (now.getTime() > exitGraceEnd) return false;
+            } else {
+              if (currentTimeStr < b.start_time || now.getTime() > exitGraceEnd) return false;
+            }
 
             const isHost = b.host_user_id === req.user?.id;
-            const isApprovedGuest = b.guests.some((g) => g.user_id === req.user?.id && g.status === 'approved');
+            const isApprovedGuest = b.guests.some(
+              (g) => g.user_id === req.user?.id && (g.status === 'approved' || g.status === 'completed' || g.status === 'left')
+            );
             const isApprovedJoinRequest = b.joinRequests.some(
               (r) =>
-                r.status === 'APPROVED' &&
+                (r.status === 'APPROVED' || r.status === 'approved' || r.status === 'LEFT') &&
                 ((Boolean(r.user_id) && r.user_id === req.user?.id) ||
                   (Boolean(req.user?.iin) && Boolean(r.user_iin) && r.user_iin === req.user?.iin) ||
                   (Boolean(req.user?.phone_number) && Boolean(r.user_phone) && r.user_phone === req.user?.phone_number))
             );
             const isLobbyApprovedPlayer =
               b.pickupLobby?.creatorId === req.user?.id ||
-              b.pickupLobby?.participants.some((p) => p.userId === req.user?.id && p.status === 'APPROVED');
+              b.pickupLobby?.participants.some((p) => p.userId === req.user?.id && ((p.status as any) === 'APPROVED' || (p.status as any) === 'approved'));
 
             return isHost || isApprovedGuest || isApprovedJoinRequest || Boolean(isLobbyApprovedPlayer);
           });
@@ -440,17 +474,17 @@ export class LocksController {
       // Check access rights if not privileged and not event unlock
       if (booking && !isPrivileged) {
         const isHost = booking.host_user_id === req.user.id;
-        const isApprovedGuest = booking.guests.some((g) => g.user_id === req.user?.id && g.status === 'approved');
+        const isApprovedGuest = booking.guests.some((g) => g.user_id === req.user?.id && (g.status === 'approved' || g.status === 'completed' || g.status === 'left'));
         const isApprovedJoinRequest = booking.joinRequests.some(
           (r) =>
-            r.status === 'APPROVED' &&
+            (r.status === 'APPROVED' || r.status === 'approved' || r.status === 'LEFT') &&
             ((Boolean(r.user_id) && r.user_id === req.user?.id) ||
               (Boolean(req.user?.iin) && Boolean(r.user_iin) && r.user_iin === req.user?.iin) ||
               (Boolean(req.user?.phone_number) && Boolean(r.user_phone) && r.user_phone === req.user?.phone_number))
         );
         const isLobbyApprovedPlayer =
           booking.pickupLobby?.creatorId === req.user?.id ||
-          booking.pickupLobby?.participants.some((p) => p.userId === req.user?.id && p.status === 'APPROVED');
+          booking.pickupLobby?.participants.some((p) => p.userId === req.user?.id && ((p.status as any) === 'APPROVED' || (p.status as any) === 'approved'));
 
         if (!isHost && !isApprovedGuest && !isApprovedJoinRequest && !isLobbyApprovedPlayer) {
           return res.status(403).json({
@@ -459,10 +493,10 @@ export class LocksController {
           });
         }
 
-        // Time window check for regular users
+        // Time window check and 5-minute Exit Grace Period
         const now = new Date();
-        const [startH, startM] = booking.start_time.split(':').map(Number);
-        const [endH, endM] = booking.end_time.split(':').map(Number);
+        const [startH, startM] = (booking.start_time || '00:00').split(':').map(Number);
+        const [endH, endM] = (booking.end_time || '23:59').split(':').map(Number);
 
         let bY = now.getFullYear();
         let bM = now.getMonth() + 1;
@@ -480,21 +514,43 @@ export class LocksController {
         const bookingEndDate = new Date(bY, bM - 1, bD, endH || 0, endM || 0, 0, 0);
         const unlockAllowedTime = new Date(bookingStartDate.getTime() - 10 * 60 * 1000);
 
-        if (now.getTime() < unlockAllowedTime.getTime()) {
-          const diffMins = Math.ceil((bookingStartDate.getTime() - now.getTime()) / (60 * 1000));
-          return res.status(403).json({
-            success: false,
-            doorUnlocked: false,
-            message: `Открытие замка станет доступно за 10 минут до начала брони (до начала: ${diffMins} мин)`,
-          });
-        }
+        // 5-минутный буфер на выход (Exit Grace Period)
+        const isCompleted = booking.status?.toLowerCase() === 'completed';
+        const completedAt = (booking as any).lockLogs?.[0]?.created_at
+          ? new Date((booking as any).lockLogs[0].created_at).getTime()
+          : bookingEndDate.getTime();
+        const exitGracePeriodMs = 5 * 60 * 1000;
+        const exitGracePeriodEnd = Math.max(completedAt + exitGracePeriodMs, bookingEndDate.getTime() + exitGracePeriodMs);
 
-        if (now.getTime() >= bookingEndDate.getTime()) {
-          return res.status(403).json({
-            success: false,
-            doorUnlocked: false,
-            message: `Время сеанса (${booking.start_time} – ${booking.end_time}) уже завершилось`,
-          });
+        if (isCompleted) {
+          // Если бронь уже завершена, проверяем, укладывается ли пользователь в 5-минутное окно на выход
+          if (now.getTime() > exitGracePeriodEnd) {
+            return res.status(403).json({
+              success: false,
+              doorUnlocked: false,
+              message: 'Срок действия 5-минутного окна на выход после завершения брони истек',
+            });
+          }
+          // В пределах 5 минут выход разрешен!
+        } else {
+          // Для активной/подтвержденной брони:
+          if (now.getTime() < unlockAllowedTime.getTime()) {
+            const diffMins = Math.ceil((bookingStartDate.getTime() - now.getTime()) / (60 * 1000));
+            return res.status(403).json({
+              success: false,
+              doorUnlocked: false,
+              message: `Открытие замка станет доступно за 10 минут до начала брони (до начала: ${diffMins} мин)`,
+            });
+          }
+
+          // Даже если время сеанса формально вышло, даем 5 минут буфера на выход
+          if (now.getTime() > exitGracePeriodEnd) {
+            return res.status(403).json({
+              success: false,
+              doorUnlocked: false,
+              message: `Время сеанса (${booking.start_time} – ${booking.end_time}) и 5 минут на выход уже завершились`,
+            });
+          }
         }
       }
 
@@ -862,7 +918,7 @@ export class LocksController {
 
       // CASE B: Ground is OCCUPIED by active booking
       const isHost = currentBooking.host_user_id === currentUser.id;
-      const isApprovedGuest = currentBooking.guests.some((g) => g.user_id === currentUser.id && g.status === 'approved');
+      const isApprovedGuest = currentBooking.guests.some((g) => g.user_id === currentUser.id && (g.status === 'approved' || g.status === 'completed' || g.status === 'left'));
       const isApprovedJoinRequest = currentBooking.joinRequests.some(
         (r) =>
           r.status === 'APPROVED' &&

@@ -132,6 +132,19 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
   const [extendSuccessToast, setExtendSuccessToast] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState(false);
   const [isExtending, setIsExtending] = useState(false);
+  const [doorOpenedTimer, setDoorOpenedTimer] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (doorOpenedTimer === null) return;
+    if (doorOpenedTimer <= 0) {
+      setDoorOpenedTimer(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDoorOpenedTimer((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [doorOpenedTimer]);
 
   const times = currentBooking.timeSlot ? currentBooking.timeSlot.split('–').map((t) => t.trim()) : ['18:00', '19:00'];
   const startHourStr = times[0] || '18:00';
@@ -288,9 +301,10 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
           } else {
             if (typeof navigator !== 'undefined' && navigator.vibrate) {
               try {
-                navigator.vibrate([100, 50, 100]);
+                navigator.vibrate?.(100);
               } catch (e) {}
             }
+            setDoorOpenedTimer(5);
             setActiveModal('doorOpened');
           }
         } catch (e: any) {
@@ -312,9 +326,10 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
           if (res && res.success) {
             if (typeof navigator !== 'undefined' && navigator.vibrate) {
               try {
-                navigator.vibrate([100, 50, 100]);
+                navigator.vibrate?.(100);
               } catch (e) {}
             }
+            setDoorOpenedTimer(5);
             setActiveModal('doorOpened');
             setIsUnlocking(false);
             return;
@@ -508,6 +523,42 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
           </div>
         )}
 
+        {/* Prominent Action Button: Открыть площадку / дверь (TTLock) */}
+        {doorOpenedTimer !== null && doorOpenedTimer > 0 ? (
+          <div className="w-full py-4 px-5 rounded-2xl bg-emerald-600 text-white shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-3 border border-emerald-400 animate-pulse">
+            <Check className="w-6 h-6 stroke-[3] text-white shrink-0" />
+            <div className="text-center">
+              <span className="font-black text-sm sm:text-base block leading-tight">
+                ✅ Дверь открыта! Проходите ({doorOpenedTimer} сек)
+              </span>
+              <span className="text-[11px] text-emerald-100 font-medium block">
+                Замок разблокирован, калитка свободна
+              </span>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={handleOpenDoorClick}
+            disabled={isUnlocking}
+            className="w-full py-4 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-3 transition cursor-pointer disabled:opacity-80"
+          >
+            {isUnlocking ? (
+              <Loader2 className="w-6 h-6 animate-spin text-white shrink-0" />
+            ) : (
+              <Unlock className="w-6 h-6 stroke-[2.4px] text-white shrink-0" />
+            )}
+            <div className="text-left flex-1 min-w-0">
+              <span className="font-black text-sm sm:text-base block leading-tight">
+                {isUnlocking ? 'Открываем замок...' : '🔓 Открыть дверь площадки'}
+              </span>
+              <span className="text-[11px] text-emerald-100 font-medium block truncate">
+                {isUnlocking ? 'Отправляем сигнал на смарт-замок TTLock' : 'Нажмите, чтобы разблокировать замок'}
+              </span>
+            </div>
+          </button>
+        )}
+
         {/* Clean Menu Action Cards Stack */}
         <div className="space-y-2 pt-1">
           {/* Card: Участники */}
@@ -596,30 +647,6 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
               </div>
             </button>
           )}
-
-          {/* Card 3: Открыть дверь */}
-          <button
-            type="button"
-            onClick={handleOpenDoorClick}
-            disabled={isUnlocking}
-            className="w-full bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl p-2.5 px-3.5 flex items-center gap-3 text-left shadow-xs transition-all active:scale-98 cursor-pointer disabled:opacity-75"
-          >
-            <div className="w-8 h-8 rounded-xl bg-[#E8F8F0] text-[#00B050] flex items-center justify-center shrink-0">
-              {isUnlocking ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#00B050]" />
-              ) : (
-                <DoorOpen className="w-4 h-4 stroke-[1.8px]" />
-              )}
-            </div>
-            <div className="flex-1">
-              <span className="font-bold text-slate-900 text-xs block leading-tight">
-                {isUnlocking ? 'Открытие замка...' : 'Открыть дверь'}
-              </span>
-              <span className="text-[11px] text-slate-400 font-medium truncate block">
-                {isUnlocking ? 'Отправляем сигнал на смарт-замок' : 'Нажмите для разблокировки замка'}
-              </span>
-            </div>
-          </button>
 
           {/* Full-width Red Button: Завершить бронь / Покинуть площадку (Организатор) или Покинуть игру (Участник) */}
           <button

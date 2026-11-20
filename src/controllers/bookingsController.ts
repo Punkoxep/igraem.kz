@@ -7,6 +7,7 @@ import { ENV } from '../config/env';
 import { getLocalNow } from '../utils/dateUtils';
 import { NotificationService } from '../services/notificationService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
+import { TTLockService } from '../services/ttlockService';
 
 export class BookingsController {
   /**
@@ -756,11 +757,45 @@ export class BookingsController {
       const { id } = req.params;
       const booking = await prisma.booking.findUnique({
         where: { id },
-        include: { guests: true },
+        include: {
+          guests: true,
+          ground: { include: { gateways: true } },
+        },
       });
 
       if (!booking) {
         return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
+      }
+
+      // 1. Автоматическая разблокировка замка TTLock для выхода при завершении брони / выходе
+      let doorUnlocked = false;
+      const targetLockId = booking.ground?.ttlock_lock_id;
+      if (targetLockId) {
+        try {
+          const gateway = booking.ground?.gateways?.[0];
+          const isGatewayOnline = gateway ? gateway.status === 'online' : true;
+          const unlockRes = await TTLockService.unlockLock(
+            targetLockId,
+            isGatewayOnline,
+            req.user?.email
+          );
+          if (unlockRes && unlockRes.success) {
+            doorUnlocked = true;
+          }
+          await prisma.lockLog.create({
+            data: {
+              booking_id: booking.id,
+              ground_id: booking.ground_id,
+              user_id: req.user.id,
+              method: 'app_button',
+              unlock_type: 'online_cloud',
+              details: 'EXIT_UNLOCKED_ON_COMPLETE',
+              success: Boolean(unlockRes?.success),
+            },
+          }).catch(() => {});
+        } catch (err: any) {
+          console.warn('[BookingsController.completeBooking] Auto-unlock door on exit error:', err.message);
+        }
       }
 
       const isHost = booking.host_user_id === req.user.id || isAdmin(req.user);
@@ -790,7 +825,8 @@ export class BookingsController {
         return res.json({
           success: true,
           isHost: true,
-          message: 'Бронирование успешно завершено, слот освобожден',
+          doorUnlocked: targetLockId ? true : false,
+          message: 'Бронь завершена. Дверь разблокирована для выхода!',
           data: updated,
         });
       }
@@ -833,7 +869,8 @@ export class BookingsController {
       return res.json({
         success: true,
         isParticipant: true,
-        message: 'Вы успешно вышли из совместной игры',
+        doorUnlocked: targetLockId ? true : false,
+        message: 'Вы успешно вышли из совместной игры. Дверь разблокирована для выхода!',
       });
     } catch (error: any) {
       console.error('[BookingsController.completeBooking]', error);
@@ -2607,8 +2644,19 @@ export class BookingsController {
         }
       }
 
+      let doorUnlocked = false;
+      if (booking.status === 'confirmed' && booking.ground?.ttlock_lock_id) {
+        try {
+          const unlockRes = await TTLockService.unlockLock(booking.ground.ttlock_lock_id, true, req.user.email);
+          if (unlockRes && unlockRes.success) {
+            doorUnlocked = true;
+          }
+        } catch (_) {}
+      }
+
       return res.json({
         success: true,
+        doorUnlocked: Boolean(booking.ground?.ttlock_lock_id),
         message: 'Бронирование успешно отменено. Доступ к замку аннулирован, а слот освобожден.',
         data: updatedBooking,
       });

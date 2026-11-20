@@ -67,6 +67,27 @@ export class CronService {
     }, 60000);
   }
 
+  public static initExpiredTournamentsCron() {
+    console.log('[CronService] Initializing 60-second Expired Tournaments Auto-Completion Worker...');
+    try {
+      const { TournamentsController } = require('../controllers/tournamentsController');
+      TournamentsController.processExpiredTournaments().catch((err: any) => {
+        console.error('[CronService] Error in immediate Expired Tournaments Worker:', err.message);
+      });
+    } catch (err: any) {
+      console.error('[CronService] Error loading TournamentsController:', err.message);
+    }
+
+    setInterval(async () => {
+      try {
+        const { TournamentsController } = require('../controllers/tournamentsController');
+        await TournamentsController.processExpiredTournaments();
+      } catch (error: any) {
+        console.error('[CronService] Error in Expired Tournaments Worker:', error.message);
+      }
+    }, 60000);
+  }
+
   public static async process30MinLobbyReminders() {
     const now = new Date();
     // Window: 25 to 35 minutes in future

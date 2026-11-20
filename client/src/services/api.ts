@@ -345,7 +345,7 @@ class ApiService {
     });
   }
 
-  public async completeBooking(bookingId: string): Promise<{ success: boolean; message?: string }> {
+  public async completeBooking(bookingId: string): Promise<{ success: boolean; message?: string; doorUnlocked?: boolean; data?: any }> {
     return this.request(`/bookings/${bookingId}/complete`, {
       method: 'POST',
     });

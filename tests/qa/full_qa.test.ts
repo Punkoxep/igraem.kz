@@ -23,10 +23,13 @@ import request from 'supertest';
 import { chromium, Browser, Page } from 'playwright-core';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import fs from 'fs';
+import path from 'path';
 import app from '../../src/app';
 import { prisma } from '../../src/config/prisma';
 import { ENV } from '../../src/config/env';
 import { sanitizeAndValidateInput } from '../../src/utils/sanitize';
+import { TournamentsController } from '../../src/controllers/tournamentsController';
 
 const CAPTAIN_EMAIL = 'qa_test_captain@igraem.kz';
 const PLAYER_EMAIL = 'qa_test_player@igraem.kz';
@@ -2176,6 +2179,243 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         where: { id: testTourn.id },
       });
       expect(checkTourn).toBeNull();
+    });
+
+    describe('БЛОК Г. Автоматическое завершение турниров, заметная кнопка TTLock и 5-минутный буфер на выход', () => {
+      it('G1: Автоматическое завершение прошедших турниров (processExpiredTournaments) и очистка карты', async () => {
+        // 1. Создаем просроченный турнир со статусом REGISTRATION (дата старта 3 дня назад)
+        const pastStartDate = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
+        const expiredRegEndDate = new Date(pastStartDate.getTime() + 4 * 60 * 60 * 1000);
+        const expiredTourn = await prisma.tournament.create({
+          data: {
+            title: 'QA Просроченный Турнир ' + Date.now(),
+            sportType: 'FOOTBALL',
+            format: 'PLAYOFF',
+            maxTeams: 8,
+            startDate: pastStartDate,
+            endDate: expiredRegEndDate,
+            organizerId: captainUser.id,
+            status: 'REGISTRATION',
+            customAddress: 'Темиртау, Проспект Мира, 10',
+            customLat: 50.0543,
+            customLng: 72.9612,
+            rulesText: 'Регламент тестового турнира',
+          },
+        });
+
+        // Создаем тестовую команду и заявку в статусе PENDING
+        const testTeam = await prisma.team.create({
+          data: {
+            name: 'QA Команда для Истекшего Турнира ' + Date.now(),
+            slug: 'qa-team-expired-' + Date.now(),
+            inviteCode: 'EXPT' + Math.floor(1000 + Math.random() * 9000),
+            sportType: 'FOOTBALL',
+            captainId: playerUser.id,
+            emblemConfig: { shape: 'shield', icon: 'ball', bgColor: '#00B050', accentColor: '#FFFFFF' },
+          },
+        });
+
+        const testApp = await prisma.tournamentApplication.create({
+          data: {
+            tournamentId: expiredTourn.id,
+            teamId: testTeam.id,
+            status: 'PENDING',
+          },
+        });
+
+        // Создаем второй турнир: IN_PROGRESS с endDate 2 часа назад
+        const pastEndDate = new Date(Date.now() - 2 * 60 * 60 * 1000);
+        const expiredInProgressTourn = await prisma.tournament.create({
+          data: {
+            title: 'QA Просроченный Матчевый Турнир ' + Date.now(),
+            sportType: 'FOOTBALL',
+            format: 'PLAYOFF',
+            maxTeams: 4,
+            startDate: new Date(Date.now() - 24 * 60 * 60 * 1000),
+            endDate: pastEndDate,
+            organizerId: captainUser.id,
+            status: 'IN_PROGRESS',
+            rulesText: 'Регламент тестового турнира',
+          },
+        });
+
+        // 2. Запускаем фоновую очистку истекших турниров
+        await TournamentsController.processExpiredTournaments();
+
+        // 3. Проверяем результаты в базе:
+        // А) Просроченный REGISTRATION турнир должен быть CANCELLED
+        const updatedTourn = await prisma.tournament.findUnique({
+          where: { id: expiredTourn.id },
+        });
+        expect(updatedTourn?.status).toBe('CANCELLED');
+
+        // Б) Заявка PENDING должна быть отклонена (REJECTED)
+        const updatedApp = await prisma.tournamentApplication.findUnique({
+          where: { id: testApp.id },
+        });
+        expect(updatedApp?.status).toBe('REJECTED');
+
+        // В) Организатору отправлено уведомление TOURNAMENT_EXPIRED
+        const notif = await prisma.inAppNotification.findFirst({
+          where: {
+            userId: captainUser.id,
+            type: 'TOURNAMENT_EXPIRED',
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        expect(notif).not.toBeNull();
+        expect(notif?.message).toContain('автоматически закрыт, так как время проведения прошло');
+
+        // Г) Турнир со статусом IN_PROGRESS и истекшим endDate переведен в FINISHED
+        const updatedInProgressTourn = await prisma.tournament.findUnique({
+          where: { id: expiredInProgressTourn.id },
+        });
+        expect(updatedInProgressTourn?.status).toBe('FINISHED');
+
+        // Д) Проверяем GET /api/tournaments: ни один из них не попадает в активную регистрацию
+        const resList = await request(app).get('/api/tournaments');
+        expect(resList.status).toBe(200);
+        expect(resList.body.success).toBe(true);
+
+        // Очистка тестовых данных
+        await prisma.tournamentApplication.deleteMany({ where: { tournamentId: expiredTourn.id } });
+        await prisma.team.deleteMany({ where: { id: testTeam.id } });
+        await prisma.tournament.deleteMany({ where: { id: { in: [expiredTourn.id, expiredInProgressTourn.id] } } });
+      });
+
+      it('G2: Выделенная крупная кнопка «🔓 Открыть дверь площадки» в активной брони (VenueOpenedScreen UI)', () => {
+        const openedScreenPath = path.resolve(__dirname, '../../client/src/components/VenueOpenedScreen.tsx');
+        expect(fs.existsSync(openedScreenPath)).toBe(true);
+        const sourceCode = fs.readFileSync(openedScreenPath, 'utf8');
+
+        // Проверяем наличие акцентной изумрудной кнопки
+        expect(sourceCode).toContain('🔓 Открыть дверь площадки');
+        expect(sourceCode).toContain('Нажмите, чтобы разблокировать замок');
+        expect(sourceCode).toContain('bg-emerald-600');
+        expect(sourceCode).toContain('✅ Дверь открыта! Проходите');
+
+        // Проверяем, что кнопка размещена непосредственно после таймера и до списка участников
+        const timerIndex = sourceCode.indexOf('displayTimeText');
+        const unlockButtonIndex = sourceCode.indexOf('🔓 Открыть дверь площадки');
+        const participantsCardIndex = sourceCode.indexOf("setActiveModal('players')");
+
+        expect(timerIndex).toBeGreaterThan(-1);
+        expect(unlockButtonIndex).toBeGreaterThan(timerIndex);
+        expect(participantsCardIndex).toBeGreaterThan(unlockButtonIndex);
+      });
+
+      it('G3: Автоматическое открытие TTLock при завершении брони + 5-минутный буфер на выход', async () => {
+        // Убедимся, что у testGround привязан ttlock_lock_id
+        await prisma.ground.update({
+          where: { id: testGround.id },
+          data: { ttlock_lock_id: '887766' },
+        });
+
+        const todayStr = new Date().toISOString().split('T')[0];
+
+        // 1. Создаем подтвержденную бронь
+        const testBooking = await prisma.booking.create({
+          data: {
+            ground_id: testGround.id,
+            host_user_id: captainUser.id,
+            booking_date: todayStr,
+            start_time: '18:00',
+            end_time: '19:00',
+            status: 'confirmed',
+            total_price: 0,
+          },
+        });
+
+        // 2. Вызываем завершение брони (completeBooking)
+        const completeRes = await request(app)
+          .post(`/api/bookings/${testBooking.id}/complete`)
+          .set('Authorization', `Bearer ${captainToken}`);
+
+        expect(completeRes.status).toBe(200);
+        expect(completeRes.body.success).toBe(true);
+        expect(completeRes.body.doorUnlocked).toBe(true);
+        expect(completeRes.body.message).toContain('Бронь завершена. Дверь разблокирована для выхода!');
+
+        // 3. Проверяем создание лога EXIT_UNLOCKED_ON_COMPLETE
+        const exitLog = await prisma.lockLog.findFirst({
+          where: {
+            booking_id: testBooking.id,
+            details: 'EXIT_UNLOCKED_ON_COMPLETE',
+          },
+        });
+        expect(exitLog).not.toBeNull();
+        expect(exitLog?.success).toBe(true);
+
+        // 4. Проверяем 5-минутный буфер на выход:
+        // А) В пределах 5 минут (только что завершено, created_at сейчас) -> доступ разрешен (200 OK)
+        const validExitRes = await request(app)
+          .post('/api/locks/unlock')
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            bookingId: testBooking.id,
+            latitude: testGround.latitude,
+            longitude: testGround.longitude,
+          });
+
+        expect(validExitRes.status).toBe(200);
+        expect(validExitRes.body.success).toBe(true);
+
+        // Б) По истечении 5 минут (created_at лога = 10 минут назад, endTime = прошедшее) -> отказ (403 Forbidden)
+        await prisma.lockLog.updateMany({
+          where: { booking_id: testBooking.id },
+          data: {
+            created_at: new Date(Date.now() - 10 * 60 * 1000),
+          },
+        });
+
+        await prisma.booking.update({
+          where: { id: testBooking.id },
+          data: {
+            end_time: '00:01', // прошедшее время слота
+          },
+        });
+
+        const expiredExitRes = await request(app)
+          .post('/api/locks/unlock')
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            bookingId: testBooking.id,
+            latitude: testGround.latitude,
+            longitude: testGround.longitude,
+          });
+
+        expect(expiredExitRes.status).toBe(403);
+        expect(expiredExitRes.body.success).toBe(false);
+        expect(expiredExitRes.body.message).toContain('истек');
+
+        // Очистка тестовой брони
+        await prisma.lockLog.deleteMany({ where: { booking_id: testBooking.id } });
+        await prisma.booking.delete({ where: { id: testBooking.id } });
+      });
+
+      it('G4: Фронтенд буфер выхода: интеграция VenueClosedModal и плавающая кнопка выхода на карте', () => {
+        const closedModalPath = path.resolve(__dirname, '../../client/src/components/VenueClosedModal.tsx');
+        const appPath = path.resolve(__dirname, '../../client/src/App.tsx');
+
+        expect(fs.existsSync(closedModalPath)).toBe(true);
+        expect(fs.existsSync(appPath)).toBe(true);
+
+        const closedModalCode = fs.readFileSync(closedModalPath, 'utf8');
+        const appCode = fs.readFileSync(appPath, 'utf8');
+
+        // Проверяем пропсы и верстку VenueClosedModal
+        expect(closedModalCode).toContain('exitGraceSeconds');
+        expect(closedModalCode).toContain('onUnlockExit');
+        expect(closedModalCode).toContain('🚪 Открыть дверь для выхода');
+        expect(closedModalCode).toContain('✅ Дверь открыта! Проходите');
+
+        // Проверяем App.tsx: состояние буфера выхода, передача пропсов и плавающая кнопка
+        expect(appCode).toContain('exitGraceBooking');
+        expect(appCode).toContain('exitGraceSeconds');
+        expect(appCode).toContain('handleUnlockExitDoor');
+        expect(appCode).toContain('🚪');
+        expect(appCode).toContain('Открыть дверь для выхода');
+      });
     });
   });
 });

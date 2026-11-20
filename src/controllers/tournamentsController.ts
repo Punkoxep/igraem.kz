@@ -158,10 +158,116 @@ export class TournamentsController {
   }
 
   /**
+   * Автоматическое закрытие прошедших турниров (Фоновый процесс и перед GET /api/tournaments)
+   * - REGISTRATION турниры с прошедшей startDate > 2ч -> CANCELLED (или FINISHED если матчи были) + отклонение заявок + уведомление
+   * - SEEDED / IN_PROGRESS турниры с прошедшей endDate (или startDate + 24ч) -> FINISHED
+   */
+  public static async processExpiredTournaments(): Promise<number> {
+    try {
+      const now = Date.now();
+      let updatedCount = 0;
+
+      // 1. Турниры на этапе регистрации (REGISTRATION), у которых startDate прошла более чем на 2 часа
+      const registrationTournaments = await prisma.tournament.findMany({
+        where: {
+          status: 'REGISTRATION',
+        },
+        include: {
+          matches: { select: { id: true } },
+          applications: { where: { status: 'PENDING' } },
+        },
+      });
+
+      for (const tournament of registrationTournaments) {
+        const startTime = new Date(tournament.startDate).getTime();
+        if (startTime + 2 * 3600 * 1000 <= now) {
+          const targetStatus = (tournament.matches && tournament.matches.length > 0) ? 'FINISHED' : 'CANCELLED';
+
+          await prisma.$transaction(async (tx) => {
+            // Переводим статус турнира
+            await tx.tournament.update({
+              where: { id: tournament.id },
+              data: { status: targetStatus },
+            });
+
+            // Отклоняем висящие заявки
+            if (tournament.applications && tournament.applications.length > 0) {
+              await tx.tournamentApplication.updateMany({
+                where: {
+                  tournamentId: tournament.id,
+                  status: 'PENDING',
+                },
+                data: { status: 'REJECTED' },
+              });
+            }
+
+            // Отправляем уведомление организатору
+            await tx.inAppNotification.create({
+              data: {
+                userId: tournament.organizerId,
+                type: 'TOURNAMENT_EXPIRED',
+                title: 'Турнир закрыт',
+                message: `Турнир «${tournament.title}» автоматически закрыт, так как время проведения прошло.`,
+              },
+            });
+          });
+
+          // Пробуем отправить Web Push организатору
+          try {
+            const organizer = await prisma.user.findUnique({
+              where: { id: tournament.organizerId },
+              select: { push_subscription: true },
+            });
+            if (organizer?.push_subscription) {
+              const { NotificationService } = require('../services/notificationService');
+              await NotificationService.sendPush(organizer.push_subscription, {
+                title: 'Турнир закрыт',
+                body: `Турнир «${tournament.title}» автоматически закрыт, так как время проведения прошло.`,
+              }).catch(() => {});
+            }
+          } catch (_) {}
+
+          updatedCount++;
+        }
+      }
+
+      // 2. Турниры в статусе SEEDED или IN_PROGRESS, у которых прошла endDate (или startDate + 24ч)
+      const activeTournaments = await prisma.tournament.findMany({
+        where: {
+          status: { in: ['SEEDED', 'IN_PROGRESS'] },
+        },
+      });
+
+      for (const tournament of activeTournaments) {
+        let expiryTime: number;
+        if (tournament.endDate) {
+          expiryTime = new Date(tournament.endDate).getTime();
+        } else {
+          expiryTime = new Date(tournament.startDate).getTime() + 24 * 3600 * 1000;
+        }
+
+        if (expiryTime <= now) {
+          await prisma.tournament.update({
+            where: { id: tournament.id },
+            data: { status: 'FINISHED' },
+          });
+          updatedCount++;
+        }
+      }
+
+      return updatedCount;
+    } catch (err: any) {
+      console.error('[TournamentsController.processExpiredTournaments] Error:', err);
+      return 0;
+    }
+  }
+
+  /**
    * Получение списка турниров
    */
   public static async getTournaments(req: AuthenticatedRequest, res: Response) {
     try {
+      await TournamentsController.processExpiredTournaments();
       const { sportType, status } = req.query;
 
       const where: any = {};
@@ -226,6 +332,7 @@ export class TournamentsController {
    */
   public static async getTournamentById(req: AuthenticatedRequest, res: Response) {
     try {
+      await TournamentsController.processExpiredTournaments();
       const { id } = req.params;
 
       const tournament = await prisma.tournament.findUnique({

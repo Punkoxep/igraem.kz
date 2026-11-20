@@ -538,10 +538,27 @@ export const MapView: React.FC<MapViewProps> = ({
 
     if (!tournaments || tournaments.length === 0) return;
 
-    // Active tournaments: REGISTRATION, SEEDED, IN_PROGRESS
-    const activeTournaments = tournaments.filter(
-      (t) => t.status === 'REGISTRATION' || t.status === 'SEEDED' || t.status === 'IN_PROGRESS'
-    );
+    // Active tournaments: REGISTRATION, SEEDED, IN_PROGRESS with non-expired dates
+    const now = Date.now();
+    const activeTournaments = tournaments.filter((t) => {
+      if (t.status !== 'REGISTRATION' && t.status !== 'SEEDED' && t.status !== 'IN_PROGRESS') {
+        return false;
+      }
+      // For REGISTRATION: startDate must not be older than 2 hours ago
+      if (t.status === 'REGISTRATION') {
+        if (!t.startDate) return true;
+        const startMs = new Date(t.startDate).getTime();
+        return startMs + 2 * 3600 * 1000 > now;
+      }
+      // For SEEDED / IN_PROGRESS: endDate >= now (or startDate + 24h >= now if no endDate)
+      if (t.endDate) {
+        return new Date(t.endDate).getTime() >= now;
+      }
+      if (t.startDate) {
+        return new Date(t.startDate).getTime() + 24 * 3600 * 1000 >= now;
+      }
+      return true;
+    });
 
     activeTournaments.forEach((tournament) => {
       // Filter by selectedSport if not 'all'

@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
+import fs from 'fs';
 import router from './routes';
 
 const app = express();
@@ -11,12 +12,19 @@ app.use(express.urlencoded({ extended: true }));
 
 // Dedicated route for Interactive Web Test & Admin Dashboard (TTLock Mock toggle, Gateways, IIN Validator, Akimat Dashboard, Events Moderation)
 app.get(['/admin', '/admin/events', '/dashboard', '/test-dashboard'], (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  const srcPath = path.resolve(process.cwd(), 'src', 'public', 'index.html');
+  const distPath = path.join(__dirname, 'public', 'index.html');
+  const targetPath = fs.existsSync(srcPath) ? srcPath : distPath;
+  res.sendFile(targetPath);
 });
 
 // Serve static React frontend files from client/dist (if built) or public
 const clientDistPath = path.join(__dirname, '../client/dist');
 app.use(express.static(clientDistPath));
+const srcPublicDir = path.resolve(process.cwd(), 'src', 'public');
+if (fs.existsSync(srcPublicDir)) {
+  app.use(express.static(srcPublicDir));
+}
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Dedicated TTLock Webhook & Developer Console Callback (returns 200 OK for GET/POST verification)

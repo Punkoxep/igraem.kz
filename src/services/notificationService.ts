@@ -121,6 +121,16 @@ export class NotificationService {
       [key: string]: any;
     }
   ) {
+    // QA / Test Safety Fuse: Never send real Web Push to devices during test runs
+    if (
+      process.env.NODE_ENV === 'test' ||
+      process.env.DISABLE_REAL_PUSH === 'true' ||
+      (global as any).__DISABLE_REAL_PUSH__
+    ) {
+      console.log(`[NotificationService] QA Test Safety Fuse engaged. Real Web Push skipped (${payload?.title || 'Notification'}).`);
+      return { success: true, statusCode: 200, skippedInTest: true };
+    }
+
     let subscription: any = null;
     try {
       subscription = typeof subscriptionRaw === 'string' ? JSON.parse(subscriptionRaw) : subscriptionRaw;

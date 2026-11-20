@@ -339,7 +339,7 @@ export class IssuesController {
       }
 
       let nextStatus = existing.status;
-      if (status) {
+      if (status && status !== 'SAME') {
         const normalizedStatus = status.toUpperCase();
         if (['NEW', 'IN_PROGRESS', 'RESOLVED'].includes(normalizedStatus)) {
           nextStatus = normalizedStatus;

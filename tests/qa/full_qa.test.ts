@@ -31,6 +31,10 @@ import { ENV } from '../../src/config/env';
 import { sanitizeAndValidateInput } from '../../src/utils/sanitize';
 import { TournamentsController } from '../../src/controllers/tournamentsController';
 
+// QA Test Safety Fuse: block all real Web Push notifications to actual devices during test runs
+process.env.DISABLE_REAL_PUSH = 'true';
+process.env.NODE_ENV = 'test';
+
 const CAPTAIN_EMAIL = 'qa_test_captain@igraem.kz';
 const PLAYER_EMAIL = 'qa_test_player@igraem.kz';
 const TEST_PASSWORD = 'QaTestPassword123!';
@@ -821,8 +825,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
     });
 
     it('B11: Волейбол и кастомные виды спорта: отображение иконки 🏐 на карте и бейджа «Волейбол» в карточке сбора', async () => {
-      const vStart = new Date(Date.now() + 2 * 3600000);
-      const vEnd = new Date(Date.now() + 4 * 3600000);
+      const vStart = new Date(Date.now() + 10 * 60000);
+      const vEnd = new Date(Date.now() + 70 * 60000);
       const vLobby = await prisma.pickupLobby.create({
         data: {
           creatorId: captainUser.id,
@@ -2561,6 +2565,140 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         expect(appCode).toContain('IssueReplyModal');
         expect(appCode).toContain('unreadIssueReplies');
         expect(appCode).toContain('handleMarkIssueReplyRead');
+      });
+
+      it('D3: E2E Playwright: переход на /admin -> вкладка «Жалобы & Проблемы», кнопка Ответить для любого статуса (РЕШЕНО и НОВОЕ), отправка ответа и всплывающее окно у игрока', async () => {
+        // Убедимся, что реальные пуши заблокированы предохранителем
+        expect(process.env.DISABLE_REAL_PUSH).toBe('true');
+
+        const testIssueNew = await prisma.issueReport.create({
+          data: {
+            user_id: captainUser.id,
+            ground_id: testGround.id,
+            message: 'E2E Тест Жалоба: Не горит освещение на поле ' + Date.now(),
+            status: 'NEW',
+          },
+        });
+
+        const testIssueResolved = await prisma.issueReport.create({
+          data: {
+            user_id: captainUser.id,
+            ground_id: testGround.id,
+            message: 'E2E Тест Жалоба: Сломана ручка калитки ' + Date.now(),
+            status: 'RESOLVED',
+          },
+        });
+
+        const { browser: bAdmin, context: ctxAdmin, page: pageAdmin } = await createBrowser();
+        const { browser: bUser, context: ctxUser, page: pageUser } = await createBrowser();
+
+        try {
+          // 2. Открываем /admin под администратором
+          await ctxAdmin.addInitScript((tok) => {
+            localStorage.setItem('token', tok);
+          }, adminToken);
+
+          await pageAdmin.goto('http://localhost:3000/admin', { waitUntil: 'domcontentloaded' });
+          await pageAdmin.waitForSelector('body.auth-verified', { timeout: 10000 });
+
+          // Переключаемся на вкладку «Жалобы & Проблемы»
+          const issuesTabBtn = pageAdmin.locator('button[onclick*="tab-issues"]');
+          await issuesTabBtn.waitFor({ state: 'visible', timeout: 5000 });
+          await issuesTabBtn.click();
+
+          // Ждем загрузки таблицы обращений
+          const tableBody = pageAdmin.locator('#adminIssuesTableBody');
+          await tableBody.waitFor({ state: 'visible', timeout: 8000 });
+
+          // Проверяем, что в строке с РЕШЕНО видна кнопка «Ответить»
+          const resolvedRow = pageAdmin.locator(`tr:has-text("${testIssueResolved.message}")`);
+          await resolvedRow.waitFor({ state: 'visible', timeout: 8000 });
+          const replyBtnResolved = resolvedRow.locator('button:has-text("Ответить")');
+          await replyBtnResolved.waitFor({ state: 'visible', timeout: 5000 });
+          expect(await replyBtnResolved.isVisible()).toBe(true);
+
+          // Проверяем, что в строке с НОВОЕ видна кнопка «Ответить»
+          const newRow = pageAdmin.locator(`tr:has-text("${testIssueNew.message}")`);
+          await newRow.waitFor({ state: 'visible', timeout: 5000 });
+          const replyBtnNew = newRow.locator('button:has-text("Ответить")');
+          await replyBtnNew.waitFor({ state: 'visible', timeout: 5000 });
+          expect(await replyBtnNew.isVisible()).toBe(true);
+
+          // Проверяем селекты статусов: видимость и значение
+          const selectResolved = resolvedRow.locator('select');
+          await selectResolved.waitFor({ state: 'visible', timeout: 5000 });
+          expect(await selectResolved.inputValue()).toBe('RESOLVED');
+
+          // 2. Кликаем «Ответить» на жалобе со статусом РЕШЕНО
+          await replyBtnResolved.click();
+
+          // Проверяем, что модальное окно ответа открылось
+          const replyModal = pageAdmin.locator('#adminIssueReplyModal');
+          await replyModal.waitFor({ state: 'visible', timeout: 5000 });
+          expect(await replyModal.isVisible()).toBe(true);
+
+          // Заполняем ответ
+          const replyInput = pageAdmin.locator('#replyModalText');
+          await replyInput.waitFor({ state: 'visible', timeout: 5000 });
+          await replyInput.fill('Ручку калитки успешно починили. Спасибо за сигнал!');
+
+          // Проверяем, что селект статуса по умолчанию сохраняет статус
+          const modalStatusSelect = pageAdmin.locator('#replyModalStatusSelect');
+          expect(await modalStatusSelect.inputValue()).toBe('SAME');
+
+          // Отправляем ответ
+          const submitBtn = pageAdmin.locator('button:has-text("Отправить ответ пользователю")');
+          await submitBtn.click();
+
+          // Модалка должна закрыться
+          await replyModal.waitFor({ state: 'hidden', timeout: 6000 });
+          expect(await replyModal.isVisible()).toBe(false);
+
+          // В строке таблицы появился текст ответа
+          const replyTextInTable = resolvedRow.locator('text=Ручку калитки успешно починили');
+          await replyTextInTable.waitFor({ state: 'visible', timeout: 6000 });
+          expect(await replyTextInTable.isVisible()).toBe(true);
+
+          // Кнопка сменилась на «Изменить ответ»
+          const editBtn = resolvedRow.locator('button:has-text("Изменить ответ")');
+          await editBtn.waitFor({ state: 'visible', timeout: 5000 });
+          expect(await editBtn.isVisible()).toBe(true);
+
+          // 3. Проверяем под аккаунтом автора жалобы (captainUser) на главной странице
+          await ctxUser.addInitScript((tok) => {
+            localStorage.setItem('token', tok);
+          }, captainToken);
+
+          await pageUser.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+
+          // Должно всплыть модальное окно с ответом от администрации
+          const userModal = pageUser.locator('text=Ответ от администрации IGRAEM.KZ');
+          await userModal.waitFor({ state: 'visible', timeout: 10000 });
+          expect(await userModal.isVisible()).toBe(true);
+
+          const modalReplyText = pageUser.locator('text=Ручку калитки успешно починили');
+          expect(await modalReplyText.isVisible()).toBe(true);
+
+          // Нажимаем кнопку «Понятно»
+          const dismissBtn = pageUser.locator('button:has-text("Понятно")');
+          await dismissBtn.waitFor({ state: 'visible', timeout: 5000 });
+          await dismissBtn.click();
+
+          // Модальное окно закрылось
+          await userModal.waitFor({ state: 'hidden', timeout: 5000 });
+          expect(await userModal.isVisible()).toBe(false);
+
+        } finally {
+          await bAdmin.close();
+          await bUser.close();
+          // Очистка созданных для теста жалоб
+          await prisma.inAppNotification.deleteMany({
+            where: { issueId: { in: [testIssueNew.id, testIssueResolved.id] } },
+          });
+          await prisma.issueReport.deleteMany({
+            where: { id: { in: [testIssueNew.id, testIssueResolved.id] } },
+          });
+        }
       });
     });
 

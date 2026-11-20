@@ -4,7 +4,7 @@
   "description": "Backend for Sports Ground Sharing system with TTLock integration, IIN validation, slot management, and Docker setup",
   "main": "dist/server.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node -e \"require('fs').cpSync('src/public', 'dist/public', { recursive: true })\"",
     "start": "node dist/server.js",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "test:qa": "vitest run tests/qa/smoke.test.ts",

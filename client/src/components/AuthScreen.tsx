@@ -17,6 +17,15 @@ import {
 import { api, UserProfile } from '../services/api';
 import { Language, LANGUAGE_NAMES, translations } from '../i18n/translations';
 
+import {
+  extractKzPhoneDigits,
+  formatKazakhstanPhoneDigits,
+  handlePhoneChange,
+  handlePhoneKeyDown,
+} from '../utils/phoneMask';
+
+export { formatKazakhstanPhoneDigits, extractKzPhoneDigits };
+
 interface AuthScreenProps {
   onSuccess: (user: UserProfile) => void;
   onClose?: () => void;
@@ -25,36 +34,6 @@ interface AuthScreenProps {
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-/**
- * Formats 10 subscriber digits into Kazakhstan mask: (XXX) XXX-XX-XX
- */
-export const formatKazakhstanPhoneDigits = (raw: string): string => {
-  const digits = raw.replace(/\D/g, '');
-
-  let clean10 = digits;
-  if ((digits.startsWith('7') || digits.startsWith('8')) && digits.length >= 11) {
-    clean10 = digits.slice(1, 11);
-  } else {
-    clean10 = digits.slice(0, 10);
-  }
-
-  let formatted = '';
-  if (clean10.length > 0) {
-    formatted += `(${clean10.slice(0, 3)}`;
-  }
-  if (clean10.length >= 3) {
-    formatted += `) ${clean10.slice(3, 6)}`;
-  }
-  if (clean10.length >= 6) {
-    formatted += `-${clean10.slice(6, 8)}`;
-  }
-  if (clean10.length >= 8) {
-    formatted += `-${clean10.slice(8, 10)}`;
-  }
-
-  return formatted;
-};
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onSuccess,
@@ -188,19 +167,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
-  // Generic phone input handler (extracts 10 clean subscriber digits)
+  // Generic phone input handler (extracts 10 clean subscriber digits with cursor support)
   const handlePhoneInputChange = (e: React.ChangeEvent<HTMLInputElement>, setter: (v: string) => void) => {
-    const rawVal = e.target.value;
-    const digits = rawVal.replace(/\D/g, '');
-
-    let clean10 = digits;
-    if ((digits.startsWith('7') || digits.startsWith('8')) && digits.length >= 11) {
-      clean10 = digits.slice(1, 11);
-    } else {
-      clean10 = digits.slice(0, 10);
-    }
-
-    setter(clean10);
+    handlePhoneChange(e, setter);
   };
 
   const handlePasswordLogin = async (e: React.FormEvent) => {
@@ -437,6 +406,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     inputMode="tel"
                     value={formatKazakhstanPhoneDigits(loginPhoneDigits)}
                     onChange={(e) => handlePhoneInputChange(e, setLoginPhoneDigits)}
+                    onKeyDown={(e) => handlePhoneKeyDown(e, loginPhoneDigits, setLoginPhoneDigits)}
                     placeholder="(771) 000-00-00"
                     required
                     autoFocus
@@ -677,6 +647,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     inputMode="tel"
                     value={formatKazakhstanPhoneDigits(regPhoneDigits)}
                     onChange={(e) => handlePhoneInputChange(e, setRegPhoneDigits)}
+                    onKeyDown={(e) => handlePhoneKeyDown(e, regPhoneDigits, setRegPhoneDigits)}
                     placeholder="(771) 000-00-00"
                     required
                     autoFocus

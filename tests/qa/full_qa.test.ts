@@ -30,6 +30,12 @@ import { prisma } from '../../src/config/prisma';
 import { ENV } from '../../src/config/env';
 import { sanitizeAndValidateInput } from '../../src/utils/sanitize';
 import { TournamentsController } from '../../src/controllers/tournamentsController';
+import {
+  extractKzPhoneDigits,
+  formatKazakhstanPhoneDigits,
+  countDigitsBeforePos,
+  getCursorPositionAfterDigits,
+} from '../../client/src/utils/phoneMask';
 
 // QA Test Safety Fuse: block all real Web Push notifications to actual devices during test runs
 process.env.DISABLE_REAL_PUSH = 'true';
@@ -2894,6 +2900,109 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         // Проверяем RefereeConsoleModal: переименование чек-ина
         expect(refCode).toContain('Явка состава на матч');
         expect(refCode).not.toContain('Предматчевый чек-ин (Фейс-контроль)');
+      });
+
+      it('E3: Модульное тестирование lazy mask, отсечения префиксов и пошагового удаления Backspace', () => {
+        // 1. Извлечение 10 локальных цифр
+        expect(extractKzPhoneDigits('7715269500')).toBe('7715269500');
+        expect(extractKzPhoneDigits('87715269500')).toBe('7715269500');
+        expect(extractKzPhoneDigits('+7 (771) 526-95-00')).toBe('7715269500');
+        expect(extractKzPhoneDigits('+77715269500')).toBe('7715269500');
+        expect(extractKzPhoneDigits('8 (771) 526-95-00')).toBe('7715269500');
+        expect(extractKzPhoneDigits('')).toBe('');
+
+        // 2. Пошаговое lazy-форматирование без висячих разделителей
+        expect(formatKazakhstanPhoneDigits('')).toBe('');
+        expect(formatKazakhstanPhoneDigits('7')).toBe('(7');
+        expect(formatKazakhstanPhoneDigits('77')).toBe('(77');
+        expect(formatKazakhstanPhoneDigits('771')).toBe('(771'); // БЕЗ скобки и пробела!
+        expect(formatKazakhstanPhoneDigits('7715')).toBe('(771) 5');
+        expect(formatKazakhstanPhoneDigits('77152')).toBe('(771) 52');
+        expect(formatKazakhstanPhoneDigits('771526')).toBe('(771) 526'); // БЕЗ дефиса!
+        expect(formatKazakhstanPhoneDigits('7715269')).toBe('(771) 526-9');
+        expect(formatKazakhstanPhoneDigits('77152695')).toBe('(771) 526-95'); // БЕЗ дефиса!
+        expect(formatKazakhstanPhoneDigits('771526950')).toBe('(771) 526-95-0');
+        expect(formatKazakhstanPhoneDigits('7715269500')).toBe('(771) 526-95-00');
+
+        // 3. Плавное уменьшение при последовательном Backspace с конца
+        const steps = [
+          '7715269500',
+          '771526950',
+          '77152695',
+          '7715269',
+          '771526',
+          '77152',
+          '7715',
+          '771',
+          '77',
+          '7',
+          ''
+        ];
+        const expectedFormatted = [
+          '(771) 526-95-00',
+          '(771) 526-95-0',
+          '(771) 526-95',
+          '(771) 526-9',
+          '(771) 526',
+          '(771) 52',
+          '(771) 5',
+          '(771',
+          '(77',
+          '(7',
+          ''
+        ];
+        for (let i = 0; i < steps.length; i++) {
+          expect(formatKazakhstanPhoneDigits(steps[i])).toBe(expectedFormatted[i]);
+        }
+      });
+
+      it('E4: E2E Playwright: интерактивная маска ввода на экране входа (ввод 10 цифр, 10x Backspace до пустого поля, Backspace после дефиса, вставка с 8 и +7)', async () => {
+        const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
+        try {
+          // Открываем главную страницу без токена -> открывается AuthScreen
+          await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+          await page.waitForTimeout(500);
+
+          const phoneInput = page.locator('input[type="tel"]').first();
+          await phoneInput.waitFor({ state: 'visible', timeout: 5000 });
+
+          // 1. Пошаговый ввод 10 цифр '7715269500' -> '(771) 526-95-00'
+          await phoneInput.click();
+          await phoneInput.pressSequentially('7715269500', { delay: 30 });
+          expect(await phoneInput.inputValue()).toBe('(771) 526-95-00');
+
+          // 2. Нажатие Backspace 10 раз подряд с конца строки -> поле полностью очищается до ""
+          for (let i = 0; i < 10; i++) {
+            await phoneInput.press('Backspace');
+          }
+          expect(await phoneInput.inputValue()).toBe('');
+
+          // 3. Ввод 7715269500, установка курсора после дефиса (771) 526-|95-00 и Backspace -> удаляет 6
+          await phoneInput.pressSequentially('7715269500', { delay: 30 });
+          expect(await phoneInput.inputValue()).toBe('(771) 526-95-00');
+
+          // Позиция 10: сразу после дефиса (между '-' и '9')
+          await phoneInput.evaluate((el: HTMLInputElement) => {
+            el.focus();
+            el.setSelectionRange(10, 10);
+          });
+          await phoneInput.press('Backspace');
+
+          // Символ 6 удален, остаток цифр 771529500 переформатирован в (771) 529-50-0
+          expect(await phoneInput.inputValue()).toBe('(771) 529-50-0');
+
+          // 4. Вставка номера 87715269500 или +7 (771) 526-95-00 -> отображает (771) 526-95-00
+          await phoneInput.fill('');
+          await phoneInput.fill('87715269500');
+          expect(await phoneInput.inputValue()).toBe('(771) 526-95-00');
+
+          await phoneInput.fill('');
+          await phoneInput.fill('+7 (771) 526-95-00');
+          expect(await phoneInput.inputValue()).toBe('(771) 526-95-00');
+        } finally {
+          await context.close().catch(() => {});
+          await b.close().catch(() => {});
+        }
       });
     });
   });

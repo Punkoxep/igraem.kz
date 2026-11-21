@@ -7,6 +7,12 @@ import React, { useState } from 'react';
 import { X, Trophy, Calendar, Clock, MapPin, User, Phone, Building, FileText, AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { Venue } from '../../types';
 import { api, SportEvent, UserProfile } from '../../services/api';
+import {
+  extractKzPhoneDigits,
+  formatKazakhstanPhoneDigits,
+  handlePhoneChange,
+  handlePhoneKeyDown,
+} from '../../utils/phoneMask';
 
 /**
  * Пропсы модального окна подачи заявки на организацию мероприятия.
@@ -52,7 +58,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
   const [title, setTitle] = useState('');
   const [organization, setOrganization] = useState('');
   const [contactName, setContactName] = useState(userProfile?.full_name || '');
-  const [contactPhone, setContactPhone] = useState(userProfile?.phone_number || '');
+  const [contactPhoneDigits, setContactPhoneDigits] = useState(() => extractKzPhoneDigits(userProfile?.phone_number || ''));
   const [date, setDate] = useState(defaultDateStr || new Date().toISOString().split('T')[0]);
   const [startTime, setStartTime] = useState('10:00');
   const [endTime, setEndTime] = useState('18:00');
@@ -71,7 +77,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
       setError('Укажите название турнира или мероприятия');
       return;
     }
-    if (!contactName.trim() || !contactPhone.trim()) {
+    if (!contactName.trim() || !contactPhoneDigits.trim()) {
       setError('Укажите контактное лицо и номер телефона');
       return;
     }
@@ -88,13 +94,15 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
       return;
     }
 
+    const fullContactPhone = contactPhoneDigits.length >= 10 ? `+7 ${formatKazakhstanPhoneDigits(contactPhoneDigits)}` : `+7 ${contactPhoneDigits}`;
+
     setIsLoading(true);
     try {
       const res = await api.applyForEvent({
         title: title.trim(),
         organization: organization.trim() || undefined,
         contact_name: contactName.trim(),
-        contact_phone: contactPhone.trim(),
+        contact_phone: fullContactPhone,
         ground_id: groundId,
         date,
         start_time: startTime,
@@ -218,15 +226,20 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 Телефон для связи *
               </label>
-              <div className="relative">
-                <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <div className="flex items-center bg-slate-50 border border-slate-200 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl overflow-hidden transition-all shadow-xs">
+                <div className="flex items-center gap-1.5 px-3 py-2.5 bg-slate-100 border-r border-slate-200 shrink-0 select-none">
+                  <span className="text-sm leading-none">🇰🇿</span>
+                  <span className="text-xs font-bold text-slate-800">+7</span>
+                </div>
                 <input
                   type="tel"
+                  inputMode="tel"
                   required
-                  placeholder="+7 (700) 000-00-00"
-                  value={contactPhone}
-                  onChange={(e) => setContactPhone(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-[#00B050]"
+                  placeholder="(700) 000-00-00"
+                  value={formatKazakhstanPhoneDigits(contactPhoneDigits)}
+                  onChange={(e) => handlePhoneChange(e, setContactPhoneDigits)}
+                  onKeyDown={(e) => handlePhoneKeyDown(e, contactPhoneDigits, setContactPhoneDigits)}
+                  className="w-full px-3 py-2.5 bg-transparent text-xs font-semibold text-slate-800 outline-none font-mono placeholder:text-slate-400 placeholder:font-normal"
                 />
               </div>
             </div>

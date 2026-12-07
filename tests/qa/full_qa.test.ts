@@ -78,40 +78,69 @@ async function createBrowser(viewport = { width: 1280, height: 720 }) {
   return { browser: b, context, page };
 }
 
-// Очистка всех данных созданных тестовыми аккаунтами
-async function cleanupTestData() {
+// Очистка всех данных и временных QA-пользователей, созданных во время автотестов
+async function cleanupTestData(deleteUsers = false) {
   try {
+    const qaPhones = [
+      '+77009990001',
+      '+77009990002',
+      '+77009990020',
+      '+77009990021',
+      '+77009990030',
+      '+77009990031',
+      '+77009990040',
+      '+77009990041',
+      '+77009990091',
+      '+77009990092',
+    ];
+
     const qaUsers = await prisma.user.findMany({
       where: {
-        email: {
-          in: [
-            CAPTAIN_EMAIL,
-            PLAYER_EMAIL,
-            'qa_captain_b@igraem.kz',
-            'qa_player_b@igraem.kz',
-            'qa_captain_c@igraem.kz',
-            'qa_player_c@igraem.kz',
-            'qa_captain_d@igraem.kz',
-            'qa_player_d@igraem.kz',
-            'qa_extra1@igraem.kz',
-            'qa_extra2@igraem.kz',
-            'qa_extra3@igraem.kz',
-          ],
-        },
+        NOT: { phone_number: '+77715269538' },
+        OR: [
+          {
+            email: {
+              in: [
+                CAPTAIN_EMAIL,
+                PLAYER_EMAIL,
+                'qa_captain_b@igraem.kz',
+                'qa_player_b@igraem.kz',
+                'qa_captain_c@igraem.kz',
+                'qa_player_c@igraem.kz',
+                'qa_captain_d@igraem.kz',
+                'qa_player_d@igraem.kz',
+                'qa_captain_c_nophoto@igraem.kz',
+                'qa_player_c_nophoto@igraem.kz',
+                'qa_extra1@igraem.kz',
+                'qa_extra2@igraem.kz',
+                'qa_extra3@igraem.kz',
+                'qa_temp_admin@igraem.kz',
+              ],
+            },
+          },
+          { phone_number: { in: qaPhones } },
+          { AND: [{ email: { startsWith: 'qa_' } }, { email: { endsWith: '@igraem.kz' } }] },
+        ],
       },
+      select: { id: true },
     });
 
     const userIds = qaUsers.map((u) => u.id);
-    if (userIds.length === 0) return;
 
-    // 0. Турнирные сущности (Матчи, Заявки, Ростеры, Команды, Турниры)
+    // 0. Турнирные сущности (Матчи, Заявки, Ростеры, Команды, Турниры) в порядке onDelete: Restrict
     await prisma.tournamentMatch.deleteMany({
       where: {
         OR: [
-          { teamA: { captainId: { in: userIds } } },
-          { teamB: { captainId: { in: userIds } } },
-          { refereeId: { in: userIds } },
-          { tournament: { organizerId: { in: userIds } } },
+          { teamA: { name: { startsWith: 'QA ' } } },
+          { teamB: { name: { startsWith: 'QA ' } } },
+          ...(userIds.length > 0
+            ? [
+                { teamA: { captainId: { in: userIds } } },
+                { teamB: { captainId: { in: userIds } } },
+                { refereeId: { in: userIds } },
+                { tournament: { organizerId: { in: userIds } } },
+              ]
+            : []),
         ],
       },
     });
@@ -119,8 +148,13 @@ async function cleanupTestData() {
     await prisma.tournamentApplication.deleteMany({
       where: {
         OR: [
-          { team: { captainId: { in: userIds } } },
-          { tournament: { organizerId: { in: userIds } } },
+          { team: { name: { startsWith: 'QA ' } } },
+          ...(userIds.length > 0
+            ? [
+                { team: { captainId: { in: userIds } } },
+                { tournament: { organizerId: { in: userIds } } },
+              ]
+            : []),
         ],
       },
     });
@@ -128,30 +162,30 @@ async function cleanupTestData() {
     await prisma.teamRoster.deleteMany({
       where: {
         OR: [
-          { userId: { in: userIds } },
-          { team: { captainId: { in: userIds } } },
+          { team: { name: { startsWith: 'QA ' } } },
+          ...(userIds.length > 0
+            ? [
+                { userId: { in: userIds } },
+                { team: { captainId: { in: userIds } } },
+              ]
+            : []),
         ],
       },
     });
 
     await prisma.team.deleteMany({
       where: {
-        captainId: { in: userIds },
+        OR: [
+          { name: { startsWith: 'QA ' } },
+          ...(userIds.length > 0 ? [{ captainId: { in: userIds } }] : []),
+        ],
       },
     });
 
-    await prisma.tournament.deleteMany({
-      where: {
-        organizerId: { in: userIds },
-      },
-    });
+    if (userIds.length === 0) return;
 
-    // 0. Турниры и команды
     await prisma.tournament.deleteMany({
       where: { organizerId: { in: userIds } },
-    });
-    await prisma.team.deleteMany({
-      where: { captainId: { in: userIds } },
     });
 
     // 1. Сообщения чатов сборов
@@ -174,21 +208,51 @@ async function cleanupTestData() {
       },
     });
 
-    // 3. Уведомления
-    await prisma.inAppNotification.deleteMany({
-      where: {
-        userId: { in: userIds },
-      },
-    });
-
-    // 4. Сборы игроков
+    // 3. Сборы игроков
     await prisma.pickupLobby.deleteMany({
+      where: { creatorId: { in: userIds } },
+    });
+
+    // 4. Уведомления и push-подписки
+    await prisma.inAppNotification.deleteMany({
+      where: { userId: { in: userIds } },
+    });
+    await prisma.pushSubscription.deleteMany({
+      where: { user_id: { in: userIds } },
+    });
+
+    // 5. Жалобы (в т.ч. связанные с бронями тестовых пользователей)
+    await prisma.issueReport.deleteMany({
       where: {
-        creatorId: { in: userIds },
+        OR: [
+          { user_id: { in: userIds } },
+          { booking: { host_user_id: { in: userIds } } },
+        ],
       },
     });
 
-    // 5. Запросы на брони
+    // 6. Мероприятия и участники мероприятий
+    await prisma.eventParticipant.deleteMany({
+      where: {
+        OR: [
+          { user_id: { in: userIds } },
+          { event: { organizer_id: { in: userIds } } },
+        ],
+      },
+    });
+    await prisma.event.deleteMany({
+      where: { organizer_id: { in: userIds } },
+    });
+
+    // 7. Баны и отзывы
+    await prisma.userBan.deleteMany({
+      where: { user_id: { in: userIds } },
+    });
+    await prisma.review.deleteMany({
+      where: { user_id: { in: userIds } },
+    });
+
+    // 8. Запросы на брони и гости броней
     await prisma.joinRequest.deleteMany({
       where: {
         OR: [
@@ -198,7 +262,6 @@ async function cleanupTestData() {
       },
     });
 
-    // 6. Гости броней
     await prisma.bookingGuest.deleteMany({
       where: {
         OR: [
@@ -208,7 +271,7 @@ async function cleanupTestData() {
       },
     });
 
-    // 7. Логи замков
+    // 9. Логи замков
     await prisma.lockLog.deleteMany({
       where: {
         OR: [
@@ -218,12 +281,17 @@ async function cleanupTestData() {
       },
     });
 
-    // 8. Бронирования
+    // 10. Бронирования
     await prisma.booking.deleteMany({
-      where: {
-        host_user_id: { in: userIds },
-      },
+      where: { host_user_id: { in: userIds } },
     });
+
+    // 11. Удаление временных QA-пользователей после очистки всех Restrict/зависимых связей
+    if (deleteUsers) {
+      await prisma.user.deleteMany({
+        where: { id: { in: userIds } },
+      });
+    }
   } catch (err: any) {
     console.warn('[cleanupTestData] Warn:', err.message);
   }
@@ -342,7 +410,7 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
     if (browser) {
       await browser.close().catch(() => {});
     }
-    await cleanupTestData();
+    await cleanupTestData(true);
     await prisma.$disconnect();
   });
 

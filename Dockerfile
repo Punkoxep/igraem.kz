@@ -18,6 +18,9 @@ RUN cd client && (npm ci --prefer-offline --no-audit 2>/dev/null || npm install 
 COPY src ./src/
 RUN npm run build && cp -r src/public dist/public
 
+ARG VITE_GOOGLE_CLIENT_ID=""
+ENV VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID}
+
 COPY client ./client/
 RUN cd client && npm run build
 

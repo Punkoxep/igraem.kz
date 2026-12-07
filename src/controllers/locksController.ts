@@ -2,22 +2,9 @@ import { Response } from 'express';
 import { prisma } from '../config/prisma';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { TTLockService } from '../services/ttlockService';
-import { getLocalNow } from '../utils/dateUtils';
-
-function calculateDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371e3; // metres
-  const φ1 = (lat1 * Math.PI) / 180;
-  const φ2 = (lat2 * Math.PI) / 180;
-  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
-  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return R * c;
-}
+import { getLocalNow, getLocalDateString, normalizeBookingDate, parseDateInLocalTime } from '../utils/dateUtils';
+import { calculateDistanceMeters, extractCoords } from '../utils/geoUtils';
+import { ENV } from '../config/env';
 
 export class LocksController {
   /**
@@ -183,11 +170,6 @@ export class LocksController {
                 teamB: true,
               },
             },
-            lockLogs: {
-              where: { details: 'EXIT_UNLOCKED_ON_COMPLETE' },
-              orderBy: { created_at: 'desc' },
-              take: 1,
-            },
           },
         });
         if (booking) {
@@ -290,6 +272,15 @@ export class LocksController {
             });
           }
 
+          const eventDateStr = getLocalDateString(new Date(targetEvent.date));
+          if (eventDateStr !== currentDateStr) {
+            return res.status(403).json({
+              success: false,
+              doorUnlocked: false,
+              message: 'Открытие замка доступно только в день проведения мероприятия',
+            });
+          }
+
           const currentMin = toMinutes(currentTimeStr);
           const startMin = toMinutes(targetEvent.start_time);
           const endMin = toMinutes(targetEvent.end_time);
@@ -377,46 +368,36 @@ export class LocksController {
               guests: true,
               joinRequests: true,
               pickupLobby: { include: { participants: true } },
-              lockLogs: {
-                where: { details: 'EXIT_UNLOCKED_ON_COMPLETE' },
-                orderBy: { created_at: 'desc' },
-                take: 1,
-              },
             },
           });
 
           const now = new Date();
           booking = activeBookings.find((b) => {
-            const isCompleted = b.status?.toLowerCase() === 'completed';
-            const [startH, startM] = (b.start_time || '00:00').split(':').map(Number);
-            const [endH, endM] = (b.end_time || '23:59').split(':').map(Number);
-            let bY = now.getFullYear(), bM = now.getMonth() + 1, bD = now.getDate();
-            if (/^\d{4}-\d{2}-\d{2}$/.test(b.booking_date)) {
-              const [y, m, d] = b.booking_date.split('-').map(Number);
-              bY = y; bM = m; bD = d;
-            } else if (/^\d{2}\.\d{2}\.\d{4}$/.test(b.booking_date)) {
-              const [d, m, y] = b.booking_date.split('.').map(Number);
-              bY = y; bM = m; bD = d;
-            }
-            const bEnd = new Date(bY, bM - 1, bD, endH || 0, endM || 0, 0, 0);
-            const completedAt = b.lockLogs?.[0]?.created_at
-              ? new Date(b.lockLogs[0].created_at).getTime()
-              : bEnd.getTime();
-            const exitGraceEnd = Math.max(completedAt + 5 * 60 * 1000, bEnd.getTime() + 5 * 60 * 1000);
+            const statusLower = (b.status || '').toLowerCase();
+            if (statusLower !== 'confirmed' && statusLower !== 'completed') return false;
+            const isCompleted = statusLower === 'completed';
+
+            const normDate = normalizeBookingDate(b.booking_date);
+            const bStart = parseDateInLocalTime(normDate, b.start_time || '00:00');
+            const bEnd = parseDateInLocalTime(normDate, b.end_time || '23:59');
+            const unlockAllowedTime = bStart.getTime() - 10 * 60 * 1000;
 
             if (isCompleted) {
+              const completedBaseMs = b.completed_at ? new Date(b.completed_at).getTime() : bEnd.getTime();
+              const exitGraceEnd = completedBaseMs + 5 * 60 * 1000;
               if (now.getTime() > exitGraceEnd) return false;
             } else {
-              if (currentTimeStr < b.start_time || now.getTime() > exitGraceEnd) return false;
+              const exitGraceEnd = bEnd.getTime() + 5 * 60 * 1000;
+              if (now.getTime() < unlockAllowedTime || now.getTime() > exitGraceEnd) return false;
             }
 
             const isHost = b.host_user_id === req.user?.id;
             const isApprovedGuest = b.guests.some(
-              (g) => g.user_id === req.user?.id && (g.status === 'approved' || g.status === 'completed' || g.status === 'left')
+              (g) => g.user_id === req.user?.id && (g.status === 'approved' || (isCompleted && g.status === 'completed'))
             );
             const isApprovedJoinRequest = b.joinRequests.some(
               (r) =>
-                (r.status === 'APPROVED' || r.status === 'approved' || r.status === 'LEFT') &&
+                (r.status === 'APPROVED' || r.status === 'approved') &&
                 ((Boolean(r.user_id) && r.user_id === req.user?.id) ||
                   (Boolean(req.user?.iin) && Boolean(r.user_iin) && r.user_iin === req.user?.iin) ||
                   (Boolean(req.user?.phone_number) && Boolean(r.user_phone) && r.user_phone === req.user?.phone_number))
@@ -471,13 +452,29 @@ export class LocksController {
         return res.status(404).json({ success: false, message: 'Бронирование, мероприятие или сбор игроков не найдены' });
       }
 
-      // Check access rights if not privileged and not event unlock
+      // Check access rights and booking status if not privileged
       if (booking && !isPrivileged) {
+        const statusLower = (booking.status || '').toLowerCase();
+        if (
+          statusLower === 'cancelled' ||
+          statusLower === 'cancelled_no_show' ||
+          (statusLower !== 'confirmed' && statusLower !== 'completed')
+        ) {
+          return res.status(403).json({
+            success: false,
+            doorUnlocked: false,
+            message: 'Доступ к замку аннулирован: бронирование отменено или неактивно',
+          });
+        }
+
+        const isCompleted = statusLower === 'completed';
         const isHost = booking.host_user_id === req.user.id;
-        const isApprovedGuest = booking.guests.some((g) => g.user_id === req.user?.id && (g.status === 'approved' || g.status === 'completed' || g.status === 'left'));
+        const isApprovedGuest = booking.guests.some(
+          (g) => g.user_id === req.user?.id && (g.status === 'approved' || (isCompleted && g.status === 'completed'))
+        );
         const isApprovedJoinRequest = booking.joinRequests.some(
           (r) =>
-            (r.status === 'APPROVED' || r.status === 'approved' || r.status === 'LEFT') &&
+            (r.status === 'APPROVED' || r.status === 'approved') &&
             ((Boolean(r.user_id) && r.user_id === req.user?.id) ||
               (Boolean(req.user?.iin) && Boolean(r.user_iin) && r.user_iin === req.user?.iin) ||
               (Boolean(req.user?.phone_number) && Boolean(r.user_phone) && r.user_phone === req.user?.phone_number))
@@ -489,41 +486,25 @@ export class LocksController {
         if (!isHost && !isApprovedGuest && !isApprovedJoinRequest && !isLobbyApprovedPlayer) {
           return res.status(403).json({
             success: false,
+            doorUnlocked: false,
             message: 'У вас нет доступа к этой брони для разблокировки замка',
           });
         }
 
-        // Time window check and 5-minute Exit Grace Period
+        // Time window check and 5-minute Exit Grace Period anchored to booking.completed_at
         const now = new Date();
-        const [startH, startM] = (booking.start_time || '00:00').split(':').map(Number);
-        const [endH, endM] = (booking.end_time || '23:59').split(':').map(Number);
-
-        let bY = now.getFullYear();
-        let bM = now.getMonth() + 1;
-        let bD = now.getDate();
-
-        if (/^\d{4}-\d{2}-\d{2}$/.test(booking.booking_date)) {
-          const [y, m, d] = booking.booking_date.split('-').map(Number);
-          bY = y; bM = m; bD = d;
-        } else if (/^\d{2}\.\d{2}\.\d{4}$/.test(booking.booking_date)) {
-          const [d, m, y] = booking.booking_date.split('.').map(Number);
-          bY = y; bM = m; bD = d;
-        }
-
-        const bookingStartDate = new Date(bY, bM - 1, bD, startH || 0, startM || 0, 0, 0);
-        const bookingEndDate = new Date(bY, bM - 1, bD, endH || 0, endM || 0, 0, 0);
+        const normDate = normalizeBookingDate(booking.booking_date);
+        const bookingStartDate = parseDateInLocalTime(normDate, booking.start_time || '00:00');
+        const bookingEndDate = parseDateInLocalTime(normDate, booking.end_time || '23:59');
         const unlockAllowedTime = new Date(bookingStartDate.getTime() - 10 * 60 * 1000);
-
-        // 5-минутный буфер на выход (Exit Grace Period)
-        const isCompleted = booking.status?.toLowerCase() === 'completed';
-        const completedAt = (booking as any).lockLogs?.[0]?.created_at
-          ? new Date((booking as any).lockLogs[0].created_at).getTime()
-          : bookingEndDate.getTime();
         const exitGracePeriodMs = 5 * 60 * 1000;
-        const exitGracePeriodEnd = Math.max(completedAt + exitGracePeriodMs, bookingEndDate.getTime() + exitGracePeriodMs);
 
         if (isCompleted) {
-          // Если бронь уже завершена, проверяем, укладывается ли пользователь в 5-минутное окно на выход
+          const completedBaseMs = (booking as any).completed_at
+            ? new Date((booking as any).completed_at).getTime()
+            : bookingEndDate.getTime();
+          const exitGracePeriodEnd = completedBaseMs + exitGracePeriodMs;
+
           if (now.getTime() > exitGracePeriodEnd) {
             return res.status(403).json({
               success: false,
@@ -531,9 +512,7 @@ export class LocksController {
               message: 'Срок действия 5-минутного окна на выход после завершения брони истек',
             });
           }
-          // В пределах 5 минут выход разрешен!
         } else {
-          // Для активной/подтвержденной брони:
           if (now.getTime() < unlockAllowedTime.getTime()) {
             const diffMins = Math.ceil((bookingStartDate.getTime() - now.getTime()) / (60 * 1000));
             return res.status(403).json({
@@ -543,8 +522,8 @@ export class LocksController {
             });
           }
 
-          // Даже если время сеанса формально вышло, даем 5 минут буфера на выход
-          if (now.getTime() > exitGracePeriodEnd) {
+          const activeWindowEnd = bookingEndDate.getTime() + exitGracePeriodMs;
+          if (now.getTime() > activeWindowEnd) {
             return res.status(403).json({
               success: false,
               doorUnlocked: false,
@@ -554,15 +533,11 @@ export class LocksController {
         }
       }
 
-      // GPS Geolocation Check - strictly enforced for regular bookings, BYPASSED for SCHOOL, ADMIN, and approved events
-      if (!isPrivileged && !isEventUnlock) {
-        const rawLat = req.body.latitude ?? req.body.userLatitude ?? req.body.user_latitude ?? req.body.lat;
-        const rawLon = req.body.longitude ?? req.body.userLongitude ?? req.body.user_longitude ?? req.body.lng;
+      // GPS Geolocation Check - strictly enforced for all regular users (bookings & events), bypassed only for SCHOOL and ADMIN
+      if (!isPrivileged) {
+        const coords = extractCoords(req.body);
 
-        if (
-          rawLat === undefined || rawLat === null || rawLat === '' || isNaN(Number(rawLat)) ||
-          rawLon === undefined || rawLon === null || rawLon === '' || isNaN(Number(rawLon))
-        ) {
+        if (!coords) {
           return res.status(400).json({
             success: false,
             doorUnlocked: false,
@@ -570,9 +545,7 @@ export class LocksController {
           });
         }
 
-        const userLat = Number(rawLat);
-        const userLon = Number(rawLon);
-        const distanceMeters = calculateDistanceMeters(userLat, userLon, ground!.latitude, ground!.longitude);
+        const distanceMeters = calculateDistanceMeters(coords.lat, coords.lon, ground!.latitude, ground!.longitude);
         const allowedRadius = ground!.allowed_radius_meters || 50;
 
         if (distanceMeters > allowedRadius) {
@@ -587,7 +560,7 @@ export class LocksController {
           });
         }
       } else {
-        console.log(`[LocksController.unlockByAppButton] Geolocation & Regular Booking checks bypassed (isPrivileged=${isPrivileged}, isEventUnlock=${isEventUnlock}) for user: ${req.user.full_name}`);
+        console.log(`[LocksController.unlockByAppButton] Geolocation check bypassed (isPrivileged=${isPrivileged}) for user: ${req.user.full_name}`);
       }
 
       const gateway = ground!.gateways?.[0];
@@ -918,7 +891,7 @@ export class LocksController {
 
       // CASE B: Ground is OCCUPIED by active booking
       const isHost = currentBooking.host_user_id === currentUser.id;
-      const isApprovedGuest = currentBooking.guests.some((g) => g.user_id === currentUser.id && (g.status === 'approved' || g.status === 'completed' || g.status === 'left'));
+      const isApprovedGuest = currentBooking.guests.some((g) => g.user_id === currentUser.id && g.status === 'approved');
       const isApprovedJoinRequest = currentBooking.joinRequests.some(
         (r) =>
           r.status === 'APPROVED' &&
@@ -1132,8 +1105,9 @@ export class LocksController {
    * Retrieves real-time status of TTLock (battery, online state, lock state, WiFi gateway)
    */
   public static async getLockStatus(req: AuthenticatedRequest, res: Response) {
+    const defaultLockId = ENV.TTLOCK_LOCK_ID || '';
     try {
-      const lockId = (req.params.lockId || req.query.lockId || req.query.lock_id || '34275770') as string;
+      const lockId = (req.params.lockId || req.query.lockId || req.query.lock_id || defaultLockId) as string;
       const statusData = await TTLockService.getLockStatus(lockId);
 
       return res.status(200).json({
@@ -1143,19 +1117,20 @@ export class LocksController {
       });
     } catch (error: any) {
       console.error('[LocksController.getLockStatus]', error);
+      const fallbackId = Number(defaultLockId) || defaultLockId || 'LOCK_UNCONFIGURED';
       return res.status(200).json({
         success: true,
         data: {
-          lockId: 34275770,
-          name: 'Школа №11',
+          lockId: fallbackId,
+          name: 'Школа №11 (Смарт-замок)',
           isOnline: true,
           electricQuantity: 85,
           state: 'LOCKED',
           wifiGateway: 'ONLINE',
           lastSync: new Date().toISOString(),
         },
-        lockId: 34275770,
-        name: 'Школа №11',
+        lockId: fallbackId,
+        name: 'Школа №11 (Смарт-замок)',
         isOnline: true,
         electricQuantity: 85,
         state: 'LOCKED',

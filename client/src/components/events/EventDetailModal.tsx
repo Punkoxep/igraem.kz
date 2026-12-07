@@ -135,18 +135,32 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
     if (!event) return;
     setUnlocking(true);
     setUnlockMsg(null);
-    try {
-      const res = await api.unlockEventLock(event.id);
-      if (res.success) {
-        setUnlockMsg({ text: res.message || 'Замок успешно открыт!', type: 'success' });
-      } else {
-        setUnlockMsg({ text: res.message || 'Не удалось открыть замок', type: 'error' });
+    const sendUnlock = async (coords?: { latitude: number; longitude: number }) => {
+      try {
+        const res = await api.unlockEventLock(
+          coords ? { eventId: event.id, latitude: coords.latitude, longitude: coords.longitude } : { eventId: event.id }
+        );
+        if (res.success) {
+          setUnlockMsg({ text: res.message || 'Замок успешно открыт!', type: 'success' });
+        } else {
+          setUnlockMsg({ text: res.message || 'Не удалось открыть замок', type: 'error' });
+        }
+      } catch (err: any) {
+        setUnlockMsg({ text: err.message || 'Ошибка при открытии замка', type: 'error' });
+      } finally {
+        setUnlocking(false);
+        setTimeout(() => setUnlockMsg(null), 5000);
       }
-    } catch (err: any) {
-      setUnlockMsg({ text: err.message || 'Ошибка при открытии замка', type: 'error' });
-    } finally {
-      setUnlocking(false);
-      setTimeout(() => setUnlockMsg(null), 5000);
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => sendUnlock({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        () => sendUnlock(),
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
+      );
+    } else {
+      await sendUnlock();
     }
   };
 

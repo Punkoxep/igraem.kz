@@ -4,7 +4,8 @@ import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { v4 as uuidv4 } from 'uuid';
 import jwt from 'jsonwebtoken';
 import { ENV } from '../config/env';
-import { getLocalNow } from '../utils/dateUtils';
+import { getLocalNow, normalizeBookingDate, parseDateInLocalTime } from '../utils/dateUtils';
+import { calculateDistanceMeters, extractCoords } from '../utils/geoUtils';
 import { NotificationService } from '../services/notificationService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
 import { TTLockService } from '../services/ttlockService';
@@ -752,7 +753,7 @@ export class BookingsController {
    */
   public static async completeBooking(req: AuthenticatedRequest, res: Response) {
     try {
-      if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
+      if (!req.user) return res.status(401).json({ success: false, doorUnlocked: false, message: 'Не авторизован' });
 
       const { id } = req.params;
       const booking = await prisma.booking.findUnique({
@@ -764,16 +765,178 @@ export class BookingsController {
       });
 
       if (!booking) {
-        return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
+        return res.status(404).json({ success: false, doorUnlocked: false, message: 'Бронирование не найдено' });
       }
 
-      // 1. Автоматическая разблокировка замка TTLock для выхода при завершении брони / выходе
-      let doorUnlocked = false;
+      // 1. Strict ownership / active participant check BEFORE state transition or lock unlock
+      const userIsAdmin = isAdmin(req.user);
+      const isHost = booking.host_user_id === req.user.id || userIsAdmin;
+      const activeGuest = booking.guests.find(
+        (g) => g.user_id === req.user!.id && g.status === 'approved'
+      );
+
+      if (!isHost && !activeGuest) {
+        return res.status(403).json({
+          success: false,
+          doorUnlocked: false,
+          message: 'Вы не являетесь активным участником этой брони',
+        });
+      }
+
+      // 2. Strict status check: only active 'confirmed' bookings can be completed with exit unlock
+      if ((booking.status || '').toLowerCase() !== 'confirmed') {
+        return res.status(403).json({
+          success: false,
+          doorUnlocked: false,
+          message: 'Завершить можно только активное подтвержденное бронирование',
+        });
+      }
+
+      // 3. Time window & Geofence checks BEFORE unlock (bypassed only for admins)
+      if (!userIsAdmin) {
+        const normDate = normalizeBookingDate(booking.booking_date);
+        const bookingStart = parseDateInLocalTime(normDate, booking.start_time || '00:00');
+        const bookingEnd = parseDateInLocalTime(normDate, booking.end_time || '23:59');
+        const nowMs = Date.now();
+        const windowStart = bookingStart.getTime() - 10 * 60 * 1000;
+        const windowEnd = bookingEnd.getTime() + 5 * 60 * 1000;
+
+        if (nowMs < windowStart || nowMs > windowEnd) {
+          return res.status(403).json({
+            success: false,
+            doorUnlocked: false,
+            message: 'Завершить бронь с открытием замка можно только во время активного сеанса',
+          });
+        }
+
+        if (booking.ground) {
+          const coords = extractCoords(req.body);
+          const allowedRadius = booking.ground.allowed_radius_meters || 50;
+          if (
+            !coords ||
+            calculateDistanceMeters(coords.lat, coords.lon, booking.ground.latitude, booking.ground.longitude) > allowedRadius
+          ) {
+            return res.status(403).json({
+              success: false,
+              doorUnlocked: false,
+              message: 'Для завершения сеанса и открытия двери необходимо находиться на площадке (в пределах геозоны)',
+            });
+          }
+        }
+      }
+
       const targetLockId = booking.ground?.ttlock_lock_id;
+      const gateway = booking.ground?.gateways?.[0];
+      const isGatewayOnline = gateway ? gateway.status === 'online' : true;
+
+      if (isHost) {
+        // 4A. Atomic DB transition BEFORE TTLock call (prevents TOCTOU / replay unlocks)
+        const completedAt = new Date();
+        const transition = await prisma.booking.updateMany({
+          where: { id, status: 'confirmed' },
+          data: { status: 'completed', completed_at: completedAt },
+        });
+
+        if (transition.count === 0) {
+          return res.status(403).json({
+            success: false,
+            doorUnlocked: false,
+            message: 'Бронирование уже завершено или отменено',
+          });
+        }
+
+        // Only mark currently approved guests as completed (do not touch guests who already left)
+        await prisma.bookingGuest.updateMany({
+          where: { booking_id: id, status: 'approved' },
+          data: { status: 'completed' },
+        });
+
+        await prisma.joinRequest.updateMany({
+          where: {
+            booking_id: id,
+            status: { in: ['PENDING', 'pending'] },
+          },
+          data: { status: 'CANCELLED' },
+        });
+
+        let doorUnlocked = false;
+        if (targetLockId) {
+          try {
+            const unlockRes = await TTLockService.unlockLock(
+              targetLockId,
+              isGatewayOnline,
+              req.user?.email
+            );
+            if (unlockRes && unlockRes.success) {
+              doorUnlocked = true;
+            }
+            await prisma.lockLog.create({
+              data: {
+                booking_id: booking.id,
+                ground_id: booking.ground_id,
+                user_id: req.user.id,
+                method: 'app_button',
+                unlock_type: unlockRes?.mode || 'online_cloud',
+                details: 'EXIT_UNLOCKED_ON_COMPLETE',
+                success: Boolean(unlockRes?.success),
+              },
+            }).catch(() => {});
+          } catch (err: any) {
+            console.warn('[BookingsController.completeBooking] Auto-unlock door on exit error:', err.message);
+          }
+        }
+
+        const updated = await prisma.booking.findUnique({ where: { id } });
+
+        return res.json({
+          success: true,
+          isHost: true,
+          doorUnlocked,
+          message: doorUnlocked
+            ? 'Бронь завершена. Дверь разблокирована для выхода!'
+            : 'Бронь завершена.',
+          data: updated,
+        });
+      }
+
+      // 4B. Participant path: Atomic transition from 'approved' -> 'left' BEFORE TTLock call
+      const guestTransition = await prisma.bookingGuest.updateMany({
+        where: {
+          id: activeGuest!.id,
+          booking_id: id,
+          user_id: req.user.id,
+          status: 'approved',
+        },
+        data: { status: 'left' },
+      });
+
+      if (guestTransition.count === 0) {
+        return res.status(403).json({
+          success: false,
+          doorUnlocked: false,
+          message: 'Вы уже покинули это бронирование',
+        });
+      }
+
+      const orFilters: any[] = [{ user_id: req.user.id }];
+      if (req.user.iin) {
+        orFilters.push({ user_iin: req.user.iin });
+      }
+      if (req.user.phone_number) {
+        orFilters.push({ user_phone: req.user.phone_number });
+      }
+
+      await prisma.joinRequest.updateMany({
+        where: {
+          booking_id: id,
+          OR: orFilters,
+        },
+        data: { status: 'LEFT' },
+      });
+
+      let doorUnlocked = false;
       if (targetLockId) {
         try {
-          const gateway = booking.ground?.gateways?.[0];
-          const isGatewayOnline = gateway ? gateway.status === 'online' : true;
           const unlockRes = await TTLockService.unlockLock(
             targetLockId,
             isGatewayOnline,
@@ -788,89 +951,23 @@ export class BookingsController {
               ground_id: booking.ground_id,
               user_id: req.user.id,
               method: 'app_button',
-              unlock_type: 'online_cloud',
+              unlock_type: unlockRes?.mode || 'online_cloud',
               details: 'EXIT_UNLOCKED_ON_COMPLETE',
               success: Boolean(unlockRes?.success),
             },
           }).catch(() => {});
         } catch (err: any) {
-          console.warn('[BookingsController.completeBooking] Auto-unlock door on exit error:', err.message);
+          console.warn('[BookingsController.completeBooking] Participant auto-unlock error:', err.message);
         }
       }
-
-      const isHost = booking.host_user_id === req.user.id || isAdmin(req.user);
-
-      if (isHost) {
-        // Organizer: Complete the entire booking for everyone and free the slot
-        const updated = await prisma.booking.update({
-          where: { id },
-          data: { status: 'completed' },
-        });
-
-        // Mark all guest participants as completed
-        await prisma.bookingGuest.updateMany({
-          where: { booking_id: id },
-          data: { status: 'completed' },
-        });
-
-        // Cancel any pending join requests
-        await prisma.joinRequest.updateMany({
-          where: {
-            booking_id: id,
-            status: { in: ['PENDING', 'pending'] },
-          },
-          data: { status: 'CANCELLED' },
-        });
-
-        return res.json({
-          success: true,
-          isHost: true,
-          doorUnlocked: targetLockId ? true : false,
-          message: 'Бронь завершена. Дверь разблокирована для выхода!',
-          data: updated,
-        });
-      }
-
-      // Participant: Mark status as 'left' without cancelling the main booking
-      const guest = await prisma.bookingGuest.findUnique({
-        where: {
-          booking_id_user_id: {
-            booking_id: id,
-            user_id: req.user.id,
-          },
-        },
-      });
-
-      if (!guest && !booking.guests.some((g) => g.user_id === req.user?.id)) {
-        return res.status(403).json({
-          success: false,
-          message: 'Вы не являетесь участником этой брони',
-        });
-      }
-
-      if (guest) {
-        await prisma.bookingGuest.update({
-          where: { id: guest.id },
-          data: { status: 'left' },
-        });
-      }
-
-      await prisma.joinRequest.updateMany({
-        where: {
-          booking_id: id,
-          OR: [
-            { user_iin: req.user.iin },
-            { user_phone: req.user.phone_number },
-          ],
-        },
-        data: { status: 'LEFT' },
-      });
 
       return res.json({
         success: true,
         isParticipant: true,
-        doorUnlocked: targetLockId ? true : false,
-        message: 'Вы успешно вышли из совместной игры. Дверь разблокирована для выхода!',
+        doorUnlocked,
+        message: doorUnlocked
+          ? 'Вы успешно вышли из совместной игры. Дверь разблокирована для выхода!'
+          : 'Вы успешно вышли из совместной игры.',
       });
     } catch (error: any) {
       console.error('[BookingsController.completeBooking]', error);
@@ -1371,7 +1468,7 @@ export class BookingsController {
       let currentUserId: string | null = null;
       if (authHeader && authHeader.startsWith('Bearer ')) {
         try {
-          const jwtSecret = ENV.JWT_SECRET || 'super-secret-jwt-key-sharing-ploshadka-2026';
+          const jwtSecret = ENV.JWT_SECRET;
           const token = authHeader.split(' ')[1];
           const decoded = jwt.verify(token, jwtSecret) as any;
           currentUserId = decoded?.id || null;
@@ -1483,7 +1580,7 @@ export class BookingsController {
       let currentUserId: string | null = null;
       if (authHeader && authHeader.startsWith('Bearer ')) {
         try {
-          const jwtSecret = ENV.JWT_SECRET || 'super-secret-jwt-key-sharing-ploshadka-2026';
+          const jwtSecret = ENV.JWT_SECRET;
           const token = authHeader.split(' ')[1];
           const decoded = jwt.verify(token, jwtSecret) as any;
           currentUserId = decoded?.id || null;
@@ -2558,34 +2655,49 @@ export class BookingsController {
 
       const booking = await prisma.booking.findUnique({
         where: { id },
-        include: { ground: true },
+        include: { ground: { include: { gateways: true } } },
       });
 
       if (!booking) {
         return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
       }
 
-      if (booking.host_user_id !== req.user.id && !isAdmin(req.user)) {
+      const userIsAdmin = isAdmin(req.user);
+      if (booking.host_user_id !== req.user.id && !userIsAdmin) {
         return res.status(403).json({
           success: false,
           message: 'Только хозяин бронирования может отменить этот слот',
         });
       }
 
-      if (booking.status === 'CANCELLED' || booking.status === 'cancelled') {
+      if (booking.status === 'CANCELLED' || booking.status === 'cancelled' || booking.status === 'completed') {
         return res.status(400).json({
           success: false,
-          message: 'Это бронирование уже отменено',
+          message: 'Это бронирование уже отменено или завершено',
         });
       }
 
-      // 1. Update Booking status to 'cancelled'
-      const updatedBooking = await prisma.booking.update({
-        where: { id },
+      // 1. Atomic status transition to 'cancelled'
+      const cancelResult = await prisma.booking.updateMany({
+        where: {
+          id,
+          status: { in: ['confirmed', 'pending', 'CONFIRMED', 'PENDING'] },
+        },
         data: {
           status: 'cancelled',
           payment_status: 'refunded',
         },
+      });
+
+      if (cancelResult.count === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Не удалось отменить бронирование (статус уже изменен)',
+        });
+      }
+
+      const updatedBooking = await prisma.booking.findUnique({
+        where: { id },
         include: { ground: true },
       });
 
@@ -2644,19 +2756,44 @@ export class BookingsController {
         }
       }
 
+      // Trigger exit unlock ONLY if booking was actively in-progress, door had been opened,
+      // and user is within geofence (admins exempt from geofence, still never unlock future slots).
       let doorUnlocked = false;
-      if (booking.status === 'confirmed' && booking.ground?.ttlock_lock_id) {
-        try {
-          const unlockRes = await TTLockService.unlockLock(booking.ground.ttlock_lock_id, true, req.user.email);
-          if (unlockRes && unlockRes.success) {
-            doorUnlocked = true;
+      const wasConfirmed = booking.status?.toLowerCase() === 'confirmed';
+      if (wasConfirmed && booking.is_door_opened === true && booking.ground?.ttlock_lock_id) {
+        const normDate = normalizeBookingDate(booking.booking_date);
+        const bookingStart = parseDateInLocalTime(normDate, booking.start_time || '00:00');
+        const bookingEnd = parseDateInLocalTime(normDate, booking.end_time || '23:59');
+        const nowMs = Date.now();
+        const isInActiveSlot = nowMs >= bookingStart.getTime() && nowMs <= bookingEnd.getTime();
+
+        if (isInActiveSlot) {
+          let geofenceOk = userIsAdmin;
+          if (!geofenceOk) {
+            const coords = extractCoords(req.body);
+            const allowedRadius = booking.ground.allowed_radius_meters || 50;
+            geofenceOk = Boolean(
+              coords &&
+              calculateDistanceMeters(coords.lat, coords.lon, booking.ground.latitude, booking.ground.longitude) <= allowedRadius
+            );
           }
-        } catch (_) {}
+
+          if (geofenceOk) {
+            try {
+              const gateway = booking.ground.gateways?.[0];
+              const isGatewayOnline = gateway ? gateway.status === 'online' : true;
+              const unlockRes = await TTLockService.unlockLock(booking.ground.ttlock_lock_id, isGatewayOnline, req.user.email);
+              if (unlockRes && unlockRes.success) {
+                doorUnlocked = true;
+              }
+            } catch (_) {}
+          }
+        }
       }
 
       return res.json({
         success: true,
-        doorUnlocked: Boolean(booking.ground?.ttlock_lock_id),
+        doorUnlocked,
         message: 'Бронирование успешно отменено. Доступ к замку аннулирован, а слот освобожден.',
         data: updatedBooking,
       });

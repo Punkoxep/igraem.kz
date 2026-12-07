@@ -130,6 +130,7 @@ model Booking {
   payment_status         String         @default("paid") // 'unpaid' | 'paid' | 'refunded'
   is_door_opened         Boolean        @default(false)
   is_reminder_sent       Boolean        @default(false)
+  completed_at           DateTime?
   total_price            Float
   invite_token           String         @unique @default(uuid())
   is_looking_for_players Boolean        @default(false)

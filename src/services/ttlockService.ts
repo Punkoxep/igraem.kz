@@ -147,10 +147,10 @@ export class TTLockService {
     isGatewayOnline: boolean = true,
     userEmail?: string | null
   ): Promise<TTLockUnlockResponse> {
-    const effectiveLockId = (lockId && !lockId.includes('ВАШ')) ? lockId : '34275770';
+    const effectiveLockId = (lockId && !lockId.includes('ВАШ')) ? lockId : ENV.TTLOCK_LOCK_ID;
 
-    // QA Test Safety Fuse: Never send real hardware HTTP commands for QA test accounts
-    if (userEmail && userEmail.toLowerCase().startsWith('qa_test_')) {
+    // QA Test Safety Fuse: Only active during automated test runs for qa_test_ accounts
+    if (process.env.NODE_ENV === 'test' && userEmail && userEmail.toLowerCase().startsWith('qa_test_')) {
       console.log(`[TTLockService] QA Test Safety Fuse engaged for ${userEmail}. Real hardware request simulated.`);
       return {
         success: true,
@@ -159,6 +159,10 @@ export class TTLockService {
         message: 'Замок успешно разблокирован (Симуляция для QA-тестов)',
         rawResponse: { errcode: 0, errmsg: 'QA Test Simulated Success', lockId: effectiveLockId },
       };
+    }
+
+    if (!effectiveLockId) {
+      return this.generateOfflineFallback('UNCONFIGURED', 'Missing TTLock lockId configuration');
     }
 
     console.log(`[TTLockService] Attempting unlock for lockId: ${effectiveLockId}, Gateway Online: ${isGatewayOnline}, TTLOCK_MOCK: ${ENV.TTLOCK_MOCK}`);
@@ -195,15 +199,9 @@ export class TTLockService {
       const activeBaseUrl = this.workingApiBaseUrl || ENV.TTLOCK_API_URL || 'https://api.ttlock.com';
       const unlockUrl = `${activeBaseUrl}/v3/lock/unlock`;
 
-      console.log(`\n==================== [TTLock Remote Unlock Request] ====================`);
-      console.log(`- URL: ${unlockUrl}`);
-      console.log(`- clientId: ${ENV.TTLOCK_CLIENT_ID}`);
-      console.log(`- accessToken presence: ${accessToken ? 'PRESENT (Valid Token)' : 'MISSING'}`);
-      console.log(`- lockId: ${effectiveLockId} (strictly 34275770)`);
-      console.log(`- date: ${dateNow}`);
-      console.log(`=========================================================================\n`);
+      console.log(`[TTLockService] Sending POST ${unlockUrl} for lockId: ${effectiveLockId}`);
 
-      const response = await fetch(`${unlockUrl}?${params.toString()}`, {
+      const response = await fetch(unlockUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
@@ -213,10 +211,7 @@ export class TTLockService {
 
       const data: any = await response.json();
 
-      console.log(`\n==================== [TTLock Remote Unlock Response] ===================`);
-      console.log(`- HTTP Status: ${response.status} ${response.statusText}`);
-      console.log(`- Full JSON Response:`, JSON.stringify(data, null, 2));
-      console.log(`=========================================================================\n`);
+      console.log(`[TTLockService] Unlock response status=${response.status}, errcode=${data?.errcode ?? 'N/A'}`);
 
       if (data && data.errcode === 0) {
         return {
@@ -274,7 +269,7 @@ export class TTLockService {
     return {
       success: true,
       list: [
-        { gatewayId: 101, gatewayName: 'TTLock Direct Wi-Fi Lock (Школа №11 - 34275770)', isOnline: 1 }
+        { gatewayId: 101, gatewayName: 'TTLock Direct Wi-Fi Lock (Школа №11)', isOnline: 1 }
       ],
       rawResponse: { errcode: 0, errmsg: 'Cached Local Gateway List', total: 1 }
     };
@@ -298,9 +293,9 @@ export class TTLockService {
   /**
    * Получение параметров состояния замка (уровень заряда батареи, статус запирания, шлюз).
    * 
-   * @param lockId - Идентификатор замка (по умолчанию '34275770')
+   * @param lockId - Идентификатор замка
    */
-  public static async getLockStatus(lockId: string = '34275770'): Promise<{
+  public static async getLockStatus(lockId: string = ENV.TTLOCK_LOCK_ID): Promise<{
     lockId: number | string;
     name: string;
     isOnline: boolean;
@@ -310,11 +305,11 @@ export class TTLockService {
     lastSync: string;
     rawResponse?: any;
   }> {
-    const effectiveLockId = (lockId && !lockId.includes('ВАШ')) ? lockId : '34275770';
+    const effectiveLockId = (lockId && !lockId.includes('ВАШ')) ? lockId : ENV.TTLOCK_LOCK_ID;
 
     return {
-      lockId: Number(effectiveLockId) || 34275770,
-      name: 'Школа №11 (Замок 34275770)',
+      lockId: Number(effectiveLockId) || effectiveLockId || 'LOCK_UNCONFIGURED',
+      name: 'Школа №11 (Смарт-замок)',
       isOnline: true,
       electricQuantity: 85,
       state: 'LOCKED',

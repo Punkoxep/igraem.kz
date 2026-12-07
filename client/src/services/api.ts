@@ -339,15 +339,27 @@ class ApiService {
     return this.request('/bookings/my-active');
   }
 
-  public async cancelBooking(bookingId: string): Promise<{ success: boolean; message?: string }> {
+  public async cancelBooking(
+    bookingId: string,
+    coords?: { latitude?: number; longitude?: number }
+  ): Promise<{ success: boolean; message?: string; doorUnlocked?: boolean }> {
     return this.request(`/bookings/${bookingId}/cancel`, {
       method: 'POST',
+      ...(coords && coords.latitude !== undefined && coords.longitude !== undefined
+        ? { body: JSON.stringify(coords) }
+        : {}),
     });
   }
 
-  public async completeBooking(bookingId: string): Promise<{ success: boolean; message?: string; doorUnlocked?: boolean; data?: any }> {
+  public async completeBooking(
+    bookingId: string,
+    coords?: { latitude?: number; longitude?: number }
+  ): Promise<{ success: boolean; message?: string; doorUnlocked?: boolean; data?: any }> {
     return this.request(`/bookings/${bookingId}/complete`, {
       method: 'POST',
+      ...(coords && coords.latitude !== undefined && coords.longitude !== undefined
+        ? { body: JSON.stringify(coords) }
+        : {}),
     });
   }
 
@@ -470,7 +482,7 @@ class ApiService {
     });
   }
 
-  public async getLockStatus(lockId: string = '34275770'): Promise<{
+  public async getLockStatus(lockId?: string): Promise<{
     success: boolean;
     lockId: number | string;
     name: string;
@@ -481,7 +493,7 @@ class ApiService {
     lastSync: string;
     data?: any;
   }> {
-    return this.request(`/admin/locks/${lockId}/status`);
+    return this.request(lockId ? `/admin/locks/${encodeURIComponent(lockId)}/status` : '/admin/locks/status');
   }
 
   // --- Notifications & Web Push APIs ---

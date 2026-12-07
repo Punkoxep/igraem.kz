@@ -233,18 +233,32 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
   const handleUnlockEvent = async (eventId: string) => {
     setUnlockingEventId(eventId);
     setUnlockToast(null);
-    try {
-      const res = await api.unlockEventLock(eventId);
-      if (res.success) {
-        setUnlockToast({ text: res.message || 'Замок успешно открыт!', type: 'success' });
-      } else {
-        setUnlockToast({ text: res.message || 'Не удалось открыть замок', type: 'error' });
+    const sendUnlock = async (coords?: { latitude: number; longitude: number }) => {
+      try {
+        const res = await api.unlockEventLock(
+          coords ? { eventId, latitude: coords.latitude, longitude: coords.longitude } : { eventId }
+        );
+        if (res.success) {
+          setUnlockToast({ text: res.message || 'Замок успешно открыт!', type: 'success' });
+        } else {
+          setUnlockToast({ text: res.message || 'Не удалось открыть замок', type: 'error' });
+        }
+      } catch (err: any) {
+        setUnlockToast({ text: err.message || 'Ошибка сети при открытии замка', type: 'error' });
+      } finally {
+        setUnlockingEventId(null);
+        setTimeout(() => setUnlockToast(null), 5000);
       }
-    } catch (err: any) {
-      setUnlockToast({ text: err.message || 'Ошибка сети при открытии замка', type: 'error' });
-    } finally {
-      setUnlockingEventId(null);
-      setTimeout(() => setUnlockToast(null), 5000);
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => sendUnlock({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        () => sendUnlock(),
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 0 }
+      );
+    } else {
+      await sendUnlock();
     }
   };
 

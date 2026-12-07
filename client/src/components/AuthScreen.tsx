@@ -98,73 +98,52 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const fullLoginPhone = `+7 ${formatKazakhstanPhoneDigits(loginPhoneDigits)}`;
   const fullRegPhone = `+7 ${formatKazakhstanPhoneDigits(regPhoneDigits)}`;
 
-  const GOOGLE_CLIENT_ID = (import.meta as any).env?.VITE_GOOGLE_CLIENT_ID || '93930160138-eop34c99jsjd2ni4uaovoeomgir3ihsq.apps.googleusercontent.com';
+  const GOOGLE_CLIENT_ID = (import.meta as any).env?.VITE_GOOGLE_CLIENT_ID || '';
 
-  // Google OAuth Popup Trigger
+  // Google Identity Services ID Token flow (returns signed JWT credential)
   const handleGoogleAuthClick = () => {
     if (typeof window === 'undefined') return;
 
-    // 1. Preferred Token Client (standard Google OAuth account selector popup)
-    if ((window as any).google?.accounts?.oauth2) {
-      try {
-        const tokenClient = (window as any).google.accounts.oauth2.initTokenClient({
-          client_id: GOOGLE_CLIENT_ID,
-          scope: 'openid email profile',
-          callback: async (tokenResponse: any) => {
-            if (tokenResponse?.error) {
-              console.warn('Google OAuth cancelled or error:', tokenResponse);
-              return;
-            }
-            if (tokenResponse?.access_token) {
-              setLoading(true);
-              setErrorMsg('');
-              try {
-                const res = await api.googleAuth(tokenResponse.access_token);
-                if (res && res.success && res.data?.user) {
-                  onSuccess(res.data.user);
-                } else {
-                  setErrorMsg(res.message || t.loginError);
-                }
-              } catch (err: any) {
-                setErrorMsg(err.message || t.loginError);
-              } finally {
-                setLoading(false);
-              }
-            }
-          },
-        });
-        tokenClient.requestAccessToken({ prompt: 'select_account' });
-        return;
-      } catch (e) {
-        console.warn('OAuth2 TokenClient init error:', e);
-      }
+    if (!GOOGLE_CLIENT_ID) {
+      setErrorMsg('Google вход временно недоступен (не настроен Client ID)');
+      return;
     }
 
-    // 2. Fallback to Google ID client prompt
-    if ((window as any).google?.accounts?.id) {
-      (window as any).google.accounts.id.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        auto_select: false,
-        callback: async (response: any) => {
-          if (!response || !response.credential) return;
-          setLoading(true);
-          setErrorMsg('');
-          try {
-            const res = await api.googleAuth(response.credential);
-            if (res && res.success && res.data?.user) {
-              onSuccess(res.data.user);
-            } else {
-              setErrorMsg(res.message || t.loginError);
-            }
-          } catch (err: any) {
-            setErrorMsg(err.message || t.loginError);
-          } finally {
-            setLoading(false);
-          }
-        },
-      });
-      (window as any).google.accounts.id.prompt();
+    const googleIdApi = (window as any).google?.accounts?.id;
+    if (!googleIdApi) {
+      setErrorMsg('Сервис Google Identity еще загружается. Попробуйте через пару секунд.');
+      return;
     }
+
+    googleIdApi.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      auto_select: false,
+      callback: async (response: any) => {
+        if (!response || !response.credential) {
+          setErrorMsg(t.loginError);
+          return;
+        }
+        setLoading(true);
+        setErrorMsg('');
+        try {
+          const res = await api.googleAuth(response.credential);
+          if (res && res.success && res.data?.user) {
+            onSuccess(res.data.user);
+          } else {
+            setErrorMsg(res.message || t.loginError);
+          }
+        } catch (err: any) {
+          setErrorMsg(err.message || t.loginError);
+        } finally {
+          setLoading(false);
+        }
+      },
+    });
+    googleIdApi.prompt((notification: any) => {
+      if (notification?.isNotDisplayed?.() || notification?.isSkippedMoment?.()) {
+        setErrorMsg('Окно входа Google было заблокировано или закрыто. Разрешите всплывающие окна для этого сайта.');
+      }
+    });
   };
 
   // Generic phone input handler (extracts 10 clean subscriber digits with cursor support)

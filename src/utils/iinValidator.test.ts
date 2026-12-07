@@ -14,13 +14,13 @@ function runTests() {
       expectedDay: 15,
     },
     {
-      name: 'User Real RK IIN (890918350184)',
-      iin: '890918350184',
+      name: 'Valid Synthetic Male born 1990-01-01 (20th Century)',
+      iin: '900101300017',
       expectedValid: true,
       expectedGender: 'male',
-      expectedYear: 1989,
-      expectedMonth: 8, // 0-indexed September
-      expectedDay: 18,
+      expectedYear: 1990,
+      expectedMonth: 0, // 0-indexed January
+      expectedDay: 1,
     },
     {
       name: 'Valid Female born 2002-08-10 (21st Century)',

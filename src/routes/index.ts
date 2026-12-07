@@ -35,7 +35,7 @@ router.post('/notifications/test-push', authenticateJwt, NotificationsController
 router.post('/auth/register', AuthController.register as any);
 router.post('/users/register', AuthController.register as any);
 router.post('/auth/google', AuthController.googleAuth as any);
-router.post('/auth/complete-profile', AuthController.completeProfile as any);
+router.post('/auth/complete-profile', authenticateJwt, AuthController.completeProfile as any);
 router.post('/auth/login', AuthController.login as any);
 router.post('/auth/forgot-password', AuthController.forgotPassword as any);
 router.post('/auth/reset-password', AuthController.resetPassword as any);
@@ -60,8 +60,8 @@ router.post('/iin/validate', (req, res) => {
 router.get('/grounds/available', GroundsController.getAvailableGrounds as any);
 router.get('/grounds', GroundsController.getAllGrounds as any);
 router.post('/grounds', authenticateJwt, requireAdmin, GroundsController.createGround as any);
-router.put('/grounds/:id', GroundsController.updateGround as any);
-router.put('/courts/:id', GroundsController.updateGround as any);
+router.put('/grounds/:id', authenticateJwt, requireAdmin, GroundsController.updateGround as any);
+router.put('/courts/:id', authenticateJwt, requireAdmin, GroundsController.updateGround as any);
 router.get('/grounds/qr/:qr_code_token', GroundsController.getGroundByQrToken as any);
 router.post('/grounds/:id/reviews', authenticateJwt, GroundsController.addReview as any);
 
@@ -167,7 +167,7 @@ router.post('/bookings/:id/unlock', authenticateJwt, LocksController.unlockByApp
 router.post('/ttlock/unlock', authenticateJwt, LocksController.unlockByAppButton as any);
 router.post('/open-door', authenticateJwt, LocksController.unlockByAppButton as any);
 router.post('/locks/unlock-button', authenticateJwt, LocksController.unlockByAppButton as any);
-router.post('/locks/unlock-qr', LocksController.unlockByDoorQr as any);
+router.post('/locks/unlock-qr', authenticateJwt, LocksController.unlockByDoorQr as any);
 router.get('/locks/active-access', authenticateJwt, LocksController.getActiveAccess as any);
 
 // --- Events & Tournaments Routes (Feature Gated: events_tournaments) ---

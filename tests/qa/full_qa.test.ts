@@ -18,7 +18,7 @@
  *  9. Эмуляция экрана смартфона (390x844): колокольчик, окно сбора, карточка сбора
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import request from 'supertest';
 import { chromium, Browser, Page } from 'playwright-core';
 import bcrypt from 'bcryptjs';
@@ -30,6 +30,8 @@ import { prisma } from '../../src/config/prisma';
 import { ENV } from '../../src/config/env';
 import { sanitizeAndValidateInput } from '../../src/utils/sanitize';
 import { TournamentsController } from '../../src/controllers/tournamentsController';
+import { TTLockService } from '../../src/services/ttlockService';
+import { getLocalNow } from '../../src/utils/dateUtils';
 import {
   extractKzPhoneDigits,
   formatKazakhstanPhoneDigits,
@@ -2321,30 +2323,44 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
           data: { ttlock_lock_id: '887766' },
         });
 
-        const todayStr = new Date().toISOString().split('T')[0];
+        const { dateStr: todayStr, timeStr: nowTimeStr } = getLocalNow();
+        const [curH, curM] = nowTimeStr.split(':').map(Number);
+        const nowMin = (curH || 0) * 60 + (curM || 0);
+        const startMin = Math.max(0, Math.min(nowMin - 15, 22 * 60 + 30));
+        const endMin = Math.min(23 * 60 + 59, Math.max(startMin + 60, nowMin + 45));
+        const fmt = (mins: number) =>
+          `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 
-        // 1. Создаем подтвержденную бронь
+        // 1. Создаем активную подтвержденную бронь в текущем локальном окне
         const testBooking = await prisma.booking.create({
           data: {
             ground_id: testGround.id,
             host_user_id: captainUser.id,
             booking_date: todayStr,
-            start_time: '18:00',
-            end_time: '19:00',
+            start_time: fmt(startMin),
+            end_time: fmt(endMin),
             status: 'confirmed',
             total_price: 0,
           },
         });
 
-        // 2. Вызываем завершение брони (completeBooking)
+        // 2. Вызываем завершение брони (completeBooking) с валидной геопозицией площадки
         const completeRes = await request(app)
           .post(`/api/bookings/${testBooking.id}/complete`)
-          .set('Authorization', `Bearer ${captainToken}`);
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            latitude: testGround.latitude,
+            longitude: testGround.longitude,
+          });
 
         expect(completeRes.status).toBe(200);
         expect(completeRes.body.success).toBe(true);
         expect(completeRes.body.doorUnlocked).toBe(true);
         expect(completeRes.body.message).toContain('Бронь завершена. Дверь разблокирована для выхода!');
+
+        const completedInDb = await prisma.booking.findUnique({ where: { id: testBooking.id } });
+        expect(completedInDb?.status).toBe('completed');
+        expect(completedInDb?.completed_at).not.toBeNull();
 
         // 3. Проверяем создание лога EXIT_UNLOCKED_ON_COMPLETE
         const exitLog = await prisma.lockLog.findFirst({
@@ -2357,7 +2373,7 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         expect(exitLog?.success).toBe(true);
 
         // 4. Проверяем 5-минутный буфер на выход:
-        // А) В пределах 5 минут (только что завершено, created_at сейчас) -> доступ разрешен (200 OK)
+        // А) В пределах 5 минут (completed_at только что установлен) -> доступ разрешен (200 OK)
         const validExitRes = await request(app)
           .post('/api/locks/unlock')
           .set('Authorization', `Bearer ${captainToken}`)
@@ -2370,18 +2386,11 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         expect(validExitRes.status).toBe(200);
         expect(validExitRes.body.success).toBe(true);
 
-        // Б) По истечении 5 минут (created_at лога = 10 минут назад, endTime = прошедшее) -> отказ (403 Forbidden)
-        await prisma.lockLog.updateMany({
-          where: { booking_id: testBooking.id },
-          data: {
-            created_at: new Date(Date.now() - 10 * 60 * 1000),
-          },
-        });
-
+        // Б) По истечении 5 минут (completed_at = 10 минут назад) -> отказ (403 Forbidden)
         await prisma.booking.update({
           where: { id: testBooking.id },
           data: {
-            end_time: '00:01', // прошедшее время слота
+            completed_at: new Date(Date.now() - 10 * 60 * 1000),
           },
         });
 
@@ -3004,6 +3013,241 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
           await b.close().catch(() => {});
         }
       });
+    });
+  });
+
+  describe('БЛОК З. Security Wave 1: Auth, RBAC и защита TTLock', () => {
+    it('S1: PUT /api/grounds/:id и /api/courts/:id отклоняют запросы без токена (401) и от обычного пользователя (403)', async () => {
+      const noAuthGroundRes = await request(app)
+        .put(`/api/grounds/${testGround.id}`)
+        .send({ name: 'Hacked Ground' });
+      expect(noAuthGroundRes.status).toBe(401);
+
+      const userGroundRes = await request(app)
+        .put(`/api/grounds/${testGround.id}`)
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({ name: 'Hacked Ground' });
+      expect(userGroundRes.status).toBe(403);
+
+      const userCourtRes = await request(app)
+        .put(`/api/courts/${testGround.id}`)
+        .set('Authorization', `Bearer ${captainToken}`)
+        .send({ name: 'Hacked Court' });
+      expect(userCourtRes.status).toBe(403);
+    });
+
+    it('S2: complete-profile запрещает перезапись чужого аккаунта по ИИН/телефону, а googleAuth отклоняет фейковые токены', async () => {
+      const noAuthRes = await request(app)
+        .post('/api/auth/complete-profile')
+        .send({
+          fullName: 'Attacker',
+          iin: captainUser.iin,
+          phone: captainUser.phone_number,
+          email: 'attacker@example.com',
+        });
+      expect(noAuthRes.status).toBe(401);
+
+      const beforeCaptain = await prisma.user.findUnique({ where: { id: captainUser.id } });
+
+      // Авторизованный игрок пытается перезаписать чужой ИИН капитана
+      const hijackRes = await request(app)
+        .post('/api/auth/complete-profile')
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          fullName: 'Hijacked Name',
+          iin: captainUser.iin,
+          phone: playerUser.phone_number,
+          email: playerUser.email,
+        });
+      expect(hijackRes.status).toBe(403);
+
+      const afterCaptain = await prisma.user.findUnique({ where: { id: captainUser.id } });
+      expect(afterCaptain?.full_name).toBe(beforeCaptain?.full_name);
+      expect(afterCaptain?.email).toBe(beforeCaptain?.email);
+      expect(afterCaptain?.password_hash).toBe(beforeCaptain?.password_hash);
+
+      // Google OAuth не должен принимать произвольный access_token / невалидный JWT
+      const fakeGoogleRes = await request(app)
+        .post('/api/auth/google')
+        .send({ credential: 'fake.invalid.idtoken', access_token: 'ya29.fake_access_token' });
+      expect([401, 503]).toContain(fakeGoogleRes.status);
+    });
+
+    it('S3: Чужой пользователь, гость left, отмененная/уже завершенная бронь НЕ могут открыть замок; unlock-qr требует JWT', async () => {
+      const noAuthQr = await request(app)
+        .post('/api/locks/unlock-qr')
+        .send({ qr_code_token: testGround.qr_code_token });
+      expect(noAuthQr.status).toBe(401);
+
+      const { dateStr: todayStr, timeStr: nowTimeStr } = getLocalNow();
+      const [curH, curM] = nowTimeStr.split(':').map(Number);
+      const nowMin = (curH || 0) * 60 + (curM || 0);
+      const startMin = Math.max(0, Math.min(nowMin - 15, 22 * 60 + 30));
+      const endMin = Math.min(23 * 60 + 59, Math.max(startMin + 60, nowMin + 45));
+      const fmt = (mins: number) =>
+        `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+
+      await prisma.ground.update({
+        where: { id: testGround.id },
+        data: { ttlock_lock_id: '887766' },
+      });
+
+      const activeBooking = await prisma.booking.create({
+        data: {
+          ground_id: testGround.id,
+          host_user_id: captainUser.id,
+          booking_date: todayStr,
+          start_time: fmt(startMin),
+          end_time: fmt(endMin),
+          status: 'confirmed',
+          total_price: 0,
+        },
+      });
+
+      const leftGuest = await prisma.bookingGuest.create({
+        data: {
+          booking_id: activeBooking.id,
+          user_id: playerUser.id,
+          type: 'invited',
+          status: 'left',
+        },
+      });
+
+      const cancelledBooking = await prisma.booking.create({
+        data: {
+          ground_id: testGround.id,
+          host_user_id: captainUser.id,
+          booking_date: todayStr,
+          start_time: fmt(startMin),
+          end_time: fmt(endMin),
+          status: 'cancelled',
+          total_price: 0,
+        },
+      });
+
+      const expiredCompletedBooking = await prisma.booking.create({
+        data: {
+          ground_id: testGround.id,
+          host_user_id: captainUser.id,
+          booking_date: todayStr,
+          start_time: fmt(startMin),
+          end_time: fmt(endMin),
+          status: 'completed',
+          completed_at: new Date(Date.now() - 10 * 60 * 1000),
+          total_price: 0,
+        },
+      });
+
+      const unlockSpy = vi.spyOn(TTLockService, 'unlockLock');
+      try {
+        // 1. Гость со статусом 'left' не может завершить/открыть замок
+        const leftCompleteRes = await request(app)
+          .post(`/api/bookings/${activeBooking.id}/complete`)
+          .set('Authorization', `Bearer ${playerToken}`)
+          .send({ latitude: testGround.latitude, longitude: testGround.longitude });
+        expect(leftCompleteRes.status).toBe(403);
+
+        const leftUnlockRes = await request(app)
+          .post('/api/locks/unlock')
+          .set('Authorization', `Bearer ${playerToken}`)
+          .send({
+            bookingId: activeBooking.id,
+            latitude: testGround.latitude,
+            longitude: testGround.longitude,
+          });
+        expect(leftUnlockRes.status).toBe(403);
+
+        // 2. Посторонний пользователь (admin без участия? нет, используем player после удаления гостя)
+        await prisma.bookingGuest.delete({ where: { id: leftGuest.id } });
+        const strangerCompleteRes = await request(app)
+          .post(`/api/bookings/${activeBooking.id}/complete`)
+          .set('Authorization', `Bearer ${playerToken}`)
+          .send({ latitude: testGround.latitude, longitude: testGround.longitude });
+        expect(strangerCompleteRes.status).toBe(403);
+
+        // 3. Отмененная бронь: ни completeBooking, ни unlock
+        const cancelCompleteRes = await request(app)
+          .post(`/api/bookings/${cancelledBooking.id}/complete`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({ latitude: testGround.latitude, longitude: testGround.longitude });
+        expect(cancelCompleteRes.status).toBe(403);
+
+        const cancelUnlockRes = await request(app)
+          .post('/api/locks/unlock')
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            bookingId: cancelledBooking.id,
+            latitude: testGround.latitude,
+            longitude: testGround.longitude,
+          });
+        expect(cancelUnlockRes.status).toBe(403);
+
+        // 4. Повторное completeBooking на уже завершенной брони + unlock по истечении буфера
+        const repeatCompleteRes = await request(app)
+          .post(`/api/bookings/${expiredCompletedBooking.id}/complete`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({ latitude: testGround.latitude, longitude: testGround.longitude });
+        expect(repeatCompleteRes.status).toBe(403);
+
+        const expiredUnlockRes = await request(app)
+          .post('/api/locks/unlock')
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            bookingId: expiredCompletedBooking.id,
+            latitude: testGround.latitude,
+            longitude: testGround.longitude,
+          });
+        expect(expiredUnlockRes.status).toBe(403);
+
+        expect(unlockSpy).not.toHaveBeenCalled();
+      } finally {
+        unlockSpy.mockRestore();
+        await prisma.lockLog.deleteMany({
+          where: { booking_id: { in: [activeBooking.id, cancelledBooking.id, expiredCompletedBooking.id] } },
+        });
+        await prisma.booking.deleteMany({
+          where: { id: { in: [activeBooking.id, cancelledBooking.id, expiredCompletedBooking.id] } },
+        });
+      }
+    });
+
+    it('S4: Отмена будущей брони через cancelBooking НЕ открывает замок TTLock', async () => {
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      const tomorrowStr = tomorrow.toLocaleDateString('sv-SE', { timeZone: process.env.TZ || 'Asia/Almaty' });
+
+      await prisma.ground.update({
+        where: { id: testGround.id },
+        data: { ttlock_lock_id: '887766' },
+      });
+
+      const futureBooking = await prisma.booking.create({
+        data: {
+          ground_id: testGround.id,
+          host_user_id: captainUser.id,
+          booking_date: tomorrowStr,
+          start_time: '19:00',
+          end_time: '20:00',
+          status: 'confirmed',
+          is_door_opened: false,
+          total_price: 0,
+        },
+      });
+
+      const unlockSpy = vi.spyOn(TTLockService, 'unlockLock');
+      try {
+        const cancelRes = await request(app)
+          .post(`/api/bookings/${futureBooking.id}/cancel`)
+          .set('Authorization', `Bearer ${captainToken}`);
+
+        expect(cancelRes.status).toBe(200);
+        expect(cancelRes.body.success).toBe(true);
+        expect(cancelRes.body.doorUnlocked).toBe(false);
+        expect(cancelRes.body.data?.status).toBe('cancelled');
+        expect(unlockSpy).not.toHaveBeenCalled();
+      } finally {
+        unlockSpy.mockRestore();
+        await prisma.booking.delete({ where: { id: futureBooking.id } });
+      }
     });
   });
 });

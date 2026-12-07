@@ -535,7 +535,7 @@
 
       <div class="card">
         <div class="card-title" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-          <span>📡 TTLock Direct Wi-Fi (Замок 34275770)</span>
+          <span>📡 TTLock Direct Wi-Fi</span>
           <button class="btn" style="width: auto; padding: 3px 8px; font-size: 11px; background: rgba(255,255,255,0.1);" onclick="loadGateways(true)" title="Обновить статус замка">🔄</button>
         </div>
         <div id="gatewaysList">
@@ -639,7 +639,7 @@
           </div>
           <div class="form-group">
             <label>Пароль</label>
-            <input type="password" id="regPassword" value="password123">
+            <input type="password" id="regPassword" placeholder="Введите пароль">
           </div>
           <button class="btn" onclick="submitRegistration()">Зарегистрировать с автозаполнением Пола/Даты рождения</button>
         </div>
@@ -1222,7 +1222,7 @@
     let currentUserToken = localStorage.getItem('token') || '';
     let currentUserId = '';
     let registeredUsers = [];
-    let activePhone = '+77715269538';
+    let activePhone = '';
     let currentUserRoles = [];
 
     function isCurrentUserTesterAdmin() {
@@ -1269,13 +1269,7 @@
             };
           });
         } else {
-          registeredUsers = [
-            { iin: '750423499020', name: 'Двойникова Татьяна Ивановна (Admin)', phone: '+77001185702', role: 'admin' },
-            { iin: '890806350081', name: 'Антон Тулеуов (Admin)', phone: '+77028120252', role: 'admin' },
-            { iin: '890918350184', name: 'Ивкин Антон Витальевич (Admin)', phone: '+77715269538', role: 'admin' },
-            { iin: '890820350058', name: 'Бердников Дмитрий Николаевич (Admin)', phone: '+77085965198', role: 'admin' },
-            { iin: '840419350158', name: 'Харитонов Александр (Admin)', phone: '+77055896847', role: 'admin' },
-          ];
+          registeredUsers = [];
         }
       } catch (err) {
         console.warn('Could not fetch users list:', err);
@@ -1360,7 +1354,7 @@
       const container = document.getElementById('usersList');
       if (!container) return;
       container.innerHTML = registeredUsers.map(u => `
-        <div class="user-pill ${u.phone === activePhone ? 'active' : ''}" onclick="loginUser('${u.phone}', 'password123')">
+        <div class="user-pill ${u.phone === activePhone ? 'active' : ''}">
           <div class="user-name">${u.name}</div>
           <div class="user-meta">ИИН: ${u.iin} | Тел: ${u.phone}</div>
         </div>
@@ -2379,6 +2373,7 @@
     }
 
     let isLoadingLockStatus = false;
+    let currentLockName = 'Смарт-замок площадки';
 
     async function loadGateways(showIndicator = false) {
       if (isLoadingLockStatus) return;
@@ -2392,13 +2387,13 @@
       try {
         // Fetch Lock Status & Gateways concurrently
         const [lockRes, gwRes] = await Promise.allSettled([
-          adminFetch(`${API_BASE}/locks/34275770/status`),
+          adminFetch(`${API_BASE}/admin/locks/status`),
           adminFetch(`${API_BASE}/admin/gateways`)
         ]);
 
         let lockData = {
-          lockId: 34275770,
-          name: 'Школа №11 (Замок 34275770)',
+          lockId: null,
+          name: 'Смарт-замок площадки',
           isOnline: true,
           electricQuantity: 85,
           state: 'LOCKED',
@@ -2416,6 +2411,7 @@
             }
           } catch(e) {}
         }
+        currentLockName = lockData.name || 'Смарт-замок площадки';
 
         let gateways = [];
         if (gwRes.status === 'fulfilled') {
@@ -2511,7 +2507,7 @@
                 </span>
                 <span style="font-weight: 700; color: #10b981; font-size: 11px;">🔋 85%</span>
               </div>
-              <div style="font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 8px;">Школа №11 (Замок 34275770)</div>
+              <div style="font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 8px;">${currentLockName}</div>
               <button class="btn btn-danger" style="width: 100%; padding: 7px 12px; font-size: 11px; font-weight: 700;" onclick="quickForceUnlock()">
                 ⚡ Экстренно открыть замок
               </button>
@@ -2524,11 +2520,12 @@
     }
 
     async function quickForceUnlock() {
-      if (!confirm('Вы действительно хотите принудительно открыть смарт-замок (Школа №11, ID 34275770)?')) return;
+      if (!confirm(`Вы действительно хотите принудительно открыть смарт-замок (${currentLockName})?`)) return;
       try {
+        const groundId = (Array.isArray(window.allGroundsData) && window.allGroundsData[0]?.id) ? window.allGroundsData[0].id : undefined;
         const res = await adminFetch(`${API_BASE}/admin/locks/force-unlock`, {
           method: 'POST',
-          body: JSON.stringify({ lockId: '34275770' })
+          body: JSON.stringify(groundId ? { groundId } : {})
         });
         const data = await res.json();
         if (data.success) {
@@ -4302,11 +4299,11 @@
       <div class="grid-2" style="margin-bottom: 8px;">
         <div class="form-group">
           <label>Пароль</label>
-          <input type="password" id="modalRegPassword" placeholder="Буквы + цифры" value="Pass123" oninput="liveValidateModalPass()">
+          <input type="password" id="modalRegPassword" placeholder="Буквы + цифры" oninput="liveValidateModalPass()">
         </div>
         <div class="form-group">
           <label>Подтверждение</label>
-          <input type="password" id="modalRegConfirmPassword" placeholder="Повторите" value="Pass123" oninput="liveValidateModalPass()">
+          <input type="password" id="modalRegConfirmPassword" placeholder="Повторите" oninput="liveValidateModalPass()">
         </div>
       </div>
 

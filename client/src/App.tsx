@@ -1272,10 +1272,25 @@ export const App: React.FC = () => {
     }
   };
 
+  const getCurrentCoordsOptional = (): Promise<{ latitude?: number; longitude?: number } | undefined> => {
+    const fallback = userCoords ? { latitude: userCoords.lat, longitude: userCoords.lng } : undefined;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      return Promise.resolve(fallback);
+    }
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        () => resolve(fallback),
+        { enableHighAccuracy: true, timeout: 4000, maximumAge: 10000 }
+      );
+    });
+  };
+
   // Cancel booking with real backend request
   const handleCancelBooking = async (bookingId: string) => {
     try {
-      await api.cancelBooking(bookingId);
+      const coords = userCoords ? { latitude: userCoords.lat, longitude: userCoords.lng } : undefined;
+      await api.cancelBooking(bookingId, coords);
       setBookings((prev) => prev.filter((b) => b.id !== bookingId));
       if (currentBookingSuccess?.id === bookingId) {
         setCurrentBookingSuccess(null);
@@ -1319,21 +1334,29 @@ export const App: React.FC = () => {
     const foundBooking = bookings.find((b) => b.id === bookingId) || openedVenueBooking;
     const isParticipant = Boolean(foundBooking?.isParticipant);
 
-    if (foundBooking) {
-      setClosedVenueSport(foundBooking.sport);
-      setExitGraceBooking(foundBooking);
-      setExitGraceSeconds(300); // 5-minute exit grace window
-    }
-
     let completeRes: any = null;
     try {
       if (isParticipant) {
         completeRes = await api.leaveBooking(bookingId);
       } else {
-        completeRes = await api.completeBooking(bookingId);
+        const coords = await getCurrentCoordsOptional();
+        completeRes = await api.completeBooking(bookingId, coords);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('[App] finish/leave booking backend error:', err);
+      showToast(err?.message || 'Не удалось завершить бронирование. Проверьте время сеанса и геопозицию.', 'error');
+      return;
+    }
+
+    if (!completeRes || completeRes.success === false) {
+      showToast(completeRes?.message || 'Не удалось завершить бронирование', 'error');
+      return;
+    }
+
+    if (foundBooking) {
+      setClosedVenueSport(foundBooking.sport);
+      setExitGraceBooking(foundBooking);
+      setExitGraceSeconds(300); // 5-minute exit grace window
     }
 
     if (completeRes?.doorUnlocked) {

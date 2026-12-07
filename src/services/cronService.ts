@@ -5,7 +5,7 @@ import { TTLockService } from './ttlockService';
 
 export class CronService {
   public static initGatewayMonitoring() {
-    console.log(`[CronService] Direct Wi-Fi Lock (ID: 34275770) initialized in permanent online mode. Background TTLock polling disabled to protect API limits.`);
+    console.log('[CronService] Direct Wi-Fi Lock initialized in permanent online mode. Background TTLock polling disabled to protect API limits.');
   }
 
   public static initNoShowAutoCheck() {
@@ -147,9 +147,13 @@ export class CronService {
    * Handles retry after 30 seconds on failure.
    */
   public static async executePassageModeUnlock(isRetry = false): Promise<{ success: boolean; data?: any; error?: string }> {
-    const lockId = process.env.TTLOCK_LOCK_ID || ENV.TTLOCK_LOCK_ID || '34275770';
+    const lockId = process.env.TTLOCK_LOCK_ID || ENV.TTLOCK_LOCK_ID;
     const clientId = process.env.TTLOCK_CLIENT_ID || ENV.TTLOCK_CLIENT_ID;
     const accessToken = process.env.TTLOCK_ACCESS_TOKEN || (await TTLockService.getAccessToken());
+
+    if (!lockId || !clientId) {
+      return { success: false, error: 'TTLock credentials or lockId missing' };
+    }
 
     if (ENV.TTLOCK_MOCK) {
       console.log(`[CRON] Lock ${lockId} successfully unlocked at 08:01 for passage mode [MOCK]`);
@@ -182,8 +186,8 @@ export class CronService {
 
     for (const unlockUrl of endpointsToTry) {
       try {
-        console.log(`[CRON] ${isRetry ? '[RETRY] ' : ''}Sending unlock request to ${unlockUrl} (lockId: ${lockId})...`);
-        const response = await fetch(`${unlockUrl}?${params.toString()}`, {
+        console.log(`[CRON] ${isRetry ? '[RETRY] ' : ''}Sending POST unlock request to ${unlockUrl} (lockId: ${lockId})...`);
+        const response = await fetch(unlockUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',

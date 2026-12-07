@@ -157,14 +157,23 @@ export class AuthController {
    * Complete Profile (for onboarding after Firebase SMS Auth)
    * Expected DTO: { fullName, iin, email, phone, password }
    */
-  public static async completeProfile(req: Request, res: Response) {
+  public static async completeProfile(req: AuthenticatedRequest, res: Response) {
     try {
+      if (!req.user?.id) {
+        return res.status(401).json({ success: false, message: 'Не авторизован' });
+      }
+
+      const currentUser = await prisma.user.findUnique({ where: { id: req.user.id } });
+      if (!currentUser) {
+        return res.status(404).json({ success: false, message: 'Пользователь не найден' });
+      }
+
       const { fullName, full_name, iin, email, phone, phone_number, password } = req.body;
       const targetFullName = (fullName || full_name || '').trim();
       const targetPhone = (phone || phone_number || '').trim();
       const targetEmail = (email || '').trim().toLowerCase();
       const targetIin = (iin || '').trim();
-      const targetPassword = password || 'password123';
+      const rawPassword = typeof password === 'string' ? password : '';
 
       if (!targetIin || !targetPhone || !targetFullName || !targetEmail) {
         return res.status(400).json({
@@ -180,6 +189,13 @@ export class AuthController {
         });
       }
 
+      if (rawPassword && rawPassword.length < 6) {
+        return res.status(400).json({
+          success: false,
+          message: 'Пароль должен содержать не менее 6 символов',
+        });
+      }
+
       // Validate IIN strictly
       const iinResult = validateIIN(targetIin);
       if (!iinResult.isValid || !iinResult.birthDate || !iinResult.gender) {
@@ -191,64 +207,60 @@ export class AuthController {
 
       const formattedPhone = formatRKPhone(targetPhone);
 
-      // Check if user already exists with this IIN or Phone
-      let user = await prisma.user.findFirst({
-        where: {
-          OR: [
-            { iin: targetIin },
-            { phone_number: formattedPhone },
-          ],
-        },
-      });
+      // Strictly forbid claiming another user's IIN, phone, or email
+      const [existingIin, existingPhone, existingEmail] = await Promise.all([
+        prisma.user.findFirst({
+          where: { iin: targetIin, NOT: { id: req.user.id } },
+          select: { id: true },
+        }),
+        prisma.user.findFirst({
+          where: { phone_number: formattedPhone, NOT: { id: req.user.id } },
+          select: { id: true },
+        }),
+        prisma.user.findFirst({
+          where: { email: { equals: targetEmail, mode: 'insensitive' }, NOT: { id: req.user.id } },
+          select: { id: true },
+        }),
+      ]);
 
-      // Check if email is used by another user
-      const existingEmail = await prisma.user.findFirst({
-        where: {
-          email: {
-            equals: targetEmail,
-            mode: 'insensitive',
-          },
-          ...(user ? { NOT: { id: user.id } } : {}),
-        },
-      });
+      if (existingIin) {
+        return res.status(403).json({
+          success: false,
+          message: 'Этот ИИН уже принадлежит другому аккаунту',
+        });
+      }
+
+      if (existingPhone) {
+        return res.status(403).json({
+          success: false,
+          message: 'Этот номер телефона уже принадлежит другому аккаунту',
+        });
+      }
 
       if (existingEmail) {
-        return res.status(400).json({
+        return res.status(403).json({
           success: false,
-          message: 'Пользователь с таким Email уже зарегистрирован',
+          message: 'Этот Email уже принадлежит другому аккаунту',
         });
       }
 
-      const password_hash = await bcrypt.hash(targetPassword, 10);
+      const updateData: any = {
+        iin: targetIin,
+        phone_number: formattedPhone,
+        full_name: targetFullName,
+        email: targetEmail,
+        birth_date: iinResult.birthDate,
+        gender: iinResult.gender,
+      };
 
-      if (user) {
-        // Update profile
-        user = await prisma.user.update({
-          where: { id: user.id },
-          data: {
-            full_name: targetFullName,
-            email: targetEmail,
-            birth_date: iinResult.birthDate,
-            gender: iinResult.gender,
-            password_hash,
-          },
-        });
-      } else {
-        // Create new profile
-        user = await prisma.user.create({
-          data: {
-            iin: targetIin,
-            phone_number: formattedPhone,
-            full_name: targetFullName,
-            email: targetEmail,
-            birth_date: iinResult.birthDate,
-            gender: iinResult.gender,
-            password_hash,
-            role: 'user',
-            roles: ['user'],
-          },
-        });
+      if (rawPassword) {
+        updateData.password_hash = await bcrypt.hash(rawPassword, 10);
       }
+
+      const user = await prisma.user.update({
+        where: { id: req.user.id },
+        data: updateData,
+      });
 
       const userRoles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role || 'user'];
 
@@ -711,81 +723,55 @@ export class AuthController {
    */
   public static async googleAuth(req: Request, res: Response) {
     try {
-      const { credential, id_token, idToken, token, access_token, accessToken } = req.body;
-      const rawToken = credential || id_token || idToken || token;
-      const rawAccessToken = access_token || accessToken;
-
-      if (!rawToken && !rawAccessToken) {
-        return res.status(400).json({
+      if (!ENV.GOOGLE_CLIENT_ID || !ENV.GOOGLE_CLIENT_ID.trim()) {
+        return res.status(503).json({
           success: false,
-          message: 'Google токен (credential / access_token) обязателен',
+          message: 'Google авторизация не настроена на сервере',
         });
       }
 
-      let sub: string = '';
-      let email: string = '';
-      let name: string = '';
+      const { credential, id_token, idToken, token } = req.body;
+      const rawToken = credential || id_token || idToken || token;
+
+      if (!rawToken || typeof rawToken !== 'string' || !rawToken.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Google ID-токен (credential) обязателен',
+        });
+      }
+
+      let sub = '';
+      let email = '';
+      let name = '';
       let picture: string | undefined;
-      let verified = false;
 
-      // 1. Try verify as ID Token (JWT) if rawToken is provided
-      if (rawToken && typeof rawToken === 'string') {
-        try {
-          const ticket = await googleClient.verifyIdToken({
-            idToken: rawToken,
-            audience: ENV.GOOGLE_CLIENT_ID,
+      try {
+        const ticket = await googleClient.verifyIdToken({
+          idToken: rawToken.trim(),
+          audience: ENV.GOOGLE_CLIENT_ID.trim(),
+        });
+        const payload = ticket.getPayload();
+        if (!payload || !payload.sub || !payload.email) {
+          return res.status(401).json({
+            success: false,
+            message: 'Не удалось проверить подлинность Google аккаунта',
           });
-          const payload = ticket.getPayload();
-          if (payload && payload.email && payload.sub) {
-            sub = payload.sub;
-            email = payload.email.toLowerCase().trim();
-            name = (payload.name || payload.given_name || email.split('@')[0]).trim();
-            picture = payload.picture;
-            verified = true;
-          }
-        } catch (verifyError: any) {
-          try {
-            const resp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(rawToken)}`);
-            if (resp.ok) {
-              const info: any = await resp.json();
-              if (info && info.email && info.sub) {
-                sub = info.sub;
-                email = String(info.email).toLowerCase().trim();
-                name = (info.name || info.given_name || email.split('@')[0]).trim();
-                picture = info.picture;
-                verified = true;
-              }
-            }
-          } catch (e) {}
         }
-      }
-
-      // 2. Try verify as Access Token via userinfo endpoint if not verified yet
-      if (!verified) {
-        const tokenForUserinfo = (rawAccessToken || rawToken) as string;
-        try {
-          const userinfoResp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-            headers: {
-              Authorization: `Bearer ${tokenForUserinfo}`,
-            },
+        if (payload.email_verified !== true) {
+          return res.status(401).json({
+            success: false,
+            message: 'Email в Google аккаунте не подтвержден',
           });
-          if (userinfoResp.ok) {
-            const info: any = await userinfoResp.json();
-            if (info && info.email && (info.sub || info.id)) {
-              sub = info.sub || info.id;
-              email = String(info.email).toLowerCase().trim();
-              name = (info.name || info.given_name || email.split('@')[0]).trim();
-              picture = info.picture;
-              verified = true;
-            }
-          }
-        } catch (userinfoError) {}
-      }
+        }
 
-      if (!verified || !email || !sub) {
+        sub = payload.sub;
+        email = payload.email.toLowerCase().trim();
+        name = (payload.name || payload.given_name || email.split('@')[0]).trim();
+        picture = payload.picture;
+      } catch (verifyError: any) {
         return res.status(401).json({
           success: false,
-          message: 'Не удалось проверить подлинность Google аккаунта',
+          message: 'Недействительный или истекший Google ID-токен',
         });
       }
 

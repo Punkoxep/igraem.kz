@@ -1,42 +1,50 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('🌱 Starting Clean Database Seeding (3 official users only)...');
+  console.log('🌱 Starting Database Seeding...');
 
-  const password_hash = await bcrypt.hash('password123', 10);
+  const isProd = process.env.NODE_ENV === 'production';
+  const rawSeedPassword = process.env.SEED_ADMIN_PASSWORD?.trim();
+  if (isProd && !rawSeedPassword) {
+    throw new Error('[Seed] SEED_ADMIN_PASSWORD must be provided in production');
+  }
+
+  const effectivePassword = rawSeedPassword || crypto.randomBytes(12).toString('hex');
+  const password_hash = await bcrypt.hash(effectivePassword, 10);
   const fixedCreatedAt = new Date('2026-01-01T00:00:00.000Z');
 
   const targetUsers = [
     {
-      iin: '890918350184',
-      phone_number: '+77715269538',
-      full_name: 'Ивкин Антон Витальевич',
+      iin: process.env.SEED_ADMIN_IIN || '900101300018',
+      phone_number: process.env.SEED_ADMIN_PHONE || '+77000000001',
+      full_name: process.env.SEED_ADMIN_NAME || 'Dev Admin',
       role: 'admin',
-      birth_date: new Date('1989-09-18'),
+      birth_date: new Date('1990-01-01'),
       gender: 'male',
     },
     {
-      iin: '890820350058',
-      phone_number: '+77085965198',
-      full_name: 'Бердников Дмитрий Николаевич',
+      iin: '910202300024',
+      phone_number: '+77000000002',
+      full_name: 'Dev Player 1',
       role: 'client',
-      birth_date: new Date('1989-08-20'),
+      birth_date: new Date('1991-02-02'),
       gender: 'male',
     },
     {
-      iin: '930615350124',
-      phone_number: '+77771234567',
-      full_name: 'Ивкин Александр Витальевич',
+      iin: '920303300031',
+      phone_number: '+77000000003',
+      full_name: 'Dev Player 2',
       role: 'client',
-      birth_date: new Date('1993-06-15'),
+      birth_date: new Date('1992-03-03'),
       gender: 'male',
     },
   ];
 
-  // Upsert initial demo / admin users without touching or deleting any other users
+  // Upsert initial dev/admin users without touching or deleting any other users
   for (const userDef of targetUsers) {
     await prisma.user.upsert({
       where: { iin: userDef.iin },
@@ -62,8 +70,8 @@ async function main() {
     });
   }
 
-  const targetLockId = process.env.TTLOCK_LOCK_ID || '34275770';
-  const targetMacAddress = process.env.TTLOCK_MAC_ADDRESS || 'BA:38:37:0F:0D:0A';
+  const targetLockId = process.env.TTLOCK_LOCK_ID || 'DEV_LOCK_ID';
+  const targetMacAddress = process.env.TTLOCK_MAC_ADDRESS || '00:00:00:00:00:00';
 
   // Sports Grounds for School #11
   const footballGround = await prisma.ground.upsert({
@@ -153,15 +161,14 @@ async function main() {
     },
   });
 
-  console.log('🎉 Seeding completed! Default users, grounds and gateways initialized safely.');
+  console.log('🎉 Seeding completed! Users, grounds and gateways initialized safely.');
 }
 
 main()
   .catch((e) => {
-    console.error('❌ Seeding error:', e);
+    console.error('Seeding error:', e);
     process.exit(1);
   })
   .finally(async () => {
     await prisma.$disconnect();
   });
-

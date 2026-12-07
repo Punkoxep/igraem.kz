@@ -265,7 +265,9 @@ export const MapView: React.FC<MapViewProps> = ({
 
         setPendingPickedPoint({ lat, lng, address: readable });
         if (pickedPointMarkerRef.current) {
-          pickedPointMarkerRef.current.bindTooltip(readable, {
+          const tooltipEl = document.createElement('span');
+          tooltipEl.textContent = readable;
+          pickedPointMarkerRef.current.bindTooltip(tooltipEl, {
             permanent: true,
             direction: 'top',
             offset: [0, -12],

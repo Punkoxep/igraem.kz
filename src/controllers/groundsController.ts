@@ -1,7 +1,12 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/prisma';
 import { v4 as uuidv4 } from 'uuid';
-import { getLocalNow } from '../utils/dateUtils';
+import {
+  getLocalNow,
+  getLocalDateString,
+  getLocalDayOfWeek,
+  isSchoolDayForMode,
+} from '../utils/dateUtils';
 import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { sanitizePublicGround } from '../utils/dtoSanitizer';
 
@@ -15,7 +20,15 @@ export class GroundsController {
    */
   public static async getAllGrounds(req: Request, res: Response) {
     try {
+      const { city, sport } = req.query as { city?: string; sport?: string };
+      const cleanCity = typeof city === 'string' ? city.trim() : '';
+      const cleanSport = typeof sport === 'string' ? sport.trim() : '';
+
       const grounds = await prisma.ground.findMany({
+        where: {
+          ...(cleanSport && cleanSport !== 'all' ? { type: { equals: cleanSport, mode: 'insensitive' } } : {}),
+          ...(cleanCity ? { address: { contains: cleanCity, mode: 'insensitive' } } : {}),
+        },
         include: {
           gateways: true,
           reviews: true,
@@ -138,9 +151,7 @@ export class GroundsController {
         if (rawDate === 'Сегодня' || rawDate.toLowerCase() === 'today') {
           normalizedDate = todayDateStr;
         } else if (rawDate === 'Завтра' || rawDate.toLowerCase() === 'tomorrow') {
-          const t = new Date();
-          t.setDate(t.getDate() + 1);
-          normalizedDate = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+          normalizedDate = getLocalDateString(new Date(Date.now() + 24 * 60 * 60 * 1000));
         } else if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
           normalizedDate = rawDate;
         } else if (/^\d{2}\.\d{2}\.\d{4}$/.test(rawDate)) {
@@ -152,7 +163,7 @@ export class GroundsController {
         } else {
           const parsed = new Date(rawDate);
           if (!isNaN(parsed.getTime())) {
-            normalizedDate = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
+            normalizedDate = getLocalDateString(parsed);
           }
         }
       }
@@ -183,11 +194,13 @@ export class GroundsController {
         };
       });
 
+      const cleanCity = typeof city === 'string' ? city.trim() : '';
+
       // 3. Query grounds and bookings on selected date
       const grounds = await prisma.ground.findMany({
         where: {
           ...(sport && sport !== 'all' ? { type: { equals: sport, mode: 'insensitive' } } : {}),
-          ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}),
+          ...(cleanCity ? { address: { contains: cleanCity, mode: 'insensitive' } } : {}),
         },
         include: {
           gateways: true,
@@ -209,9 +222,8 @@ export class GroundsController {
         orderBy: { created_at: 'desc' },
       });
 
-      // 4. Calculate day of week for school schedule check
-      const [dY, dM, dD] = normalizedDate.split('-').map(Number);
-      const dayOfWeek = new Date(dY, dM - 1, dD).getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+      // 4. Calculate day of week for school schedule check (Asia/Almaty +05:00)
+      const dayOfWeek = getLocalDayOfWeek(normalizedDate);
 
       // 5. Evaluate availability for each ground
       const availableGrounds: any[] = [];
@@ -226,19 +238,7 @@ export class GroundsController {
         const schoolStartMin = toMinutes(schoolHoursStart);
         const schoolEndMin = toMinutes(schoolHoursEnd);
 
-        let isSchoolDay = false;
-        if (isSchoolCourt) {
-          if (schoolDaysMode === 'NONE' || schoolDaysMode === 'VACATION' || schoolDaysMode === 'КАНИКУЛЫ') {
-            isSchoolDay = false;
-          } else if (schoolDaysMode === '7-DAY' || schoolDaysMode === 'ALL' || schoolDaysMode === 'EVERYDAY') {
-            isSchoolDay = true;
-          } else if (schoolDaysMode === '6-DAY' || schoolDaysMode === 'MON_SAT' || schoolDaysMode === '6-ДНЕВКА') {
-            isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6;
-          } else {
-            // Default 5-day: Mon - Fri
-            isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
-          }
-        }
+        const isSchoolDay = isSchoolCourt ? isSchoolDayForMode(dayOfWeek, schoolDaysMode) : false;
 
         const freeSlots: string[] = [];
         const busySlots: { slot: string; reason: string }[] = [];
@@ -340,6 +340,10 @@ export class GroundsController {
       const { rating, comment } = req.body;
       const userId = (req as any).user?.id;
 
+      if (!userId) {
+        return res.status(401).json({ success: false, message: 'Необходима авторизация для оставления отзыва' });
+      }
+
       if (!rating || rating < 1 || rating > 5) {
         return res.status(400).json({ success: false, message: 'Укажите рейтинг от 1 до 5 звезд' });
       }
@@ -347,7 +351,7 @@ export class GroundsController {
       await prisma.review.create({
         data: {
           ground_id: id,
-          user_id: userId || 'seed-admin-user',
+          user_id: userId,
           rating: parseInt(rating),
           comment: comment || '',
         },
@@ -404,12 +408,8 @@ export class GroundsController {
         });
       }
 
-      // Проверка текущей активной игровой сессии в реальном времени
-      const now = new Date();
-      const currentDateStr = now.toISOString().split('T')[0];
-      const currentHours = String(now.getHours()).padStart(2, '0');
-      const currentMins = String(now.getMinutes()).padStart(2, '0');
-      const currentTimeStr = `${currentHours}:${currentMins}`;
+      // Проверка текущей активной игровой сессии в реальном времени (Asia/Almaty +05:00)
+      const { dateStr: currentDateStr, timeStr: currentTimeStr } = getLocalNow();
 
       // Поиск подтвержденных бронирований на текущую дату
       const activeBookings = await prisma.booking.findMany({

@@ -6,6 +6,8 @@
 import { Response } from 'express';
 import { prisma } from '../config/prisma';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import { validateSafeAssetUrl } from '../utils/sanitize';
+import { normalizeBookingDate } from '../utils/dateUtils';
 
 /**
  * Проверяет права доступа к административным эндпоинтам мероприятий.
@@ -179,8 +181,13 @@ export class AdminEventsController {
 
       if (date) {
         let parsedDate: Date;
-        if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
-          parsedDate = new Date(`${date}T00:00:00.000Z`);
+        if (typeof date === 'string') {
+          const normDate = normalizeBookingDate(date);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(normDate)) {
+            parsedDate = new Date(`${normDate}T00:00:00.000+05:00`);
+          } else {
+            parsedDate = new Date(date);
+          }
         } else {
           parsedDate = new Date(date);
         }
@@ -195,8 +202,20 @@ export class AdminEventsController {
       if (title !== undefined) updateData.title = title.trim();
       if (organization !== undefined) updateData.organization = organization ? organization.trim() : null;
       if (description !== undefined) updateData.description = description ? description.trim() : null;
-      if (banner_url !== undefined) updateData.banner_url = banner_url || null;
-      if (logo_url !== undefined) updateData.logo_url = logo_url || null;
+      if (banner_url !== undefined) {
+        const bannerCheck = validateSafeAssetUrl(banner_url, 'URL обложки (banner_url)');
+        if (!bannerCheck.isValid) {
+          return res.status(400).json({ success: false, message: bannerCheck.error });
+        }
+        updateData.banner_url = bannerCheck.sanitized;
+      }
+      if (logo_url !== undefined) {
+        const logoCheck = validateSafeAssetUrl(logo_url, 'URL логотипа (logo_url)');
+        if (!logoCheck.isValid) {
+          return res.status(400).json({ success: false, message: logoCheck.error });
+        }
+        updateData.logo_url = logoCheck.sanitized;
+      }
 
       const updated = await prisma.event.update({
         where: { id },

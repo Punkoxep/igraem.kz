@@ -2,7 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../config/prisma';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { TTLockService } from '../services/ttlockService';
-import { getLocalNow, getLocalDateString, normalizeBookingDate, parseDateInLocalTime } from '../utils/dateUtils';
+import { getLocalNow, getLocalDateString, getLocalDayBounds, normalizeBookingDate, parseDateInLocalTime } from '../utils/dateUtils';
 import { calculateDistanceMeters, extractCoords } from '../utils/geoUtils';
 import { ENV } from '../config/env';
 
@@ -296,9 +296,8 @@ export class LocksController {
           isEventUnlock = true;
           ground = targetEvent.ground;
         } else {
-          // Check any active approved tournaments/events for today where user is participant/organizer
-          const startOfDay = new Date(`${currentDateStr}T00:00:00.000Z`);
-          const endOfDay = new Date(`${currentDateStr}T23:59:59.999Z`);
+          // Check any active approved tournaments/events for today in Asia/Almaty (+05:00)
+          const { startOfDay, endOfDay } = getLocalDayBounds(currentDateStr);
 
           const candidateEvents = await prisma.event.findMany({
             where: {

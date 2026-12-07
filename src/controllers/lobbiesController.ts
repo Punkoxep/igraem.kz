@@ -1,30 +1,38 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../config/prisma';
-import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
+import {
+  AuthenticatedRequest,
+  isAdmin,
+  checkUserActiveBan,
+} from '../middlewares/authMiddleware';
 import { InAppNotificationService } from '../services/inAppNotificationService';
 import { sanitizeAndValidateInput } from '../utils/sanitize';
 import { sanitizePublicGround, sanitizePublicBooking } from '../utils/dtoSanitizer';
+import {
+  getLocalDateString,
+  getLocalTimeString,
+  parseTimeToMinutes,
+  checkSchoolHoursConflict,
+} from '../utils/dateUtils';
+import { findOverlappingApprovedEvent } from '../utils/scheduleUtils';
+
+class LobbyValidationError extends Error {
+  public readonly statusCode: number;
+  constructor(message: string, statusCode = 400) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
 
 export class LobbiesController {
   /**
    * Helper: Format local date string YYYY-MM-DD and HH:mm from Date object
    */
   private static formatDateAndTime(d: Date): { dateStr: string; timeStr: string } {
-    const pad = (n: number) => String(n).padStart(2, '0');
-    // Format based on local/Almaty (+5) time
-    const almatyOffsetMs = 5 * 60 * 60 * 1000;
-    const local = new Date(d.getTime() + almatyOffsetMs);
-
-    const year = local.getUTCFullYear();
-    const month = pad(local.getUTCMonth() + 1);
-    const day = pad(local.getUTCDate());
-    const hours = pad(local.getUTCHours());
-    const minutes = pad(local.getUTCMinutes());
-
     return {
-      dateStr: `${year}-${month}-${day}`,
-      timeStr: `${hours}:${minutes}`,
+      dateStr: getLocalDateString(d),
+      timeStr: getLocalTimeString(d),
     };
   }
 
@@ -155,6 +163,18 @@ export class LobbiesController {
       const hasGround = Boolean(groundId && groundId.trim());
       const hasCustomCoords = customLat !== undefined && customLat !== null && customLng !== undefined && customLng !== null;
 
+      // Enforce global / venue-specific ban BEFORE creating lobby or booking
+      const banState = await checkUserActiveBan(req.user.id, hasGround ? groundId.trim() : null);
+      if (banState.isBanned) {
+        return res.status(403).json({
+          success: false,
+          error: 'BOOKING_BLOCKED',
+          message: 'Бронирование и создание сборов временно недоступны',
+          reason: banState.reason,
+          blocked_until: banState.blockedUntil?.toISOString(),
+        });
+      }
+
       if (!hasGround && !hasCustomCoords) {
         return res.status(400).json({
           success: false,
@@ -177,6 +197,23 @@ export class LobbiesController {
         });
       }
 
+      if (end.getTime() <= Date.now()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Нельзя создать сбор на время, которое уже прошло',
+        });
+      }
+
+      const durationMinutes = Math.round((end.getTime() - start.getTime()) / 60000);
+      const durationHours = durationMinutes / 60;
+
+      if (hasGround && durationHours > 3) {
+        return res.status(400).json({
+          success: false,
+          message: 'В одной брони можно выбрать максимум 3 часа подряд',
+        });
+      }
+
       const parsedTargetPlayers = Math.max(2, Math.min(60, Number(targetPlayers) || 10));
       const inviteCode = crypto.randomBytes(4).toString('hex').toUpperCase();
 
@@ -187,11 +224,41 @@ export class LobbiesController {
         if (hasGround) {
           const ground = await tx.ground.findUnique({ where: { id: groundId } });
           if (!ground) {
-            throw new Error('Указанная площадка не найдена');
+            throw new LobbyValidationError('Указанная площадка не найдена', 404);
           }
 
           const { dateStr: bookingDate, timeStr: startStr } = LobbiesController.formatDateAndTime(start);
           const { timeStr: endStr } = LobbiesController.formatDateAndTime(end);
+
+          if (startStr >= endStr) {
+            throw new LobbyValidationError('Слот сбора должен начинаться и заканчиваться в пределах одних суток', 400);
+          }
+
+          // Check School Hours rule in Asia/Almaty (+05:00)
+          if (checkSchoolHoursConflict(ground, bookingDate, startStr, endStr)) {
+            throw new LobbyValidationError('Данное время зарезервировано для школьных занятий', 400);
+          }
+
+          // Check daily 3-hour limit per user on this calendar date
+          const existingUserDayBookings = await tx.booking.findMany({
+            where: {
+              host_user_id: req.user!.id,
+              booking_date: bookingDate,
+              status: { in: ['confirmed', 'active', 'upcoming', 'pending', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'PENDING'] },
+            },
+          });
+
+          const totalExistingMinutes = existingUserDayBookings.reduce((sum, b) => {
+            const dur = parseTimeToMinutes(b.end_time) - parseTimeToMinutes(b.start_time);
+            return sum + (dur > 0 ? dur : 0);
+          }, 0);
+
+          if (totalExistingMinutes + durationMinutes > 180) {
+            throw new LobbyValidationError(
+              `Превышен суточный лимит бронирований (максимум 3 часа в сутки на пользователя на ${bookingDate})`,
+              400
+            );
+          }
 
           // Check if slot overlaps with existing non-cancelled bookings
           const overlappingBooking = await tx.booking.findFirst({
@@ -205,8 +272,30 @@ export class LobbiesController {
           });
 
           if (overlappingBooking) {
-            throw new Error(`На этой площадке данный временной слот (${startStr} - ${endStr}) уже занят`);
+            throw new LobbyValidationError(
+              `На этой площадке данный временной слот (${startStr} - ${endStr}) уже занят`,
+              409
+            );
           }
+
+          // Check if slot overlaps with approved Events
+          const overlappingEvent = await findOverlappingApprovedEvent(
+            groundId,
+            bookingDate,
+            startStr,
+            endStr,
+            tx
+          );
+
+          if (overlappingEvent) {
+            throw new LobbyValidationError(
+              `На этой площадке время занято одобренным мероприятием «${overlappingEvent.title}»`,
+              409
+            );
+          }
+
+          const serverTotalPrice =
+            Math.round((Number(ground.cost_per_hour) || 0) * durationHours * 100) / 100;
 
           // Create official booking record linked to this ground
           const newBooking = await tx.booking.create({
@@ -216,7 +305,7 @@ export class LobbiesController {
               booking_date: bookingDate,
               start_time: startStr,
               end_time: endStr,
-              total_price: 0,
+              total_price: serverTotalPrice,
               status: 'confirmed',
               payment_status: 'paid',
               is_looking_for_players: true,
@@ -283,7 +372,8 @@ export class LobbiesController {
       });
     } catch (err: any) {
       console.error('[LobbiesController.createLobby]', err);
-      return res.status(400).json({ success: false, message: err.message || 'Ошибка создания сбора' });
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+      return res.status(status).json({ success: false, message: err.message || 'Ошибка создания сбора' });
     }
   }
 

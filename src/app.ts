@@ -3,12 +3,55 @@ import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
 import router from './routes';
+import { ENV } from './config/env';
+import { securityHeadersMiddleware } from './middlewares/securityHeadersMiddleware';
+import { getPublicErrorMessage } from './utils/errorHandler';
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Running behind Cloudflare Tunnel / reverse proxy
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+app.use(securityHeadersMiddleware);
+
+const normalizeOrigin = (val: string) => val.trim().replace(/\/+$/, '').toLowerCase();
+const allowedOrigins = new Set(
+  [
+    ENV.FRONTEND_URL,
+    'https://igraem.kz',
+    'https://www.igraem.kz',
+    'http://localhost:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:3000',
+    'http://127.0.0.1:5173',
+  ]
+    .filter(Boolean)
+    .map(normalizeOrigin)
+);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin) {
+        return callback(null, true);
+      }
+      if (allowedOrigins.has(normalizeOrigin(origin))) {
+        return callback(null, true);
+      }
+      const corsErr: any = new Error('Not allowed by CORS');
+      corsErr.status = 403;
+      corsErr.code = 'CORS_NOT_ALLOWED';
+      return callback(corsErr);
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  })
+);
+
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Dedicated route for Interactive Web Test & Admin Dashboard (TTLock Mock toggle, Gateways, IIN Validator, Akimat Dashboard, Events Moderation)
 app.get(['/admin', '/admin/events', '/dashboard', '/test-dashboard'], (req, res) => {
@@ -33,6 +76,24 @@ app.all(['/ttlock/callback', '/api/v1/ttlock/callback'], (req, res) => {
   return res.status(200).send('OK');
 });
 
+// Mask raw 500 internal/Prisma errors across all API controllers when running in production
+app.use(['/api/v1', '/api'], (req, res, next) => {
+  if (process.env.NODE_ENV === 'production') {
+    const originalJson = res.json.bind(res);
+    res.json = ((body: any) => {
+      if (res.statusCode >= 500 && body && typeof body === 'object' && !Array.isArray(body)) {
+        const maskedBody = { ...body, message: 'Внутренняя ошибка сервера' };
+        if ('error' in maskedBody) {
+          maskedBody.error = 'INTERNAL_SERVER_ERROR';
+        }
+        return originalJson(maskedBody);
+      }
+      return originalJson(body);
+    }) as any;
+  }
+  next();
+});
+
 // API Routes
 app.use(['/api/v1', '/api'], router);
 
@@ -52,10 +113,33 @@ app.get('*', (req, res, next) => {
 
 // Global Error Handler
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err?.code === 'CORS_NOT_ALLOWED' || err?.status === 403) {
+    return res.status(403).json({
+      success: false,
+      error: 'CORS_FORBIDDEN',
+      message: 'Источник запроса не разрешен политикой CORS',
+    });
+  }
+
+  if (err?.type === 'entity.too.large' || err?.status === 413) {
+    return res.status(413).json({
+      success: false,
+      error: 'PAYLOAD_TOO_LARGE',
+      message: 'Размер тела запроса превышает допустимый лимит (1 МБ)',
+    });
+  }
+
+  if (err instanceof SyntaxError && (err as any).status === 400 && 'body' in err) {
+    return res.status(400).json({
+      success: false,
+      message: 'Некорректный формат JSON в теле запроса',
+    });
+  }
+
   console.error('[GlobalErrorHandler]', err);
-  res.status(500).json({
+  return res.status(500).json({
     success: false,
-    message: err.message || 'Внутренняя ошибка сервера',
+    message: getPublicErrorMessage(err, 'Внутренняя ошибка сервера'),
   });
 });
 

@@ -1,10 +1,22 @@
 import { Request, Response } from 'express';
 import { prisma } from '../config/prisma';
-import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
+import {
+  AuthenticatedRequest,
+  isAdmin,
+  checkUserActiveBan,
+} from '../middlewares/authMiddleware';
 import { v4 as uuidv4 } from 'uuid';
 import jwt from 'jsonwebtoken';
 import { ENV } from '../config/env';
-import { getLocalNow, normalizeBookingDate, parseDateInLocalTime } from '../utils/dateUtils';
+import {
+  getLocalNow,
+  normalizeBookingDate,
+  parseDateInLocalTime,
+  parseTimeToMinutes,
+  checkSchoolHoursConflict,
+} from '../utils/dateUtils';
+import { findOverlappingApprovedEvent } from '../utils/scheduleUtils';
+import { getPublicErrorMessage } from '../utils/errorHandler';
 import { calculateDistanceMeters, extractCoords } from '../utils/geoUtils';
 import { NotificationService } from '../services/notificationService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
@@ -114,35 +126,13 @@ export class BookingsController {
       const actualGroundId = ground.id;
 
       // Check if user has an active booking restriction (global or venue-specific)
-      const dbUser = await prisma.user.findUnique({
-        where: { id: req.user.id },
-        include: {
-          userBans: {
-            where: {
-              is_resolved: false,
-              banned_until: { gt: new Date() },
-            },
-            orderBy: { banned_until: 'desc' },
-          },
-        },
-      });
+      const banState = await checkUserActiveBan(req.user.id, actualGroundId);
 
-      const activeBan = dbUser?.userBans?.find(
-        (b) => !b.ground_id || b.ground_id === actualGroundId || b.ground_id === ground_id
-      );
-
-      const isUserBanned =
-        Boolean(dbUser?.is_blocked) ||
-        Boolean(dbUser?.is_banned && dbUser.banned_until && new Date(dbUser.banned_until) > new Date()) ||
-        Boolean(activeBan);
-
-      if (isUserBanned) {
+      if (banState.isBanned) {
         const blockedUntilDate =
-          activeBan?.banned_until ||
-          dbUser?.banned_until ||
-          new Date(Date.now() + 24 * 60 * 60 * 1000);
+          banState.blockedUntil || new Date(Date.now() + 24 * 60 * 60 * 1000);
         const reason =
-          activeBan?.reason ||
+          banState.reason ||
           'Неявка или опоздание на забронированное время (нарушение правил площадки)';
 
         return res.status(403).json({
@@ -155,18 +145,18 @@ export class BookingsController {
       }
 
       // Normalize booking_date from DD.MM.YYYY to YYYY-MM-DD if needed
-      let normalizedBookingDate = booking_date;
-      if (/^\d{2}\.\d{2}\.\d{4}$/.test(booking_date)) {
-        const [d, m, y] = booking_date.split('.');
-        normalizedBookingDate = `${y}-${m}-${d}`;
-      }
+      const normalizedBookingDate = normalizeBookingDate(booking_date);
 
-      // Check if slot's end time is in the past
-      const [endH, endM] = end_time.split(':').map(Number);
-      const [bY, bM, bD] = normalizedBookingDate.split('-').map(Number);
-
-      const bookingEndDateTime = new Date(bY, bM - 1, bD, endH || 0, endM || 0, 0, 0);
+      // Check if slot's end time is in the past (Kazakhstan +05:00)
+      const bookingEndDateTime = parseDateInLocalTime(normalizedBookingDate, end_time);
       const now = new Date();
+
+      if (isNaN(bookingEndDateTime.getTime())) {
+        return res.status(400).json({
+          success: false,
+          message: 'Некорректный формат даты или времени бронирования',
+        });
+      }
 
       // Slot is considered past ONLY when current time >= end_time of the slot
       if (bookingEndDateTime.getTime() <= now.getTime()) {
@@ -183,55 +173,15 @@ export class BookingsController {
         });
       }
 
-      // Check School Hours reservation rule with day-of-week selection
-      const isSchoolCourt = ground.is_school_court !== false || (ground.name && ground.name.toLowerCase().includes('школ'));
-      if (isSchoolCourt) {
-        const schoolStart = ground.school_hours_start || '08:00';
-        const schoolEnd = ground.school_hours_end || '17:00';
-        const schoolDays = (ground.school_days || 'MON_FRI').toUpperCase();
-
-        // Determine day of week (0 = Sun, 1 = Mon, ..., 6 = Sat)
-        const [bY, bM, bD] = normalizedBookingDate.split('-').map(Number);
-        const dayOfWeek = new Date(bY, bM - 1, bD).getDay();
-
-        let isSchoolDay = false;
-        if (schoolDays === 'NONE' || schoolDays === 'VACATION' || schoolDays === 'КАНИКУЛЫ') {
-          isSchoolDay = false; // School break / holidays — all days free!
-        } else if (schoolDays === 'ALL' || schoolDays === '7-DAY' || schoolDays === 'EVERYDAY') {
-          isSchoolDay = true;
-        } else if (schoolDays === 'MON_SAT' || schoolDays === '6-DAY' || schoolDays === '6-ДНЕВКА') {
-          isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6; // Mon - Sat
-        } else {
-          // MON_FRI default (5-day week: Mon - Fri: 1..5)
-          isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
-        }
-
-        const toMinutes = (timeStr: string) => {
-          const [h, m] = (timeStr || '00:00').split(':').map(Number);
-          return (h || 0) * 60 + (m || 0);
-        };
-
-        const reqStartMin = toMinutes(start_time);
-        const reqEndMin = toMinutes(end_time);
-        const schoolStartMin = toMinutes(schoolStart);
-        const schoolEndMin = toMinutes(schoolEnd);
-
-        // Strict Interval: overlaps if reqStartMin < schoolEndMin && reqEndMin > schoolStartMin
-        // For slot 17:00 - 18:00 (reqStartMin = 1020, reqEndMin = 1080) with schoolEnd = 17:00 (1020):
-        // reqStartMin < schoolEndMin (1020 < 1020) is FALSE -> NOT a school hour, booking is allowed!
-        if (isSchoolDay && reqStartMin < schoolEndMin && reqEndMin > schoolStartMin) {
-          return res.status(400).json({
-            success: false,
-            message: 'Данное время зарезервировано для школьных занятий',
-          });
-        }
+      // Check School Hours reservation rule with day-of-week selection (Kazakhstan +05:00)
+      if (checkSchoolHoursConflict(ground, normalizedBookingDate, start_time, end_time)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Данное время зарезервировано для школьных занятий',
+        });
       }
 
       // Calculate duration of the requested booking in minutes and hours
-      const parseTimeToMinutes = (t: string) => {
-        const [h, m] = t.split(':').map(Number);
-        return (h || 0) * 60 + (m || 0);
-      };
       const newDurationMinutes = parseTimeToMinutes(end_time) - parseTimeToMinutes(start_time);
       const newDurationHours = newDurationMinutes / 60;
 
@@ -330,6 +280,24 @@ export class BookingsController {
         });
       }
 
+      // Check for approved Events on this ground, date, and time window
+      const conflictingEvent = await findOverlappingApprovedEvent(
+        actualGroundId,
+        normalizedBookingDate,
+        start_time,
+        end_time
+      );
+      if (conflictingEvent) {
+        return res.status(409).json({
+          success: false,
+          message: `Данное время занято одобренным мероприятием «${conflictingEvent.title}» (${conflictingEvent.start_time} - ${conflictingEvent.end_time})`,
+        });
+      }
+
+      // Server-side price calculation (never trust client total_price)
+      const serverCalculatedPrice =
+        Math.round((Number(ground.cost_per_hour) || 0) * newDurationHours * 100) / 100;
+
       const invite_token = uuidv4();
 
       const booking = await prisma.booking.create({
@@ -339,7 +307,7 @@ export class BookingsController {
           booking_date: normalizedBookingDate,
           start_time,
           end_time,
-          total_price: total_price ? parseFloat(total_price) : ground.cost_per_hour,
+          total_price: serverCalculatedPrice,
           status: 'confirmed',
           payment_status: 'paid',
           invite_token,
@@ -359,7 +327,7 @@ export class BookingsController {
       });
     } catch (error: any) {
       console.error('[BookingsController.createBooking]', error);
-      return res.status(500).json({ success: false, message: error.message });
+      return res.status(500).json({ success: false, message: getPublicErrorMessage(error) });
     }
   }
 
@@ -1032,10 +1000,16 @@ export class BookingsController {
         });
       }
 
-      const parseTimeToMinutes = (t: string) => {
-        const [h, m] = t.split(':').map(Number);
-        return (h || 0) * 60 + (m || 0);
-      };
+      const extendBanState = await checkUserActiveBan(req.user.id, booking.ground_id);
+      if (extendBanState.isBanned) {
+        return res.status(403).json({
+          success: false,
+          error: 'BOOKING_BLOCKED',
+          message: 'Бронирование временно недоступно',
+          reason: extendBanState.reason,
+          blocked_until: extendBanState.blockedUntil?.toISOString(),
+        });
+      }
 
       const currentEndMinutes = parseTimeToMinutes(booking.end_time);
       const nextEndMinutes = currentEndMinutes + 60; // +1 hour
@@ -1057,6 +1031,14 @@ export class BookingsController {
 
       const nextStartTime = booking.end_time;
       const nextEndTime = formatMinutesToTime(nextEndMinutes);
+
+      // Check School Hours for extended interval
+      if (booking.ground && checkSchoolHoursConflict(booking.ground, booking.booking_date, nextStartTime, nextEndTime)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Следующий час зарезервирован для школьных занятий',
+        });
+      }
 
       // 1) Check Daily Limit: total booked hours on this calendar date
       const userDayBookings = await prisma.booking.findMany({
@@ -1101,9 +1083,25 @@ export class BookingsController {
         });
       }
 
-      // Calculate extra price for 1 additional hour
-      const additionalCost = booking.ground ? booking.ground.cost_per_hour : 0;
-      const updatedTotalPrice = (booking.total_price || 0) + additionalCost;
+      // Check overlapping approved Events for next hour
+      const overlappingEvent = await findOverlappingApprovedEvent(
+        booking.ground_id,
+        booking.booking_date,
+        nextStartTime,
+        nextEndTime
+      );
+      if (overlappingEvent) {
+        return res.status(409).json({
+          success: false,
+          message: `Следующий час занят одобренным мероприятием «${overlappingEvent.title}»`,
+        });
+      }
+
+      // Recompute total price strictly server-side from ground rate and total duration
+      const startMinutes = parseTimeToMinutes(booking.start_time);
+      const totalDurationHours = Math.max(0, (nextEndMinutes - startMinutes) / 60);
+      const updatedTotalPrice =
+        Math.round((Number(booking.ground?.cost_per_hour) || 0) * totalDurationHours * 100) / 100;
 
       const updatedBooking = await prisma.booking.update({
         where: { id: booking.id },
@@ -1129,7 +1127,7 @@ export class BookingsController {
       });
     } catch (error: any) {
       console.error('[BookingsController.extendBooking]', error);
-      return res.status(500).json({ success: false, message: error.message });
+      return res.status(500).json({ success: false, message: getPublicErrorMessage(error) });
     }
   }
 
@@ -2951,7 +2949,7 @@ export class BookingsController {
    */
   public static async processNoShowAutoBans() {
     const now = new Date();
-    const currentDateStr = now.toISOString().split('T')[0];
+    const { dateStr: currentDateStr } = getLocalNow(now);
 
     const confirmedBookings = await prisma.booking.findMany({
       where: {
@@ -2966,9 +2964,7 @@ export class BookingsController {
     let count = 0;
 
     for (const b of confirmedBookings) {
-      const [startH, startM] = b.start_time.split(':').map(Number);
-      const bookingStartDate = new Date(now);
-      bookingStartDate.setHours(startH, startM, 0, 0);
+      const bookingStartDate = parseDateInLocalTime(b.booking_date, b.start_time);
 
       // Start grace countdown from whichever is later: slot start_time OR booking creation time
       const effectiveStartTime = Math.max(

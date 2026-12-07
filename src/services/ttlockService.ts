@@ -98,6 +98,7 @@ export class TTLockService {
             'Content-Type': 'application/x-www-form-urlencoded',
           },
           body,
+          signal: AbortSignal.timeout(8000),
         });
 
         const rawText = await response.text();
@@ -207,6 +208,7 @@ export class TTLockService {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: params.toString(),
+        signal: AbortSignal.timeout(8000),
       });
 
       const data: any = await response.json();

@@ -31,7 +31,8 @@ import { ENV } from '../../src/config/env';
 import { sanitizeAndValidateInput } from '../../src/utils/sanitize';
 import { TournamentsController } from '../../src/controllers/tournamentsController';
 import { TTLockService } from '../../src/services/ttlockService';
-import { getLocalNow } from '../../src/utils/dateUtils';
+import { getLocalNow, getLocalDateString, parseDateInLocalTime } from '../../src/utils/dateUtils';
+import { resetRateLimitStores } from '../../src/middlewares/rateLimitMiddleware';
 import {
   extractKzPhoneDigits,
   formatKazakhstanPhoneDigits,
@@ -41,6 +42,7 @@ import {
 
 // QA Test Safety Fuse: block all real Web Push notifications to actual devices during test runs
 process.env.DISABLE_REAL_PUSH = 'true';
+process.env.DISABLE_RATE_LIMIT = 'true';
 process.env.NODE_ENV = 'test';
 
 const CAPTAIN_EMAIL = 'qa_test_captain@igraem.kz';
@@ -546,8 +548,9 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
     });
 
     it('B7: Полный сквозной цикл сбора (2 игрока): создание, запрос, уведомление, принятие и чат', async () => {
-      const start = new Date(Date.now() + 3 * 3600000);
-      const end = new Date(Date.now() + 5 * 3600000);
+      const targetDateB7 = getLocalDateString(new Date(Date.now() + 2 * 86400000));
+      const start = parseDateInLocalTime(targetDateB7, '18:00');
+      const end = parseDateInLocalTime(targetDateB7, '20:00');
 
       // 1. Капитан создает сбор
       const createRes = await request(app)
@@ -636,10 +639,10 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         where: { creatorId: captainUser.id },
       });
 
-      // 1. Создаем 2 сбора со слотами на +3 дня вперед (чтобы не конфликтовать с бронью из теста А3 на завтра)
-      const baseTime = Date.now() + 72 * 3600000;
-      const start1 = new Date(baseTime + 1 * 3600000);
-      const end1 = new Date(baseTime + 2 * 3600000);
+      // 1. Создаем 2 сбора со слотами на +3 дня вперед в не-школьное время (18:00-19:00, 19:00-20:00 +05:00)
+      const targetDateB8 = getLocalDateString(new Date(Date.now() + 3 * 86400000));
+      const start1 = parseDateInLocalTime(targetDateB8, '18:00');
+      const end1 = parseDateInLocalTime(targetDateB8, '19:00');
 
       const lobby1Res = await request(app)
         .post('/api/lobbies')
@@ -656,8 +659,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       expect([200, 201]).toContain(lobby1Res.status);
       const lobby1 = lobby1Res.body.data;
 
-      const start2 = new Date(baseTime + 3 * 3600000);
-      const end2 = new Date(baseTime + 4 * 3600000);
+      const start2 = parseDateInLocalTime(targetDateB8, '19:00');
+      const end2 = parseDateInLocalTime(targetDateB8, '20:00');
 
       const lobby2Res = await request(app)
         .post('/api/lobbies')
@@ -675,8 +678,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       const lobby2 = lobby2Res.body.data;
 
       // 2. Попытка создать 3-й сбор -> 400 Bad Request
-      const start3 = new Date(baseTime + 5 * 3600000);
-      const end3 = new Date(baseTime + 6 * 3600000);
+      const start3 = parseDateInLocalTime(targetDateB8, '20:00');
+      const end3 = parseDateInLocalTime(targetDateB8, '21:00');
 
       const lobby3Res = await request(app)
         .post('/api/lobbies')
@@ -3814,6 +3817,289 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await prisma.bookingGuest.deleteMany({ where: { booking_id: s9Booking.id } }).catch(() => {});
         await prisma.booking.delete({ where: { id: s9Booking.id } }).catch(() => {});
         await prisma.user.deleteMany({ where: { id: { in: [noIinUser1.id, noIinUser2.id] } } }).catch(() => {});
+      }
+    });
+  });
+
+  // ==========================================================
+  // БЛОК К. Security Wave 3: Периметр, бизнес-правила, SSRF и часовые пояса
+  // ==========================================================
+  describe('БЛОК К. Security Wave 3: Периметр, бизнес-правила, SSRF, санитайзер и часовые пояса', () => {
+    it('S10: H3 Периметр — заголовки безопасности, строгий CORS и Rate Limiting 429 на auth', async () => {
+      // 1. Проверка security headers и отсутствия X-Powered-By
+      const okRes = await request(app)
+        .get('/api/v1/grounds')
+        .set('Origin', 'https://igraem.kz');
+      expect(okRes.status).toBe(200);
+      expect(okRes.headers['x-content-type-options']).toBe('nosniff');
+      expect(okRes.headers['x-frame-options']).toBe('SAMEORIGIN');
+      expect(okRes.headers['x-powered-by']).toBeUndefined();
+      expect(okRes.headers['content-security-policy']).toContain("default-src 'self'");
+      expect(okRes.headers['access-control-allow-origin']).toBe('https://igraem.kz');
+
+      // 2. Блокировка постороннего Origin в CORS
+      const evilOriginRes = await request(app)
+        .get('/api/v1/grounds')
+        .set('Origin', 'https://evil.example.com');
+      expect(evilOriginRes.status).toBe(403);
+      expect(evilOriginRes.headers['access-control-allow-origin']).toBeUndefined();
+
+      // 3. Проверка 429 Too Many Requests при превышении лимита 15 req/15min на auth-маршруте
+      process.env.DISABLE_RATE_LIMIT = 'false';
+      resetRateLimitStores();
+      try {
+        for (let i = 0; i < 15; i++) {
+          const attempt = await request(app)
+            .post('/api/v1/auth/login')
+            .send({ identifier: '+77009998877', password: 'WrongPassword123' });
+          expect([400, 401]).toContain(attempt.status);
+        }
+
+        const limitedRes = await request(app)
+          .post('/api/v1/auth/login')
+          .send({ identifier: '+77009998877', password: 'WrongPassword123' });
+        expect(limitedRes.status).toBe(429);
+        expect(limitedRes.body.error).toBe('TOO_MANY_REQUESTS');
+      } finally {
+        process.env.DISABLE_RATE_LIMIT = 'true';
+        resetRateLimitStores();
+      }
+    });
+
+    it('S11: H2 Серверный пересчет total_price (игнор 0 от клиента) и блокировка забаненного пользователя в createLobby (403)', async () => {
+      const paidGround = await prisma.ground.create({
+        data: {
+          name: 'QA S11 Paid Ground',
+          type: 'football',
+          address: 'г. Темиртау, S11 тест-площадка',
+          latitude: 50.055,
+          longitude: 72.955,
+          cost_per_hour: 5000,
+          operating_schedule: '08:00 - 23:00',
+          qr_code_token: `qa-s11-qr-${Date.now()}`,
+          ttlock_lock_id: 'qa-s11-lock',
+          is_school_court: false,
+          school_days: 'NONE',
+          school_hours_start: '08:00',
+          school_hours_end: '17:00',
+        },
+      });
+
+      const bannedUser = await prisma.user.create({
+        data: {
+          email: `qa_s11_banned_${Date.now()}@igraem.kz`,
+          full_name: 'QA S11 Banned User',
+          phone_number: `+7707${String(Date.now()).slice(-7)}`,
+          password_hash: await bcrypt.hash(TEST_PASSWORD, 10),
+          role: 'user',
+          roles: ['user'],
+          is_banned: true,
+          banned_until: new Date(Date.now() + 24 * 3600000),
+        },
+      });
+      const bannedToken = jwt.sign({ id: bannedUser.id, role: 'user' }, ENV.JWT_SECRET, { expiresIn: '1h' });
+
+      const futureDateStr = getLocalDateString(new Date(Date.now() + 5 * 86400000));
+      let createdBookingId: string | null = null;
+
+      try {
+        // 1. Клиент передает total_price: 0 на 2-часовую бронь площадки за 5000/ч -> сервер ставит 10000
+        const bookingRes = await request(app)
+          .post('/api/v1/bookings')
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            ground_id: paidGround.id,
+            booking_date: futureDateStr,
+            start_time: '18:00',
+            end_time: '20:00',
+            total_price: 0,
+          });
+
+        expect(bookingRes.status).toBe(201);
+        createdBookingId = bookingRes.body.data.id;
+        expect(Number(bookingRes.body.data.total_price)).toBe(10000);
+
+        // 2. Забаненный пользователь пытается создать сбор -> 403 Forbidden
+        const lobbyStart = parseDateInLocalTime(futureDateStr, '20:00');
+        const lobbyEnd = parseDateInLocalTime(futureDateStr, '21:00');
+        const bannedLobbyRes = await request(app)
+          .post('/api/v1/lobbies')
+          .set('Authorization', `Bearer ${bannedToken}`)
+          .send({
+            title: 'Сбор от забаненного пользователя',
+            sportType: 'football',
+            groundId: paidGround.id,
+            startTime: lobbyStart.toISOString(),
+            endTime: lobbyEnd.toISOString(),
+            targetPlayers: 10,
+          });
+
+        expect(bannedLobbyRes.status).toBe(403);
+        expect(bannedLobbyRes.body.error).toBe('BOOKING_BLOCKED');
+      } finally {
+        if (createdBookingId) {
+          await prisma.booking.delete({ where: { id: createdBookingId } }).catch(() => {});
+        }
+        await prisma.user.delete({ where: { id: bannedUser.id } }).catch(() => {});
+        await prisma.ground.delete({ where: { id: paidGround.id } }).catch(() => {});
+      }
+    });
+
+    it('S12: H10 Защита Web Push от Blind SSRF и угона чужой подписки', async () => {
+      // 1. Внутренний IP / HTTP
+      const localSsrf = await request(app)
+        .post('/api/v1/notifications/subscribe')
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          subscription: {
+            endpoint: 'http://127.0.0.1:3000/internal',
+            keys: { p256dh: 'test-p256dh', auth: 'test-auth' },
+          },
+        });
+      expect(localSsrf.status).toBe(400);
+
+      // 2. Произвольный внешний домен
+      const evilHost = await request(app)
+        .post('/api/v1/notifications/subscribe')
+        .set('Authorization', `Bearer ${playerToken}`)
+        .send({
+          subscription: {
+            endpoint: 'https://evil.example.com/push',
+            keys: { p256dh: 'test-p256dh', auth: 'test-auth' },
+          },
+        });
+      expect(evilHost.status).toBe(400);
+
+      // 3. Официальный FCM endpoint разрешен, но чужой пользователь с другими ключами не может перехватить
+      const validFcmEndpoint = `https://fcm.googleapis.com/fcm/send/qa_s12_${Date.now()}`;
+      try {
+        const subOk = await request(app)
+          .post('/api/v1/notifications/subscribe')
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            subscription: {
+              endpoint: validFcmEndpoint,
+              keys: { p256dh: 'captain-key-123', auth: 'captain-auth-123' },
+            },
+          });
+        expect(subOk.status).toBe(200);
+
+        const hijackRes = await request(app)
+          .post('/api/v1/notifications/subscribe')
+          .set('Authorization', `Bearer ${playerToken}`)
+          .send({
+            subscription: {
+              endpoint: validFcmEndpoint,
+              keys: { p256dh: 'attacker-key', auth: 'attacker-auth' },
+            },
+          });
+        expect(hijackRes.status).toBe(403);
+      } finally {
+        await (prisma as any).pushSubscription
+          .deleteMany({ where: { endpoint: validFcmEndpoint } })
+          .catch(() => {});
+      }
+    });
+
+    it('S13: M4 + H7 Санитайзер без /g stateful-бага и отклонение небезопасных URL баннера (400)', async () => {
+      // Два последовательных вызова с <script> оба должны быть отклонены
+      const firstCall = sanitizeAndValidateInput('<script>alert(1)</script>', {
+        fieldName: 'Тест XSS',
+        required: true,
+      });
+      const secondCall = sanitizeAndValidateInput('<script>alert(1)</script>', {
+        fieldName: 'Тест XSS',
+        required: true,
+      });
+      expect(firstCall.isValid).toBe(false);
+      expect(secondCall.isValid).toBe(false);
+
+      // Отклонение javascript: и data:text/html в banner_url мероприятия
+      const jsBannerRes = await request(app)
+        .post('/api/v1/events/apply')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          title: 'QA S13 Safe Event',
+          contact_name: 'QA Captain',
+          contact_phone: '+77001234567',
+          ground_id: testGround.id,
+          date: getLocalDateString(new Date(Date.now() + 7 * 86400000)),
+          start_time: '18:00',
+          end_time: '20:00',
+          banner_url: 'javascript:alert(1)',
+        });
+      expect(jsBannerRes.status).toBe(400);
+
+      const dataBannerRes = await request(app)
+        .post('/api/v1/events/apply')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          title: 'QA S13 Safe Event 2',
+          contact_name: 'QA Captain',
+          contact_phone: '+77001234567',
+          ground_id: testGround.id,
+          date: getLocalDateString(new Date(Date.now() + 7 * 86400000)),
+          start_time: '18:00',
+          end_time: '20:00',
+          banner_url: 'data:text/html,<script>alert(1)</script>',
+        });
+      expect(dataBannerRes.status).toBe(400);
+    });
+
+    it('S14: M8 + M1 Безопасная фильтрация ?city=Temirtau (200) и часовой пояс +05:00 в 00:00–05:00', async () => {
+      const resCityAll = await request(app).get('/api/v1/grounds?city=Temirtau');
+      expect(resCityAll.status).toBe(200);
+      expect(resCityAll.body.success).toBe(true);
+
+      const resCityAvail = await request(app).get('/api/v1/grounds/available?city=Temirtau');
+      expect(resCityAvail.status).toBe(200);
+      expect(resCityAvail.body.success).toBe(true);
+
+      // Граница суток: 2026-05-15T20:00:00.000Z === 2026-05-16 01:00 по Казахстану (UTC+5)
+      const boundaryUtc = new Date('2026-05-15T20:00:00.000Z');
+      const localNow = getLocalNow(boundaryUtc);
+      expect(localNow.dateStr).toBe('2026-05-16');
+      expect(localNow.timeStr).toBe('01:00');
+      expect(getLocalDateString(boundaryUtc)).toBe('2026-05-16');
+    });
+
+    it('S15: H3 Проверка живого рендера / и /admin в Playwright без CSP-ошибок', async () => {
+      const { browser: b, context, page } = await createBrowser({ width: 1280, height: 850 });
+      const cspViolations: string[] = [];
+
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') {
+          const text = msg.text();
+          if (/Content Security Policy|CSP/i.test(text)) {
+            cspViolations.push(text);
+          }
+        }
+      });
+      page.on('pageerror', (err) => {
+        if (/Content Security Policy|CSP/i.test(err.message)) {
+          cspViolations.push(err.message);
+        }
+      });
+
+      try {
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, adminToken);
+
+        // 1. Главная страница + карта Leaflet
+        await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('.leaflet-container', { state: 'visible', timeout: 10000 });
+
+        // 2. Админка + таблица жалоб
+        await page.goto('http://localhost:3000/admin', { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('body.auth-verified', { timeout: 10000 });
+        await page.getByRole('button', { name: /Жалобы & Проблемы/i }).click();
+        await page.waitForSelector('#adminIssuesTableBody', { state: 'visible', timeout: 10000 });
+
+        expect(cspViolations).toHaveLength(0);
+      } finally {
+        await context.close().catch(() => {});
+        await b.close().catch(() => {});
       }
     });
   });

@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { prisma } from '../config/prisma';
 import { ENV } from '../config/env';
 import { TTLockService } from './ttlockService';
+import { getLocalDayOfWeek, isSchoolDayForMode } from '../utils/dateUtils';
 
 export class CronService {
   public static initGatewayMonitoring() {
@@ -144,112 +145,164 @@ export class CronService {
 
   /**
    * Sends TTLock remote unlock API request for Passage Mode (School Mode)
-   * Handles retry after 30 seconds on failure.
+   * across all school grounds whose school_days schedule includes today (+05:00).
    */
-  public static async executePassageModeUnlock(isRetry = false): Promise<{ success: boolean; data?: any; error?: string }> {
-    const lockId = process.env.TTLOCK_LOCK_ID || ENV.TTLOCK_LOCK_ID;
+  public static async executePassageModeUnlock(
+    isRetry = false,
+    onlyGroundIds?: string[]
+  ): Promise<{ success: boolean; data?: any; error?: string }> {
     const clientId = process.env.TTLOCK_CLIENT_ID || ENV.TTLOCK_CLIENT_ID;
-    const accessToken = process.env.TTLOCK_ACCESS_TOKEN || (await TTLockService.getAccessToken());
+    const todayDow = getLocalDayOfWeek(new Date());
 
-    if (!lockId || !clientId) {
-      return { success: false, error: 'TTLock credentials or lockId missing' };
+    const schoolGrounds = await prisma.ground.findMany({
+      where: {
+        is_school_court: true,
+        ttlock_lock_id: { not: '' },
+        ...(Array.isArray(onlyGroundIds) && onlyGroundIds.length > 0
+          ? { id: { in: onlyGroundIds } }
+          : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        ttlock_lock_id: true,
+        school_days: true,
+      },
+    });
+
+    const eligibleGrounds = schoolGrounds.filter(
+      (g) =>
+        typeof g.ttlock_lock_id === 'string' &&
+        g.ttlock_lock_id.trim().length > 0 &&
+        isSchoolDayForMode(todayDow, g.school_days)
+    );
+
+    if (eligibleGrounds.length === 0) {
+      console.log(`[CRON] 08:01 Passage Mode: no school grounds scheduled for today (dayOfWeek=${todayDow}). Skipping unlock.`);
+      return { success: true, data: { skipped: true, unlockedCount: 0 } };
     }
 
     if (ENV.TTLOCK_MOCK) {
-      console.log(`[CRON] Lock ${lockId} successfully unlocked at 08:01 for passage mode [MOCK]`);
-      return { success: true, data: { errcode: 0, errmsg: 'Mock Success' } };
+      for (const ground of eligibleGrounds) {
+        console.log(`[CRON] Ground "${ground.name}" (lock ${ground.ttlock_lock_id}) unlocked at 08:01 for passage mode [MOCK]`);
+      }
+      return {
+        success: true,
+        data: { errcode: 0, errmsg: 'Mock Success', unlockedCount: eligibleGrounds.length },
+      };
     }
 
+    if (!clientId) {
+      return { success: false, error: 'TTLock clientId missing' };
+    }
+
+    const accessToken = process.env.TTLOCK_ACCESS_TOKEN || (await TTLockService.getAccessToken());
     if (!accessToken) {
       const errMsg = 'Missing TTLock access token';
-      console.error(`[CRON] ${isRetry ? '[RETRY] ' : ''}Error unlocking lock ${lockId} for passage mode: ${errMsg}`);
+      console.error(`[CRON] ${isRetry ? '[RETRY] ' : ''}Error unlocking school locks for passage mode: ${errMsg}`);
       if (!isRetry) {
-        console.log(`[CRON] Scheduling 1 retry attempt in 30 seconds for lock ${lockId}...`);
-        setTimeout(() => CronService.executePassageModeUnlock(true), 30000);
+        const retryIds = eligibleGrounds.map((g) => g.id);
+        setTimeout(() => CronService.executePassageModeUnlock(true, retryIds), 30000);
       }
       return { success: false, error: errMsg };
     }
 
-    const timestamp = Date.now().toString();
-    const params = new URLSearchParams({
-      clientId: clientId,
-      accessToken: accessToken,
-      lockId: lockId,
-      date: timestamp,
-    });
+    const adminUser = await prisma.user
+      .findFirst({ where: { role: { in: ['admin', 'superadmin', 'school'] } }, select: { id: true } })
+      .catch(() => null);
 
     const primaryUrl = 'https://euapi.ttlock.com/v3/lock/unlock';
     const fallbackUrl = (ENV.TTLOCK_API_URL || 'https://api.ttlock.com') + '/v3/lock/unlock';
     const endpointsToTry = Array.from(new Set([primaryUrl, fallbackUrl]));
 
-    let lastResult: any = null;
+    const failedGroundIds: string[] = [];
+    const results: any[] = [];
+    let lastError = '';
 
-    for (const unlockUrl of endpointsToTry) {
-      try {
-        console.log(`[CRON] ${isRetry ? '[RETRY] ' : ''}Sending POST unlock request to ${unlockUrl} (lockId: ${lockId})...`);
-        const response = await fetch(unlockUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-          body: params.toString(),
-        });
+    for (const ground of eligibleGrounds) {
+      const lockId = ground.ttlock_lock_id!.trim();
+      const timestamp = Date.now().toString();
+      const params = new URLSearchParams({
+        clientId,
+        accessToken,
+        lockId,
+        date: timestamp,
+      });
 
-        const data: any = await response.json();
-        lastResult = data;
+      let groundUnlocked = false;
+      let groundLastResult: any = null;
 
-        if (data && data.errcode === 0) {
-          console.log(`[CRON] Lock ${lockId} successfully unlocked at 08:01 for passage mode`);
+      for (const unlockUrl of endpointsToTry) {
+        try {
+          console.log(`[CRON] ${isRetry ? '[RETRY] ' : ''}Sending POST unlock request to ${unlockUrl} for "${ground.name}" (lockId: ${lockId})...`);
+          const response = await fetch(unlockUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+            },
+            body: params.toString(),
+            signal: AbortSignal.timeout(8000),
+          });
 
-          // Audit lockLog entry in DB
-          try {
-            const adminUser = await prisma.user.findFirst({
-              where: { role: { in: ['admin', 'superadmin', 'school'] } },
-            });
-            const ground = await prisma.ground.findFirst({
-              where: { ttlock_lock_id: lockId },
-            });
-            if (adminUser && ground) {
-              await prisma.lockLog.create({
-                data: {
-                  user_id: adminUser.id,
-                  ground_id: ground.id,
-                  method: 'cron_passage_mode',
-                  unlock_type: 'online_cloud',
-                  success: true,
-                  details: `[CRON] Автоматическое открытие замка в 08:01 для Passage Mode (Школьный режим)${isRetry ? ' [повторная попытка]' : ''}`,
-                },
-              });
+          const data: any = await response.json();
+          groundLastResult = data;
+
+          if (data && data.errcode === 0) {
+            console.log(`[CRON] Ground "${ground.name}" (lock ${lockId}) successfully unlocked at 08:01 for passage mode`);
+            groundUnlocked = true;
+            results.push({ groundId: ground.id, lockId, data });
+
+            if (adminUser) {
+              await prisma.lockLog
+                .create({
+                  data: {
+                    user_id: adminUser.id,
+                    ground_id: ground.id,
+                    method: 'cron_passage_mode',
+                    unlock_type: 'online_cloud',
+                    success: true,
+                    details: `[CRON] Автоматическое открытие замка в 08:01 для Passage Mode (Школьный режим)${isRetry ? ' [повторная попытка]' : ''}`,
+                  },
+                })
+                .catch((dbErr: any) => {
+                  console.warn('[CRON] Could not save LockLog to database:', dbErr.message);
+                });
             }
-          } catch (dbErr: any) {
-            console.warn('[CRON] Could not save LockLog to database:', dbErr.message);
+            break;
+          } else {
+            console.warn(`[CRON] Endpoint ${unlockUrl} returned errcode: ${data?.errcode}, errmsg: "${data?.errmsg || data?.description || 'Unknown error'}"`);
           }
-
-          return { success: true, data };
-        } else {
-          console.warn(`[CRON] Endpoint ${unlockUrl} returned errcode: ${data?.errcode}, errmsg: "${data?.errmsg || data?.description || 'Unknown error'}"`);
+        } catch (err: any) {
+          console.error(`[CRON] Network error connecting to ${unlockUrl}:`, err.message);
+          groundLastResult = { error: err.message };
         }
-      } catch (err: any) {
-        console.error(`[CRON] Network error connecting to ${unlockUrl}:`, err.message);
-        lastResult = { error: err.message };
+      }
+
+      if (!groundUnlocked) {
+        failedGroundIds.push(ground.id);
+        lastError =
+          groundLastResult?.errmsg ||
+          groundLastResult?.description ||
+          groundLastResult?.error ||
+          `errcode ${groundLastResult?.errcode}`;
+        console.error(`[CRON] ${isRetry ? '[RETRY] ' : ''}Error unlocking lock ${lockId} for "${ground.name}": ${lastError}`);
       }
     }
 
-    // Failed on endpoints
-    const errMsg = lastResult?.errmsg || lastResult?.description || lastResult?.error || `errcode ${lastResult?.errcode}`;
-    console.error(`[CRON] ${isRetry ? '[RETRY] ' : ''}Error unlocking lock ${lockId} for passage mode: ${errMsg}`);
-
-    if (!isRetry) {
-      console.log(`[CRON] Scheduling 1 retry attempt in 30 seconds for lock ${lockId}...`);
+    if (failedGroundIds.length > 0 && !isRetry) {
+      console.log(`[CRON] Scheduling 1 retry attempt in 30 seconds for ${failedGroundIds.length} failed school lock(s)...`);
       setTimeout(async () => {
-        // Attempt to refresh access token before retry if it was token-related
         try {
           await TTLockService.getAccessToken(true);
         } catch (_) {}
-        await CronService.executePassageModeUnlock(true);
+        await CronService.executePassageModeUnlock(true, failedGroundIds);
       }, 30000);
     }
 
-    return { success: false, error: errMsg, data: lastResult };
+    return {
+      success: failedGroundIds.length === 0,
+      error: failedGroundIds.length > 0 ? lastError : undefined,
+      data: { unlockedCount: results.length, failedCount: failedGroundIds.length, results },
+    };
   }
 }

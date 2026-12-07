@@ -52,7 +52,17 @@ self.addEventListener('notificationclick', function(event) {
   }
 
   const notificationData = event.notification.data || {};
-  const targetUrl = (notificationData && notificationData.url) ? notificationData.url : '/requests?tab=incoming';
+  const rawUrl = (notificationData && notificationData.url) ? notificationData.url : '/requests?tab=incoming';
+
+  let safeTargetUrl = '/';
+  try {
+    const parsedUrl = new URL(rawUrl, self.location.origin);
+    if (parsedUrl.origin === self.location.origin) {
+      safeTargetUrl = parsedUrl.href;
+    }
+  } catch (e) {
+    safeTargetUrl = '/';
+  }
 
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(windowClients) {
@@ -62,14 +72,14 @@ self.addEventListener('notificationclick', function(event) {
         if (client.url.includes(self.location.origin) && 'focus' in client) {
           return client.focus().then(function(focusedClient) {
             if (focusedClient && 'navigate' in focusedClient) {
-              return focusedClient.navigate(targetUrl);
+              return focusedClient.navigate(safeTargetUrl);
             }
           });
         }
       }
-      // Если приложение было полностью закрыто — открываем новую вкладку сразу на странице запросов
+      // Если приложение было полностью закрыто — открываем новую вкладку на безопасном URL
       if (clients.openWindow) {
-        return clients.openWindow(targetUrl);
+        return clients.openWindow(safeTargetUrl);
       }
     })
   );

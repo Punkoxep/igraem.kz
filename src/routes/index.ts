@@ -14,6 +14,7 @@ import { TeamsController } from '../controllers/teamsController';
 import { TournamentsController } from '../controllers/tournamentsController';
 import { MatchesController } from '../controllers/matchesController';
 import { authenticateJwt, optionalAuthenticateJwt, requireAdmin } from '../middlewares/authMiddleware';
+import { authRateLimiter, lockRateLimiter, createContentRateLimiter } from '../middlewares/rateLimitMiddleware';
 import { requireFeature } from '../middlewares/featureMiddleware';
 import { FEATURES, isFeatureEnabled } from '../config/features';
 import { validateIIN } from '../utils/iinValidator';
@@ -32,20 +33,20 @@ router.post('/notifications/toggle-reminders', authenticateJwt, NotificationsCon
 router.post('/notifications/test-push', authenticateJwt, NotificationsController.sendTestPush as any);
 
 // --- Auth & User Registration Routes ---
-router.post('/auth/register', AuthController.register as any);
-router.post('/users/register', AuthController.register as any);
-router.post('/auth/google', AuthController.googleAuth as any);
+router.post('/auth/register', authRateLimiter, AuthController.register as any);
+router.post('/users/register', authRateLimiter, AuthController.register as any);
+router.post('/auth/google', authRateLimiter, AuthController.googleAuth as any);
 router.post('/auth/complete-profile', authenticateJwt, AuthController.completeProfile as any);
-router.post('/auth/login', AuthController.login as any);
-router.post('/auth/forgot-password', AuthController.forgotPassword as any);
-router.post('/auth/reset-password', AuthController.resetPassword as any);
+router.post('/auth/login', authRateLimiter, AuthController.login as any);
+router.post('/auth/forgot-password', authRateLimiter, AuthController.forgotPassword as any);
+router.post('/auth/reset-password', authRateLimiter, AuthController.resetPassword as any);
 router.get('/auth/me', authenticateJwt, AuthController.getMe as any);
 
 // --- User Profile & Email Verification Routes ---
-router.post('/user/send-email-verification', authenticateJwt, AuthController.sendEmailVerification as any);
-router.post('/user/verify-email', authenticateJwt, AuthController.verifyEmail as any);
-router.post('/auth/send-email-verification', authenticateJwt, AuthController.sendEmailVerification as any);
-router.post('/auth/verify-email', authenticateJwt, AuthController.verifyEmail as any);
+router.post('/user/send-email-verification', authRateLimiter, authenticateJwt, AuthController.sendEmailVerification as any);
+router.post('/user/verify-email', authRateLimiter, authenticateJwt, AuthController.verifyEmail as any);
+router.post('/auth/send-email-verification', authRateLimiter, authenticateJwt, AuthController.sendEmailVerification as any);
+router.post('/auth/verify-email', authRateLimiter, authenticateJwt, AuthController.verifyEmail as any);
 router.patch('/user/iin', authenticateJwt, AuthController.updateIin as any);
 router.post('/user/iin', authenticateJwt, AuthController.updateIin as any);
 
@@ -78,8 +79,8 @@ router.get('/bookings/my-active', authenticateJwt, BookingsController.getMyActiv
 router.post('/bookings/:id/cancel', authenticateJwt, BookingsController.cancelBooking as any);
 router.delete('/bookings/:id', authenticateJwt, BookingsController.cancelBooking as any);
 router.post('/bookings/:id/extend', authenticateJwt, BookingsController.extendBooking as any);
-router.post('/bookings/:id/complete', authenticateJwt, BookingsController.completeBooking as any);
-router.post('/bookings/:id/finish', authenticateJwt, BookingsController.completeBooking as any);
+router.post('/bookings/:id/complete', authenticateJwt, lockRateLimiter, BookingsController.completeBooking as any);
+router.post('/bookings/:id/finish', authenticateJwt, lockRateLimiter, BookingsController.completeBooking as any);
 router.post('/bookings/:id/leave', authenticateJwt, BookingsController.leaveBooking as any);
 router.delete('/bookings/:id/leave', authenticateJwt, BookingsController.leaveBooking as any);
 router.delete('/bookings/:id/participants/me', authenticateJwt, BookingsController.leaveBooking as any);
@@ -160,14 +161,14 @@ router.all('/ttlock/callback', (req, res) => {
 // --- Hybrid Door Entry Access Control (TTLock) ---
 router.get('/locks/status', LocksController.getLockStatus as any);
 router.get('/locks/:lockId/status', LocksController.getLockStatus as any);
-router.post('/locks/open', authenticateJwt, LocksController.unlockByAppButton as any);
-router.post('/locks/unlock', authenticateJwt, LocksController.unlockByAppButton as any);
-router.post('/locks/:id/unlock', authenticateJwt, LocksController.unlockByAppButton as any);
-router.post('/bookings/:id/unlock', authenticateJwt, LocksController.unlockByAppButton as any);
-router.post('/ttlock/unlock', authenticateJwt, LocksController.unlockByAppButton as any);
-router.post('/open-door', authenticateJwt, LocksController.unlockByAppButton as any);
-router.post('/locks/unlock-button', authenticateJwt, LocksController.unlockByAppButton as any);
-router.post('/locks/unlock-qr', authenticateJwt, LocksController.unlockByDoorQr as any);
+router.post('/locks/open', authenticateJwt, lockRateLimiter, LocksController.unlockByAppButton as any);
+router.post('/locks/unlock', authenticateJwt, lockRateLimiter, LocksController.unlockByAppButton as any);
+router.post('/locks/:id/unlock', authenticateJwt, lockRateLimiter, LocksController.unlockByAppButton as any);
+router.post('/bookings/:id/unlock', authenticateJwt, lockRateLimiter, LocksController.unlockByAppButton as any);
+router.post('/ttlock/unlock', authenticateJwt, lockRateLimiter, LocksController.unlockByAppButton as any);
+router.post('/open-door', authenticateJwt, lockRateLimiter, LocksController.unlockByAppButton as any);
+router.post('/locks/unlock-button', authenticateJwt, lockRateLimiter, LocksController.unlockByAppButton as any);
+router.post('/locks/unlock-qr', authenticateJwt, lockRateLimiter, LocksController.unlockByDoorQr as any);
 router.get('/locks/active-access', authenticateJwt, LocksController.getActiveAccess as any);
 
 // --- Events & Tournaments Routes (Feature Gated: events_tournaments) ---
@@ -269,8 +270,8 @@ router.get('/matches/:id', optionalAuthenticateJwt, MatchesController.getMatchBy
 router.post('/matches/:id/action', authenticateJwt, MatchesController.handleMatchAction as any);
 
 // --- Issue Reports & User Complaints Routes ---
-router.post('/issues', authenticateJwt, IssuesController.createIssue as any);
-router.post('/reports', authenticateJwt, IssuesController.createIssue as any);
+router.post('/issues', authenticateJwt, createContentRateLimiter, IssuesController.createIssue as any);
+router.post('/reports', authenticateJwt, createContentRateLimiter, IssuesController.createIssue as any);
 router.get('/admin/issues', authenticateJwt, requireAdmin, IssuesController.getAdminIssues as any);
 router.get('/admin/reports', authenticateJwt, requireAdmin, IssuesController.getAdminIssues as any);
 router.patch('/admin/issues/:id', authenticateJwt, requireAdmin, IssuesController.updateAdminIssueStatus as any);
@@ -287,7 +288,7 @@ router.post('/reports/:id/mark-reply-read', authenticateJwt, IssuesController.ma
 router.post('/issues/:id/mark-reply-read', authenticateJwt, IssuesController.markReplyRead as any);
 
 // --- Pickup Games / Matchmaking (Lobbies) Routes ---
-router.post('/lobbies', authenticateJwt, LobbiesController.createLobby as any);
+router.post('/lobbies', authenticateJwt, createContentRateLimiter, LobbiesController.createLobby as any);
 router.get('/lobbies', optionalAuthenticateJwt, LobbiesController.getLobbies as any);
 router.get('/lobbies/my', authenticateJwt, LobbiesController.getMyLobbies as any);
 router.get('/lobbies/:id', optionalAuthenticateJwt, LobbiesController.getLobbyById as any);

@@ -17,6 +17,100 @@ export interface AuthUser {
   roles: string[];    // Array of roles
   full_name: string;
   avatar_url?: string;
+  is_banned?: boolean;
+  is_blocked?: boolean;
+  banned_until?: Date | null;
+}
+
+export class UserBanError extends Error {
+  public readonly statusCode = 403;
+  public readonly code = 'BOOKING_BLOCKED';
+  public readonly reason: string;
+  public readonly blockedUntil: Date;
+
+  constructor(reason: string, blockedUntil: Date, message = 'Бронирование временно недоступно') {
+    super(message);
+    this.name = 'UserBanError';
+    this.reason = reason;
+    this.blockedUntil = blockedUntil;
+  }
+}
+
+export interface ActiveBanCheckResult {
+  isBanned: boolean;
+  reason?: string;
+  blockedUntil?: Date;
+}
+
+/**
+ * Checks whether a user currently has an active global ban or active ban for a specific ground.
+ */
+export async function checkUserActiveBan(
+  userId: string,
+  groundId?: string | null
+): Promise<ActiveBanCheckResult> {
+  const now = new Date();
+  const dbUser = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      is_blocked: true,
+      is_banned: true,
+      banned_until: true,
+      userBans: {
+        where: {
+          is_resolved: false,
+          banned_until: { gt: now },
+        },
+        orderBy: { banned_until: 'desc' },
+      },
+    },
+  });
+
+  if (!dbUser) {
+    return { isBanned: false };
+  }
+
+  const activeBan = dbUser.userBans?.find(
+    (b) => !b.ground_id || (Boolean(groundId) && b.ground_id === groundId)
+  );
+
+  const hasGlobalTimedBan =
+    Boolean(dbUser.is_banned) && (!dbUser.banned_until || new Date(dbUser.banned_until) > now);
+
+  const isBanned = Boolean(dbUser.is_blocked) || hasGlobalTimedBan || Boolean(activeBan);
+  if (!isBanned) {
+    return { isBanned: false };
+  }
+
+  const blockedUntil =
+    activeBan?.banned_until ||
+    dbUser.banned_until ||
+    new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const reason =
+    activeBan?.reason ||
+    'Неявка или опоздание на забронированное время (нарушение правил площадки)';
+
+  return {
+    isBanned: true,
+    reason,
+    blockedUntil: new Date(blockedUntil),
+  };
+}
+
+/**
+ * Throws UserBanError (403) if the user is globally banned or banned for the given ground.
+ */
+export async function assertUserNotBanned(
+  userId: string,
+  groundId?: string | null
+): Promise<void> {
+  const banState = await checkUserActiveBan(userId, groundId);
+  if (banState.isBanned) {
+    throw new UserBanError(
+      banState.reason || 'Доступ к бронированию ограничен',
+      banState.blockedUntil || new Date(Date.now() + 24 * 60 * 60 * 1000)
+    );
+  }
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -130,6 +224,7 @@ export const authenticateJwt = async (req: AuthenticatedRequest, res: Response, 
         avatar_url: true,
         is_banned: true,
         is_blocked: true,
+        banned_until: true,
       },
     });
 
@@ -151,6 +246,9 @@ export const authenticateJwt = async (req: AuthenticatedRequest, res: Response, 
       avatar_url: user.avatar_url || undefined,
       roles,
       role: roles[0] || 'user',
+      is_banned: user.is_banned,
+      is_blocked: user.is_blocked,
+      banned_until: user.banned_until,
     };
     next();
   } catch (error) {
@@ -193,6 +291,7 @@ export const optionalAuthenticateJwt = async (req: AuthenticatedRequest, _res: R
         avatar_url: true,
         is_banned: true,
         is_blocked: true,
+        banned_until: true,
       },
     });
 
@@ -211,6 +310,9 @@ export const optionalAuthenticateJwt = async (req: AuthenticatedRequest, _res: R
         avatar_url: user.avatar_url || undefined,
         roles,
         role: roles[0] || 'user',
+        is_banned: user.is_banned,
+        is_blocked: user.is_blocked,
+        banned_until: user.banned_until,
       };
     }
   } catch {

@@ -8,6 +8,8 @@ import { prisma } from '../config/prisma';
 import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import crypto from 'crypto';
 import { sanitizePublicGround } from '../utils/dtoSanitizer';
+import { validateSafeAssetUrl } from '../utils/sanitize';
+import { getLocalDayBounds, normalizeBookingDate } from '../utils/dateUtils';
 
 /**
  * Генерирует криптографически стойкий 8-символьный инвайт-код для турнира.
@@ -69,10 +71,24 @@ export class EventsController {
         return res.status(404).json({ success: false, message: 'Выбранная площадка не найдена' });
       }
 
-      // Нормализация даты к формату начала суток UTC для корректного поиска в БД
+      const bannerCheck = validateSafeAssetUrl(banner_url, 'URL обложки (banner_url)');
+      if (!bannerCheck.isValid) {
+        return res.status(400).json({ success: false, message: bannerCheck.error });
+      }
+      const logoCheck = validateSafeAssetUrl(logo_url, 'URL логотипа (logo_url)');
+      if (!logoCheck.isValid) {
+        return res.status(400).json({ success: false, message: logoCheck.error });
+      }
+
+      // Нормализация даты к часовому поясу Asia/Almaty (+05:00)
       let parsedDate: Date;
-      if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        parsedDate = new Date(`${date}T00:00:00.000Z`);
+      if (typeof date === 'string') {
+        const normDate = normalizeBookingDate(date);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(normDate)) {
+          parsedDate = new Date(`${normDate}T00:00:00.000+05:00`);
+        } else {
+          parsedDate = new Date(date);
+        }
       } else {
         parsedDate = new Date(date);
       }
@@ -91,8 +107,8 @@ export class EventsController {
           title: title.trim(),
           organization: organization ? organization.trim() : null,
           description: description ? description.trim() : null,
-          banner_url: banner_url || null,
-          logo_url: logo_url || null,
+          banner_url: bannerCheck.sanitized,
+          logo_url: logoCheck.sanitized,
           contact_name: contact_name.trim(),
           contact_phone: contact_phone.trim(),
           date: parsedDate,
@@ -138,8 +154,7 @@ export class EventsController {
 
       let dateFilter: any = {};
       if (date && typeof date === 'string') {
-        const startOfDay = new Date(`${date}T00:00:00.000Z`);
-        const endOfDay = new Date(`${date}T23:59:59.999Z`);
+        const { startOfDay, endOfDay } = getLocalDayBounds(date);
         dateFilter = {
           date: {
             gte: startOfDay,
@@ -207,8 +222,7 @@ export class EventsController {
 
       let dateFilter: any = {};
       if (date && typeof date === 'string') {
-        const startOfDay = new Date(`${date}T00:00:00.000Z`);
-        const endOfDay = new Date(`${date}T23:59:59.999Z`);
+        const { startOfDay, endOfDay } = getLocalDayBounds(date);
         dateFilter = {
           date: {
             gte: startOfDay,

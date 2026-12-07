@@ -12,6 +12,11 @@ import { sendPasswordResetEmail, sendEmailVerificationCode } from '../services/e
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const googleClient = new OAuth2Client(ENV.GOOGLE_CLIENT_ID);
 
+// In-memory Email OTP brute-force protection (max 5 failed attempts per 15 minutes)
+const EMAIL_OTP_MAX_ATTEMPTS = 5;
+const EMAIL_OTP_ATTEMPT_TTL_MS = 15 * 60 * 1000;
+const emailOtpAttempts = new Map<string, { attempts: number; expiresAt: number }>();
+
 export class AuthController {
   /**
    * User Registration with optional IIN, mandatory Email, Phone, Full Name and Password.
@@ -612,10 +617,13 @@ export class AuthController {
         });
       }
 
-      // Generate 6-digit random code
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
+      // Generate cryptographically secure 6-digit code
+      const code = crypto.randomInt(100000, 1000000).toString();
       // Valid for 10 minutes
       const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+      // Reset failed attempt counter when issuing a fresh verification code
+      emailOtpAttempts.delete(req.user.id);
 
       await prisma.user.update({
         where: { id: req.user.id },
@@ -674,13 +682,60 @@ export class AuthController {
         });
       }
 
-      if (user.email_verification_code !== cleanCode || new Date(user.email_verification_expires) <= new Date()) {
+      if (new Date(user.email_verification_expires) <= new Date()) {
+        emailOtpAttempts.delete(user.id);
+        await prisma.user.update({
+          where: { id: user.id },
+          data: {
+            email_verification_code: null,
+            email_verification_expires: null,
+          },
+        });
         return res.status(400).json({
           success: false,
-          message: 'Неверный или истекший код подтверждения',
+          message: 'Срок действия кода подтверждения истек. Запросите код заново.',
         });
       }
 
+      const expectedCode = String(user.email_verification_code);
+      const codeBuf = Buffer.from(cleanCode, 'utf8');
+      const expectedBuf = Buffer.from(expectedCode, 'utf8');
+      const isCodeMatch =
+        codeBuf.length === expectedBuf.length && crypto.timingSafeEqual(codeBuf, expectedBuf);
+
+      if (!isCodeMatch) {
+        const nowMs = Date.now();
+        const existingRecord = emailOtpAttempts.get(user.id);
+        const currentAttempts =
+          existingRecord && existingRecord.expiresAt > nowMs ? existingRecord.attempts + 1 : 1;
+
+        if (currentAttempts >= EMAIL_OTP_MAX_ATTEMPTS) {
+          emailOtpAttempts.delete(user.id);
+          await prisma.user.update({
+            where: { id: user.id },
+            data: {
+              email_verification_code: null,
+              email_verification_expires: null,
+            },
+          });
+          return res.status(429).json({
+            success: false,
+            message: 'Превышено количество неверных попыток ввода кода (5). Код аннулирован, запросите новый.',
+          });
+        }
+
+        emailOtpAttempts.set(user.id, {
+          attempts: currentAttempts,
+          expiresAt: nowMs + EMAIL_OTP_ATTEMPT_TTL_MS,
+        });
+
+        return res.status(400).json({
+          success: false,
+          message: `Неверный код подтверждения. Осталось попыток: ${EMAIL_OTP_MAX_ATTEMPTS - currentAttempts}`,
+        });
+      }
+
+      emailOtpAttempts.delete(user.id);
       const confirmedEmail = user.pending_email;
 
       // Update user with confirmed email and clear temporary verification fields

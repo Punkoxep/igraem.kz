@@ -5,17 +5,128 @@
  */
 
 import { prisma } from '../config/prisma';
+import { assertUserNotBanned } from '../middlewares/authMiddleware';
+import {
+  getLocalNow,
+  getLocalDateString,
+  getLocalTimeString,
+  parseDateInLocalTime,
+  parseTimeToMinutes,
+  checkSchoolHoursConflict,
+} from '../utils/dateUtils';
+import { findOverlappingApprovedEvent } from '../utils/scheduleUtils';
 
 export interface BracketGenerationOptions {
-  tournamentId: string;
-  organizerId: string;
+  tournamentId?: string;
+  organizerId?: string;
+  isAdmin?: boolean;
 }
 
 export class BracketService {
   /**
+   * Finds the next conflict-free non-school slot (Almaty +05:00) on a ground and creates a match Booking.
+   */
+  private static async scheduleFreeMatchBooking(
+    ground: any,
+    candidateStart: Date,
+    matchDurationMinutes: number,
+    organizerId: string
+  ): Promise<{
+    bookingId: string | null;
+    matchStart: Date;
+    matchEnd: Date;
+    nextRunningTime: Date;
+  }> {
+    let cursorStart = new Date(candidateStart);
+
+    for (let attempt = 0; attempt < 64; attempt++) {
+      const candidateEnd = new Date(cursorStart.getTime() + matchDurationMinutes * 60 * 1000);
+      const { dateStr, timeStr: startStr } = getLocalNow(cursorStart);
+      const { dateStr: endDateStr, timeStr: endStr } = getLocalNow(candidateEnd);
+
+      // Avoid crossing midnight in +05:00 or running past 23:00
+      if (endDateStr !== dateStr || parseTimeToMinutes(endStr) > 23 * 60 || parseTimeToMinutes(startStr) < 7 * 60) {
+        const nextDayDate = getLocalDateString(new Date(cursorStart.getTime() + 24 * 60 * 60 * 1000));
+        cursorStart = parseDateInLocalTime(nextDayDate, '08:00');
+        continue;
+      }
+
+      // 1. Respect school hours
+      if (checkSchoolHoursConflict(ground, dateStr, startStr, endStr)) {
+        const schoolEnd = ground.school_hours_end || '17:00';
+        const afterSchool = parseDateInLocalTime(dateStr, schoolEnd);
+        if (afterSchool.getTime() > cursorStart.getTime()) {
+          cursorStart = afterSchool;
+        } else {
+          cursorStart = new Date(cursorStart.getTime() + 60 * 60 * 1000);
+        }
+        continue;
+      }
+
+      // 2. Respect existing active bookings
+      const overlappingBooking = await prisma.booking.findFirst({
+        where: {
+          ground_id: ground.id,
+          booking_date: dateStr,
+          status: { in: ['confirmed', 'active', 'upcoming', 'pending', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'PENDING'] },
+          start_time: { lt: endStr },
+          end_time: { gt: startStr },
+        },
+        orderBy: { end_time: 'desc' },
+      });
+
+      if (overlappingBooking) {
+        const jumpTo = parseDateInLocalTime(dateStr, overlappingBooking.end_time);
+        cursorStart =
+          jumpTo.getTime() > cursorStart.getTime()
+            ? jumpTo
+            : new Date(cursorStart.getTime() + 30 * 60 * 1000);
+        continue;
+      }
+
+      // 3. Respect approved events
+      const overlappingEvent = await findOverlappingApprovedEvent(ground.id, dateStr, startStr, endStr);
+      if (overlappingEvent) {
+        const jumpTo = parseDateInLocalTime(dateStr, overlappingEvent.end_time);
+        cursorStart =
+          jumpTo.getTime() > cursorStart.getTime()
+            ? jumpTo
+            : new Date(cursorStart.getTime() + 30 * 60 * 1000);
+        continue;
+      }
+
+      const newBooking = await prisma.booking.create({
+        data: {
+          ground_id: ground.id,
+          host_user_id: organizerId,
+          booking_date: dateStr,
+          start_time: startStr,
+          end_time: endStr,
+          status: 'confirmed',
+          payment_status: 'paid',
+          total_price: 0,
+        },
+      });
+
+      return {
+        bookingId: newBooking.id,
+        matchStart: cursorStart,
+        matchEnd: candidateEnd,
+        nextRunningTime: new Date(candidateEnd.getTime() + 15 * 60 * 1000),
+      };
+    }
+
+    throw new Error('Не удалось подобрать свободный временной слот на выбранной площадке для сетки турнира');
+  }
+
+  /**
    * Генерация сетки и расписания турнира
    */
-  public static async generateBracket(tournamentId: string, organizerId: string) {
+  public static async generateBracket(
+    tournamentId: string,
+    actorUserId: string,
+    options?: { isAdmin?: boolean }
+  ) {
     const tournament = await prisma.tournament.findUnique({
       where: { id: tournamentId },
       include: {
@@ -47,14 +158,33 @@ export class BracketService {
       throw new Error('Турнир не найден');
     }
 
-    if (tournament.organizerId !== organizerId) {
-      throw new Error('Только организатор турнира может генерировать сетку');
+    if (tournament.organizerId !== actorUserId && !options?.isAdmin) {
+      throw new Error('Только организатор турнира или администратор может генерировать сетку');
     }
 
     const approvedApps = tournament.applications;
     if (approvedApps.length < 2) {
       throw new Error('Для генерации сетки необходимо минимум 2 одобренные команды');
     }
+
+    // Площадки турнира
+    const groundIds: string[] = Array.isArray(tournament.groundIds) ? (tournament.groundIds as string[]) : [];
+    let defaultGroundId: string | null = groundIds.length > 0 ? groundIds[0] : null;
+
+    if (!defaultGroundId && !tournament.customAddress) {
+      const anyGround = await prisma.ground.findFirst({ select: { id: true } });
+      defaultGroundId = anyGround?.id || null;
+    }
+
+    // Проверка активного бана организатора (и актора, если не админ)
+    await assertUserNotBanned(tournament.organizerId, defaultGroundId);
+    if (!options?.isAdmin && actorUserId !== tournament.organizerId) {
+      await assertUserNotBanned(actorUserId, defaultGroundId);
+    }
+
+    const defaultGround = defaultGroundId
+      ? await prisma.ground.findUnique({ where: { id: defaultGroundId } })
+      : null;
 
     // 1. Заморозка составов команд (frozenRosterJson)
     for (const app of approvedApps) {
@@ -89,33 +219,23 @@ export class BracketService {
     }
     await prisma.tournamentMatch.deleteMany({ where: { tournamentId } });
 
-    // Площадки турнира
-    const groundIds: string[] = Array.isArray(tournament.groundIds) ? (tournament.groundIds as string[]) : [];
-    let defaultGroundId: string | null = groundIds.length > 0 ? groundIds[0] : null;
-
-    if (!defaultGroundId && !tournament.customAddress) {
-      const anyGround = await prisma.ground.findFirst({ select: { id: true } });
-      defaultGroundId = anyGround?.id || null;
-    }
-
-    // Время начала матчей
-    let currentMatchTime = new Date(tournament.startDate);
-    if (tournament.startTime && typeof tournament.startTime === 'string') {
-      const [hours, mins] = tournament.startTime.split(':').map(Number);
-      if (!isNaN(hours) && !isNaN(mins)) {
-        currentMatchTime.setHours(hours, mins, 0, 0);
-      }
-    }
+    // Время начала матчей в часовом поясе Asia/Almaty (+05:00)
+    const startDateStr = getLocalDateString(new Date(tournament.startDate));
+    const startTimeStr =
+      tournament.startTime && typeof tournament.startTime === 'string' && /^\d{2}:\d{2}/.test(tournament.startTime.trim())
+        ? tournament.startTime.trim().slice(0, 5)
+        : '10:00';
+    const currentMatchTime = parseDateInLocalTime(startDateStr, startTimeStr);
     const matchDurationMinutes = tournament.matchDurationMinutes || 45;
 
     // 3. Генерация в зависимости от формата
     if (tournament.format === 'ROUND_ROBIN') {
-      await this.generateRoundRobin(tournament, approvedApps, defaultGroundId, currentMatchTime, matchDurationMinutes);
+      await this.generateRoundRobin(tournament, approvedApps, defaultGround, currentMatchTime, matchDurationMinutes);
     } else if (tournament.format === 'DOUBLE_ELIMINATION') {
-      await this.generateDoubleElimination(tournament, approvedApps, defaultGroundId, currentMatchTime, matchDurationMinutes);
+      await this.generateDoubleElimination(tournament, approvedApps, defaultGround, currentMatchTime, matchDurationMinutes);
     } else {
       // SINGLE_ELIMINATION по умолчанию
-      await this.generateSingleElimination(tournament, approvedApps, defaultGroundId, currentMatchTime, matchDurationMinutes);
+      await this.generateSingleElimination(tournament, approvedApps, defaultGround, currentMatchTime, matchDurationMinutes);
     }
 
     // 4. Переводим турнир в статус SEEDED (или IN_PROGRESS)
@@ -146,7 +266,7 @@ export class BracketService {
   private static async generateSingleElimination(
     tournament: any,
     approvedApps: any[],
-    groundId: string | null,
+    ground: any | null,
     startDateTime: Date,
     matchDurationMinutes: number
   ) {
@@ -192,33 +312,22 @@ export class BracketService {
           }
         }
 
-        // Автоматическое создание системной брони под матч первого раунда
+        // Автоматическое создание системной брони только на свободном не-школьном слоте
         let bookingId: string | null = null;
         let matchStart: Date | null = null;
         let matchEnd: Date | null = null;
 
-        if (groundId) {
-          matchStart = new Date(runningMatchTime);
-          matchEnd = new Date(matchStart.getTime() + matchDurationMinutes * 60 * 1000);
-          runningMatchTime = new Date(matchEnd.getTime() + 15 * 60 * 1000); // 15 мин перерыв
-
-          const bookingDateStr = matchStart.toISOString().split('T')[0];
-          const startTimeStr = matchStart.toTimeString().slice(0, 5);
-          const endTimeStr = matchEnd.toTimeString().slice(0, 5);
-
-          const newBooking = await prisma.booking.create({
-            data: {
-              ground_id: groundId,
-              host_user_id: tournament.organizerId,
-              booking_date: bookingDateStr,
-              start_time: startTimeStr,
-              end_time: endTimeStr,
-              status: 'confirmed',
-              payment_status: 'paid',
-              total_price: 0,
-            },
-          });
-          bookingId = newBooking.id;
+        if (ground) {
+          const scheduled = await BracketService.scheduleFreeMatchBooking(
+            ground,
+            runningMatchTime,
+            matchDurationMinutes,
+            tournament.organizerId
+          );
+          bookingId = scheduled.bookingId;
+          matchStart = scheduled.matchStart;
+          matchEnd = scheduled.matchEnd;
+          runningMatchTime = scheduled.nextRunningTime;
         }
 
         const createdMatch = await prisma.tournamentMatch.create({
@@ -229,7 +338,7 @@ export class BracketService {
             matchOrder: m,
             nextMatchId,
             nextMatchSlot,
-            groundId,
+            groundId: ground?.id || null,
             bookingId,
             refereeId: tournament.organizerId,
             startTime: matchStart,
@@ -323,7 +432,7 @@ export class BracketService {
   private static async generateRoundRobin(
     tournament: any,
     approvedApps: any[],
-    groundId: string | null,
+    ground: any | null,
     startDateTime: Date,
     matchDurationMinutes: number
   ) {
@@ -346,24 +455,17 @@ export class BracketService {
       let matchStart: Date | null = null;
       let matchEnd: Date | null = null;
 
-      if (groundId) {
-        matchStart = new Date(runningMatchTime);
-        matchEnd = new Date(matchStart.getTime() + matchDurationMinutes * 60 * 1000);
-        runningMatchTime = new Date(matchEnd.getTime() + 15 * 60 * 1000);
-
-        const newBooking = await prisma.booking.create({
-          data: {
-            ground_id: groundId,
-            host_user_id: tournament.organizerId,
-            booking_date: matchStart.toISOString().split('T')[0],
-            start_time: matchStart.toTimeString().slice(0, 5),
-            end_time: matchEnd.toTimeString().slice(0, 5),
-            status: 'confirmed',
-            payment_status: 'paid',
-            total_price: 0,
-          },
-        });
-        bookingId = newBooking.id;
+      if (ground) {
+        const scheduled = await BracketService.scheduleFreeMatchBooking(
+          ground,
+          runningMatchTime,
+          matchDurationMinutes,
+          tournament.organizerId
+        );
+        bookingId = scheduled.bookingId;
+        matchStart = scheduled.matchStart;
+        matchEnd = scheduled.matchEnd;
+        runningMatchTime = scheduled.nextRunningTime;
       }
 
       await prisma.tournamentMatch.create({
@@ -374,7 +476,7 @@ export class BracketService {
           matchOrder: matchOrder++,
           teamAId,
           teamBId,
-          groundId,
+          groundId: ground?.id || null,
           bookingId,
           refereeId: tournament.organizerId,
           startTime: matchStart,
@@ -397,7 +499,7 @@ export class BracketService {
   private static async generateDoubleElimination(
     tournament: any,
     approvedApps: any[],
-    groundId: string | null,
+    ground: any | null,
     startDateTime: Date,
     matchDurationMinutes: number
   ) {
@@ -405,7 +507,7 @@ export class BracketService {
     // 1. Верхняя сетка (Winners)
     // 2. Нижняя сетка (Losers)
     // 3. Суперфинал (Grand Final)
-    await this.generateSingleElimination(tournament, approvedApps, groundId, startDateTime, matchDurationMinutes);
+    await this.generateSingleElimination(tournament, approvedApps, ground, startDateTime, matchDurationMinutes);
   }
 
   /**

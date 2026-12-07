@@ -14,6 +14,108 @@ try {
   console.warn('[NotificationService] VAPID initialization warning:', e.message);
 }
 
+const ALLOWED_PUSH_EXACT_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+]);
+
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  'push.services.mozilla.com',
+  'push.apple.com',
+  'notify.windows.com',
+  'push.samsungosp.com',
+];
+
+function isIpLiteralOrLocalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  // IPv4 literal
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    return true;
+  }
+  // IPv6 literal
+  if (host.includes(':')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Validates a Web Push subscription endpoint against an explicit allowlist of official push providers
+ * to prevent Blind SSRF into localhost, private networks, or arbitrary external hosts.
+ */
+export function validatePushEndpoint(endpoint: unknown): {
+  isValid: boolean;
+  error?: string;
+  normalizedUrl?: string;
+} {
+  if (typeof endpoint !== 'string' || !endpoint.trim()) {
+    return { isValid: false, error: 'Отсутствует endpoint подписки Web Push' };
+  }
+
+  const trimmed = endpoint.trim();
+  if (trimmed.length > 2048 || /\s/.test(trimmed)) {
+    return { isValid: false, error: 'Некорректная длина или формат endpoint Web Push' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { isValid: false, error: 'Некорректный URL endpoint Web Push' };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return {
+      isValid: false,
+      error: 'Разрешен только протокол HTTPS для endpoint Web Push',
+    };
+  }
+
+  if (parsed.username || parsed.password) {
+    return {
+      isValid: false,
+      error: 'Учетные данные в URL endpoint Web Push запрещены',
+    };
+  }
+
+  if (parsed.port && parsed.port !== '443') {
+    return {
+      isValid: false,
+      error: 'Недопустимый порт в URL endpoint Web Push',
+    };
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  if (isIpLiteralOrLocalHost(host)) {
+    return {
+      isValid: false,
+      error: 'Локальные адреса и IP-адреса запрещены для Web Push endpoint',
+    };
+  }
+
+  const isAllowed =
+    ALLOWED_PUSH_EXACT_HOSTS.has(host) ||
+    ALLOWED_PUSH_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+
+  if (!isAllowed) {
+    return {
+      isValid: false,
+      error: 'Недопустимый домен Web Push endpoint: разрешены только официальные push-сервисы браузеров',
+    };
+  }
+
+  return { isValid: true, normalizedUrl: parsed.toString() };
+}
+
 export class NotificationService {
   /**
    * Return the public VAPID key so frontend can subscribe
@@ -45,26 +147,50 @@ export class NotificationService {
       auth = subscription.keys?.auth || subscription.auth || '';
     }
 
-    // Save/upsert to PushSubscription table
-    if (endpoint && p256dh && auth) {
-      try {
-        await (prisma as any).pushSubscription.upsert({
-          where: { endpoint },
-          create: {
-            user_id: userId,
-            endpoint,
-            p256dh,
-            auth,
-          },
-          update: {
-            user_id: userId,
-            p256dh,
-            auth,
-          },
-        });
-      } catch (e: any) {
-        console.warn('[NotificationService.saveSubscription] Error upserting to push_subscriptions table:', e.message);
+    // Validate Web Push endpoint against SSRF allowlist BEFORE any DB write
+    const endpointCheck = validatePushEndpoint(endpoint);
+    if (!endpointCheck.isValid) {
+      const err: any = new Error(endpointCheck.error || 'Недопустимый Web Push endpoint');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const safeEndpoint = endpointCheck.normalizedUrl!;
+
+    // Prevent blindly hijacking another user's existing push subscription endpoint
+    const existingSub = await (prisma as any).pushSubscription.findUnique({
+      where: { endpoint: safeEndpoint },
+    });
+
+    if (existingSub && existingSub.user_id !== userId) {
+      const hasMatchingCryptoKeys =
+        Boolean(p256dh && auth) &&
+        existingSub.p256dh === p256dh &&
+        existingSub.auth === auth;
+
+      if (!hasMatchingCryptoKeys) {
+        const err: any = new Error('Этот Web Push endpoint уже привязан к другому пользователю');
+        err.statusCode = 403;
+        throw err;
       }
+    }
+
+    // Save/upsert to PushSubscription table
+    if (safeEndpoint && p256dh && auth) {
+      await (prisma as any).pushSubscription.upsert({
+        where: { endpoint: safeEndpoint },
+        create: {
+          user_id: userId,
+          endpoint: safeEndpoint,
+          p256dh,
+          auth,
+        },
+        update: {
+          user_id: userId,
+          p256dh,
+          auth,
+        },
+      });
     }
 
     const updatedUser = await prisma.user.update({
@@ -121,21 +247,33 @@ export class NotificationService {
       [key: string]: any;
     }
   ) {
-    // QA / Test Safety Fuse: Never send real Web Push to devices during test runs
-    if (
-      process.env.NODE_ENV === 'test' ||
-      process.env.DISABLE_REAL_PUSH === 'true' ||
-      (global as any).__DISABLE_REAL_PUSH__
-    ) {
-      console.log(`[NotificationService] QA Test Safety Fuse engaged. Real Web Push skipped (${payload?.title || 'Notification'}).`);
-      return { success: true, statusCode: 200, skippedInTest: true };
-    }
-
     let subscription: any = null;
     try {
       subscription = typeof subscriptionRaw === 'string' ? JSON.parse(subscriptionRaw) : subscriptionRaw;
       if (!subscription || !subscription.endpoint) {
-        return { success: false, isExpired: true, error: 'Некорректный объект PushSubscription' };
+        return { success: false, statusCode: 400, isExpired: true, error: 'Некорректный объект PushSubscription' };
+      }
+
+      // SSRF protection: always validate Web Push endpoint before dispatching network call
+      const endpointCheck = validatePushEndpoint(subscription.endpoint);
+      if (!endpointCheck.isValid) {
+        console.warn('[PushNotification] Blocked unsafe Web Push endpoint:', subscription.endpoint);
+        return {
+          success: false,
+          statusCode: 400,
+          isExpired: false,
+          error: endpointCheck.error || 'Недопустимый endpoint Web Push',
+        };
+      }
+
+      // QA / Test Safety Fuse: Never send real Web Push to devices during test runs
+      if (
+        process.env.NODE_ENV === 'test' ||
+        process.env.DISABLE_REAL_PUSH === 'true' ||
+        (global as any).__DISABLE_REAL_PUSH__
+      ) {
+        console.log(`[NotificationService] QA Test Safety Fuse engaged. Real Web Push skipped (${payload?.title || 'Notification'}).`);
+        return { success: true, statusCode: 200, skippedInTest: true };
       }
 
       const stringifiedPayload = JSON.stringify({
@@ -449,15 +587,26 @@ export class NotificationService {
 
     let anySuccess = false;
     let anyExpired = false;
+    let hasInvalidEndpoint = false;
     let lastError = '';
 
     for (const sub of subs) {
+      const endpointCheck = validatePushEndpoint(sub?.endpoint);
+      if (!endpointCheck.isValid) {
+        hasInvalidEndpoint = true;
+        lastError = endpointCheck.error || 'Недопустимый endpoint Web Push';
+        continue;
+      }
+
       const res = await this.sendPush(sub, payload);
       if (res.success) {
         anySuccess = true;
       }
       if (res.isExpired) {
         anyExpired = true;
+      }
+      if (res.statusCode === 400 && !res.isExpired) {
+        hasInvalidEndpoint = true;
       }
       if (res.error) {
         lastError = res.error;
@@ -466,6 +615,15 @@ export class NotificationService {
 
     if (anySuccess) {
       return { success: true, message: 'Push успешно отправлен' };
+    }
+
+    if (hasInvalidEndpoint) {
+      return {
+        success: false,
+        statusCode: 400,
+        isExpired: false,
+        error: lastError || 'Недопустимый endpoint Web Push',
+      };
     }
 
     return {

@@ -94,9 +94,20 @@ export class TournamentsController {
         return res.status(400).json({ success: false, message: 'Некорректная дата проведения' });
       }
 
-      const rulesContent = (rulesText && typeof rulesText === 'string' && rulesText.trim().length > 10)
-        ? rulesText.trim()
-        : getDefaultRulesForSport(normalizedSport);
+      let rulesContent = getDefaultRulesForSport(normalizedSport);
+      if (rulesText !== undefined && rulesText !== null && String(rulesText).trim().length > 0) {
+        const rulesValidation = sanitizeAndValidateInput(rulesText, {
+          fieldName: 'Регламент турнира',
+          required: false,
+          maxLength: 5000,
+        });
+        if (!rulesValidation.isValid) {
+          return res.status(400).json({ success: false, message: rulesValidation.error });
+        }
+        if (rulesValidation.sanitized.length > 10) {
+          rulesContent = rulesValidation.sanitized;
+        }
+      }
 
       const parsedGroundIds = Array.isArray(groundIds)
         ? groundIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
@@ -806,7 +817,9 @@ export class TournamentsController {
 
       const { id: tournamentId } = req.params;
 
-      const result = await BracketService.generateBracket(tournamentId, userId);
+      const result = await BracketService.generateBracket(tournamentId, userId, {
+        isAdmin: isAdmin(req.user),
+      });
 
       return res.json({
         success: true,
@@ -815,7 +828,8 @@ export class TournamentsController {
       });
     } catch (err: any) {
       console.error('[TournamentsController.generateBracket] Error:', err);
-      return res.status(400).json({ success: false, message: err.message || 'Ошибка генерации сетки' });
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+      return res.status(status).json({ success: false, message: err.message || 'Ошибка генерации сетки' });
     }
   }
 
@@ -927,9 +941,19 @@ export class TournamentsController {
       }
 
       if (rulesText !== undefined) {
-        updateData.rulesText = typeof rulesText === 'string' && rulesText.trim().length > 0
-          ? rulesText.trim()
-          : tournament.rulesText;
+        if (typeof rulesText === 'string' && rulesText.trim().length > 0) {
+          const rulesValidation = sanitizeAndValidateInput(rulesText, {
+            fieldName: 'Регламент турнира',
+            required: false,
+            maxLength: 5000,
+          });
+          if (!rulesValidation.isValid) {
+            return res.status(400).json({ success: false, message: rulesValidation.error });
+          }
+          updateData.rulesText = rulesValidation.sanitized;
+        } else {
+          updateData.rulesText = tournament.rulesText;
+        }
       }
 
       if (startDate !== undefined) {

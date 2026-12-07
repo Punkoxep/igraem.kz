@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../config/prisma';
 import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { NotificationService } from '../services/notificationService';
+import { sanitizeAndValidateInput } from '../utils/sanitize';
 
 export class IssuesController {
   /**
@@ -18,12 +19,19 @@ export class IssuesController {
       const targetGroundId = ground_id || groundId;
       const targetBookingId = booking_id || bookingId || null;
 
-      if (!message || typeof message !== 'string' || message.trim().length < 5) {
+      const messageValidation = sanitizeAndValidateInput(message, {
+        fieldName: 'Текст проблемы',
+        required: true,
+        minLength: 5,
+        maxLength: 2000,
+      });
+      if (!messageValidation.isValid) {
         return res.status(400).json({
           success: false,
-          message: 'Текст проблемы должен содержать минимум 5 символов',
+          message: messageValidation.error || 'Текст проблемы должен содержать минимум 5 символов',
         });
       }
+      const cleanMessage = messageValidation.sanitized;
 
       // Resilient ground lookup
       let ground = null;
@@ -102,7 +110,7 @@ export class IssuesController {
           user_id: req.user.id,
           ground_id: ground.id,
           booking_id: targetBookingId || null,
-          message: message.trim(),
+          message: cleanMessage,
           status: 'NEW',
         },
         include: {

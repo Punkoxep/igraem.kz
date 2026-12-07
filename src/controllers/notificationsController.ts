@@ -1,7 +1,8 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
-import { NotificationService } from '../services/notificationService';
+import { NotificationService, validatePushEndpoint } from '../services/notificationService';
 import { prisma } from '../config/prisma';
+import { getPublicErrorMessage } from '../utils/errorHandler';
 
 export class NotificationsController {
   /**
@@ -59,6 +60,14 @@ export class NotificationsController {
 
       const subscriptionObj = rawSub.endpoint ? rawSub : (req.body.endpoint ? req.body : rawSub);
 
+      const endpointCheck = validatePushEndpoint(subscriptionObj?.endpoint);
+      if (!endpointCheck.isValid) {
+        return res.status(400).json({
+          success: false,
+          message: endpointCheck.error || 'Недопустимый endpoint Web Push',
+        });
+      }
+
       const updatedUser = await NotificationService.saveSubscription(req.user.id, subscriptionObj, targetNotify);
 
       return res.json({
@@ -67,7 +76,14 @@ export class NotificationsController {
         data: updatedUser,
       });
     } catch (error: any) {
-      return res.status(500).json({ success: false, message: error.message });
+      const status = typeof error?.statusCode === 'number' ? error.statusCode : 500;
+      if (status >= 500) {
+        console.error('[NotificationsController.subscribe]', error);
+      }
+      return res.status(status).json({
+        success: false,
+        message: status >= 500 ? getPublicErrorMessage(error) : error.message,
+      });
     }
   }
 
@@ -151,6 +167,14 @@ export class NotificationsController {
       const result = await NotificationService.sendTestPush(req.user.id);
 
       if (!result.success) {
+        if ((result as any).statusCode === 400 && !result.isExpired) {
+          return res.status(400).json({
+            success: false,
+            isExpired: false,
+            message: result.error || 'Недопустимый endpoint Web Push',
+            data: result,
+          });
+        }
         return res.json({
           success: false,
           isExpired: result.isExpired ?? false,

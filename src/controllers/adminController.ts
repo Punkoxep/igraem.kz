@@ -907,63 +907,118 @@ export class AdminController {
    */
   public static async getUsersList(req: Request, res: Response) {
     try {
-      const { filter, search, page, limit } = req.query;
-      const andConditions: any[] = [];
+      const { filter, search } = req.query;
+      const andConditions: Prisma.UserWhereInput[] = [];
+      const now = new Date();
+      const activeBlockedWhere: Prisma.UserWhereInput = {
+        OR: [
+          { is_blocked: true },
+          {
+            AND: [
+              { is_banned: true },
+              { OR: [{ banned_until: null }, { banned_until: { gt: now } }] },
+            ],
+          },
+        ],
+      };
 
-      // Search across name, IIN, phone, and email
+      // Search across name, IIN, phone (with formatted phone normalization), and email
       if (search && typeof search === 'string' && search.trim()) {
         const query = search.trim();
-        andConditions.push({
-          OR: [
-            { full_name: { contains: query, mode: 'insensitive' } },
-            { iin: { contains: query } },
-            { phone_number: { contains: query } },
-            { email: { contains: query, mode: 'insensitive' } },
-          ],
-        });
+        const searchOr: Prisma.UserWhereInput[] = [
+          { full_name: { contains: query, mode: 'insensitive' } },
+          { iin: { contains: query } },
+          { phone_number: { contains: query } },
+          { email: { contains: query, mode: 'insensitive' } },
+        ];
+
+        const digitsOnly = query.replace(/\D/g, '');
+        if (digitsOnly.length >= 3) {
+          const phoneCandidates = new Set<string>([digitsOnly]);
+          if (digitsOnly.length === 10) {
+            phoneCandidates.add(`+7${digitsOnly}`);
+            phoneCandidates.add(`7${digitsOnly}`);
+            phoneCandidates.add(`8${digitsOnly}`);
+          } else if (digitsOnly.length === 11 && (digitsOnly.startsWith('7') || digitsOnly.startsWith('8'))) {
+            const last10 = digitsOnly.slice(1);
+            phoneCandidates.add(last10);
+            phoneCandidates.add(`+7${last10}`);
+            phoneCandidates.add(`7${last10}`);
+            phoneCandidates.add(`8${last10}`);
+          } else if (digitsOnly.length > 10) {
+            const last10 = digitsOnly.slice(-10);
+            phoneCandidates.add(last10);
+            phoneCandidates.add(`+7${last10}`);
+          }
+          if (digitsOnly.length >= 4 && (digitsOnly.startsWith('7') || digitsOnly.startsWith('8'))) {
+            const withoutPrefix = digitsOnly.slice(1);
+            if (withoutPrefix.length >= 3) {
+              phoneCandidates.add(withoutPrefix);
+              phoneCandidates.add(`+7${withoutPrefix}`);
+            }
+          }
+
+          for (const candidate of phoneCandidates) {
+            if (candidate !== query) {
+              searchOr.push({ phone_number: { contains: candidate } });
+            }
+          }
+          if (digitsOnly !== query) {
+            searchOr.push({ iin: { contains: digitsOnly } });
+          }
+        }
+
+        andConditions.push({ OR: searchOr });
       }
 
       // Filter modes combined via AND so search + filter narrow rather than broaden
-      const now = new Date();
       if (filter === 'new') {
         const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
         andConditions.push({ created_at: { gte: twentyFourHoursAgo } });
       } else if (filter === 'blocked') {
-        andConditions.push({
-          OR: [
-            { is_blocked: true },
-            { is_banned: true },
-          ],
-        });
+        andConditions.push(activeBlockedWhere);
       }
 
-      const whereClause: any = andConditions.length > 0 ? { AND: andConditions } : {};
+      const whereClause: Prisma.UserWhereInput = andConditions.length > 0 ? { AND: andConditions } : {};
 
-      const pageNum = Math.max(1, parseInt(page as string) || 1);
-      const limitNum = Math.min(100, Math.max(1, parseInt(limit as string) || 50));
-      const skip = (pageNum - 1) * limitNum;
+      const { page: pageNum, limit: limitNum, skip, take } = parsePagination(req.query as Record<string, any>, 50, 100);
 
-      const total = await prisma.user.count({ where: whereClause });
+      const [total, users, summaryTotal, summaryBlocked, summarySchool] = await Promise.all([
+        prisma.user.count({ where: whereClause }),
+        prisma.user.findMany({
+          where: whereClause,
+          select: {
+            id: true,
+            full_name: true,
+            phone_number: true,
+            iin: true,
+            email: true,
+            role: true,
+            roles: true,
+            is_blocked: true,
+            is_banned: true,
+            banned_until: true,
+            created_at: true,
+          },
+          orderBy: { created_at: 'desc' },
+          skip,
+          take,
+        }),
+        prisma.user.count(),
+        prisma.user.count({ where: activeBlockedWhere }),
+        prisma.user.count({
+          where: {
+            OR: [
+              { role: { equals: 'school', mode: 'insensitive' } },
+              { role: { equals: 'teacher', mode: 'insensitive' } },
+              { roles: { hasSome: ['school', 'SCHOOL', 'School', 'teacher', 'TEACHER', 'Teacher'] } },
+            ],
+          },
+        }),
+      ]);
 
-      const users = await prisma.user.findMany({
-        where: whereClause,
-        select: {
-          id: true,
-          full_name: true,
-          phone_number: true,
-          iin: true,
-          email: true,
-          role: true,
-          roles: true,
-          is_blocked: true,
-          is_banned: true,
-          banned_until: true,
-          created_at: true,
-        },
-        orderBy: { created_at: 'desc' },
-        skip,
-        take: limitNum,
-      });
+      const summaryActive = Math.max(0, summaryTotal - summaryBlocked);
+      const totalPages = Math.max(1, Math.ceil(total / limitNum));
 
       const formattedUsers = users.map((u) => {
         const isCurrentlyBlocked = Boolean(
@@ -1012,6 +1067,13 @@ export class AdminController {
         total,
         page: pageNum,
         limit: limitNum,
+        totalPages,
+        summary: {
+          total: summaryTotal,
+          active: summaryActive,
+          school: summarySchool,
+          blocked: summaryBlocked,
+        },
         data: formattedUsers,
       });
     } catch (error: any) {

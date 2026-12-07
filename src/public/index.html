@@ -639,7 +639,7 @@
           </div>
           <div class="form-group">
             <label>Пароль</label>
-            <input type="password" id="regPassword" placeholder="Введите пароль">
+            <input type="password" id="regPassword" autocomplete="new-password" placeholder="Введите пароль">
           </div>
           <button class="btn" onclick="submitRegistration()">Зарегистрировать с автозаполнением Пола/Даты рождения</button>
         </div>
@@ -968,10 +968,23 @@
           <!-- Top Filter & Search Bar -->
           <div style="display: flex; gap: 12px; align-items: center; margin-bottom: 20px; flex-wrap: wrap;">
             <div style="flex: 1; min-width: 240px;">
-              <input type="text" id="usersSearchInput" placeholder="🔍 Поиск по ФИО, последним цифрам ИИН или телефона..." oninput="debounceLoadUsers()" style="padding: 10px 14px; font-size: 13px; width: 100%;">
+              <input
+                type="search"
+                id="directoryFilterField"
+                name="directory_filter_q"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
+                placeholder="🔍 Поиск по ФИО, ИИН или телефону..."
+                style="padding: 10px 14px; font-size: 13px; width: 100%;"
+              >
             </div>
             <div>
-              <select id="usersFilterSelect" onchange="loadAdminUsers(false)" style="padding: 10px 14px; font-size: 13px;">
+              <select id="usersFilterSelect" style="padding: 10px 14px; font-size: 13px;">
                 <option value="all">👥 Все пользователи</option>
                 <option value="new">🆕 Новые пользователи (24 часа)</option>
                 <option value="blocked">🚫 Заблокированные</option>
@@ -995,6 +1008,14 @@
                 <tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted);">Загрузка пользователей...</td></tr>
               </tbody>
             </table>
+          </div>
+          <div id="usersPaginationBar" style="display: none; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; color: var(--text-muted);">
+            <div id="usersPaginationInfo"></div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <button type="button" id="usersPrevPageBtn" data-page-action="prev" class="btn btn-secondary" style="width: auto; padding: 6px 12px; font-size: 12px;">← Назад</button>
+              <span id="usersPageIndicator" style="color: #fff; font-weight: 700; padding: 0 6px;">Страница 1 из 1</span>
+              <button type="button" id="usersNextPageBtn" data-page-action="next" class="btn btn-secondary" style="width: auto; padding: 6px 12px; font-size: 12px;">Вперёд →</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1315,13 +1336,16 @@
 
       document.getElementById('bookDate').value = new Date().toISOString().split('T')[0];
       initAdminDelegatedHandlers();
+      clearAutofilledUsersSearchIfUntouched();
+      setTimeout(clearAutofilledUsersSearchIfUntouched, 150);
+      setTimeout(clearAutofilledUsersSearchIfUntouched, 500);
       await loadAllUsersFromDb();
       await loadGrounds();
       await loadGateways();
       await loadOccupiedSlots();
       await loadHostRequests();
       await loadAdminIssues();
-      await loadAdminUsers();
+      await loadAdminUsers(false, { ignoreSearchIfUntouched: true });
       if (isCurrentUserTesterAdmin()) {
         await loadAdminEvents();
       }
@@ -1412,7 +1436,10 @@
       const targetElem = document.getElementById(tabId);
       if (targetElem) targetElem.classList.add('active');
       if (tabId === 'tab-admin') loadAdminData();
-      if (tabId === 'tab-users') loadAdminUsers(true);
+      if (tabId === 'tab-users') {
+        clearAutofilledUsersSearchIfUntouched();
+        loadAdminUsers(true);
+      }
       if (tabId === 'tab-events') loadAdminEvents(true);
       if (tabId === 'tab-akimat') loadAkimatDashboard();
       if (tabId === 'tab-issues') loadAdminIssues();
@@ -1425,12 +1452,44 @@
 
     // --- Users Management Tab Logic (👥 Пользователи) ---
     let userSearchTimeout = null;
+    let usersSearchTouchedByUser = false;
+    let currentUsersPage = 1;
+    let totalUsersPages = 1;
+    const USERS_PAGE_LIMIT = 50;
+    let usersRequestSeq = 0;
+
+    function clearAutofilledUsersSearchIfUntouched() {
+      const input = document.getElementById('directoryFilterField');
+      if (input && !usersSearchTouchedByUser && document.activeElement !== input && input.value) {
+        input.value = '';
+      }
+    }
+
     function debounceLoadUsers() {
       clearTimeout(userSearchTimeout);
       userSearchTimeout = setTimeout(() => loadAdminUsers(false), 300);
     }
 
-    let isLoadingUsers = false;
+    function updateUsersPaginationUi(filteredTotal, limit, page, totalPages, rowsCount) {
+      const bar = document.getElementById('usersPaginationBar');
+      const info = document.getElementById('usersPaginationInfo');
+      const indicator = document.getElementById('usersPageIndicator');
+      const prevBtn = document.getElementById('usersPrevPageBtn');
+      const nextBtn = document.getElementById('usersNextPageBtn');
+      totalUsersPages = Math.max(1, Number(totalPages) || 1);
+      if (!bar) return;
+
+      const shouldShow = filteredTotal > limit || page > 1;
+      bar.style.display = shouldShow ? 'flex' : 'none';
+      if (!shouldShow) return;
+
+      const start = rowsCount > 0 ? (page - 1) * limit + 1 : 0;
+      const end = rowsCount > 0 ? start + rowsCount - 1 : 0;
+      if (info) info.textContent = `Показано ${start}–${end} из ${filteredTotal}`;
+      if (indicator) indicator.textContent = `Страница ${page} из ${totalUsersPages}`;
+      if (prevBtn) prevBtn.disabled = page <= 1;
+      if (nextBtn) nextBtn.disabled = page >= totalUsersPages;
+    }
 
     function maskIIN(iin) {
       if (!iin) return '—';
@@ -1493,6 +1552,48 @@
     function initAdminDelegatedHandlers() {
       if (adminDelegatedInitialized) return;
       adminDelegatedInitialized = true;
+
+      const dirSearchInput = document.getElementById('directoryFilterField');
+      if (dirSearchInput) {
+        dirSearchInput.value = '';
+        dirSearchInput.addEventListener('input', () => {
+          if (document.activeElement === dirSearchInput) {
+            usersSearchTouchedByUser = true;
+            currentUsersPage = 1;
+            debounceLoadUsers();
+          } else if (!usersSearchTouchedByUser) {
+            dirSearchInput.value = '';
+          }
+        });
+        dirSearchInput.addEventListener('search', () => {
+          usersSearchTouchedByUser = true;
+          currentUsersPage = 1;
+          loadAdminUsers(false);
+        });
+      }
+
+      const usersFilterSel = document.getElementById('usersFilterSelect');
+      if (usersFilterSel) {
+        usersFilterSel.addEventListener('change', () => {
+          currentUsersPage = 1;
+          loadAdminUsers(false);
+        });
+      }
+
+      const usersPaginationBar = document.getElementById('usersPaginationBar');
+      if (usersPaginationBar) {
+        usersPaginationBar.addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-page-action]');
+          if (!btn || btn.disabled) return;
+          if (btn.dataset.pageAction === 'prev' && currentUsersPage > 1) {
+            currentUsersPage -= 1;
+            loadAdminUsers(true);
+          } else if (btn.dataset.pageAction === 'next' && currentUsersPage < totalUsersPages) {
+            currentUsersPage += 1;
+            loadAdminUsers(true);
+          }
+        });
+      }
 
       const usersMgmtTbody = document.getElementById('adminUsersManagementTableBody');
       if (usersMgmtTbody) {
@@ -1694,9 +1795,9 @@
       }
     }
 
-    async function loadAdminUsers(showLoadingIndicator = false) {
-      if (isLoadingUsers) return;
-      isLoadingUsers = true;
+    async function loadAdminUsers(showLoadingIndicator = false, options = {}) {
+      const reqSeq = ++usersRequestSeq;
+      clearAutofilledUsersSearchIfUntouched();
 
       const tbody = document.getElementById('adminUsersManagementTableBody');
       if (showLoadingIndicator && tbody) {
@@ -1705,9 +1806,12 @@
 
       try {
         const filter = document.getElementById('usersFilterSelect')?.value || 'all';
-        const search = document.getElementById('usersSearchInput')?.value || '';
+        const rawSearch = document.getElementById('directoryFilterField')?.value || '';
+        const search = (!usersSearchTouchedByUser && options.ignoreSearchIfUntouched) ? '' : rawSearch;
 
         const params = new URLSearchParams();
+        params.append('page', String(currentUsersPage));
+        params.append('limit', String(USERS_PAGE_LIMIT));
         if (filter !== 'all') params.append('filter', filter);
         if (search.trim()) params.append('search', search.trim());
 
@@ -1715,21 +1819,36 @@
         const res = await adminFetch(`${API_BASE}/admin/users${query}`);
         const result = await res.json();
 
+        if (reqSeq !== usersRequestSeq) return;
+
         if (result && result.success && Array.isArray(result.data)) {
           const users = result.data;
+          const summary = result.summary || null;
+          const filteredTotal = Number(result.total ?? users.length);
+          const effectiveLimit = Number(result.limit ?? USERS_PAGE_LIMIT);
+          const respPage = Number(result.page ?? currentUsersPage);
+          const respTotalPages = Number(result.totalPages ?? Math.max(1, Math.ceil(filteredTotal / effectiveLimit)));
 
-          // Update KPI counters
-          let totalCount = result.total || users.length;
-          let activeCount = users.filter(u => u.status === 'ACTIVE').length;
-          let schoolCount = users.filter(u => (u.roles || [u.role]).some(r => String(r).toUpperCase() === 'SCHOOL')).length;
-          let blockedCount = users.filter(u => u.status === 'BLOCKED').length;
+          // Update KPI counters from full-database summary (independent of page/search/filter)
+          const totalCount = summary ? summary.total : filteredTotal;
+          const activeCount = summary ? summary.active : users.filter(u => u.status === 'ACTIVE').length;
+          const schoolCount = summary ? summary.school : users.filter(u => (u.roles || [u.role]).some(r => String(r).toUpperCase() === 'SCHOOL')).length;
+          const blockedCount = summary ? summary.blocked : users.filter(u => u.status === 'BLOCKED').length;
 
           if (document.getElementById('usersTotalKpi')) document.getElementById('usersTotalKpi').innerText = totalCount;
           if (document.getElementById('usersActiveKpi')) document.getElementById('usersActiveKpi').innerText = activeCount;
           if (document.getElementById('usersSchoolKpi')) document.getElementById('usersSchoolKpi').innerText = schoolCount;
           if (document.getElementById('usersBlockedKpi')) document.getElementById('usersBlockedKpi').innerText = blockedCount;
 
+          if (users.length === 0 && filteredTotal > 0 && currentUsersPage > respTotalPages) {
+            currentUsersPage = respTotalPages;
+            return loadAdminUsers(false, options);
+          }
+
+          updateUsersPaginationUi(filteredTotal, effectiveLimit, respPage, respTotalPages, users.length);
+
           if (!users.length) {
+            adminUsersMap.clear();
             tbody.innerHTML = `<tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted);">Пользователи не найдены</td></tr>`;
             return;
           }
@@ -1797,10 +1916,9 @@
           }).join('');
         }
       } catch (err) {
+        if (reqSeq !== usersRequestSeq) return;
         console.error('loadAdminUsers error:', err);
         if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="padding: 20px; text-align: center; color: #f87171;">Ошибка загрузки пользователей</td></tr>`;
-      } finally {
-        isLoadingUsers = false;
       }
     }
 
@@ -3740,7 +3858,7 @@
         const newBadge = document.getElementById('newUsersCountBadge');
         const allBadge = document.getElementById('allUsersCountBadge');
         if (newBadge) newBadge.innerText = newUsers.length;
-        if (allBadge) allBadge.innerText = cachedAdminUsers.length;
+        if (allBadge) allBadge.innerText = data.summary?.total ?? data.total ?? cachedAdminUsers.length;
 
         renderAdminUsersTable();
       } catch (err) {
@@ -4560,11 +4678,11 @@
       <div class="grid-2" style="margin-bottom: 8px;">
         <div class="form-group">
           <label>Пароль</label>
-          <input type="password" id="modalRegPassword" placeholder="Буквы + цифры" oninput="liveValidateModalPass()">
+          <input type="password" id="modalRegPassword" autocomplete="new-password" placeholder="Буквы + цифры" oninput="liveValidateModalPass()">
         </div>
         <div class="form-group">
           <label>Подтверждение</label>
-          <input type="password" id="modalRegConfirmPassword" placeholder="Повторите" oninput="liveValidateModalPass()">
+          <input type="password" id="modalRegConfirmPassword" autocomplete="new-password" placeholder="Повторите" oninput="liveValidateModalPass()">
         </div>
       </div>
 
@@ -4729,7 +4847,7 @@
       </div>
       <div class="form-group" style="margin-bottom: 14px;">
         <label>Новый пароль (минимум 6 символов)</label>
-        <input type="password" id="resetPassNewPassword" placeholder="Введите новый пароль">
+        <input type="password" id="resetPassNewPassword" autocomplete="new-password" placeholder="Введите новый пароль">
       </div>
       <div style="display: flex; gap: 10px;">
         <button class="btn" onclick="submitAdminResetPassword()" style="flex: 1;">💾 Сохранить пароль</button>

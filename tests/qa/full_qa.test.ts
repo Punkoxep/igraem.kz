@@ -4336,5 +4336,137 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       expect(planText).toMatch(/Index (Only )?Scan/i);
       expect(planText).toMatch(/bookings_(ground_id_booking_date_status|booking_date_status_is_door_opened)_idx/);
     });
+
+    it('S19: Вкладка /admin «Пользователи»: пустой поиск без автозаполнения, глобальные KPI, пагинация и поиск по формату телефона', async () => {
+      let createdSpecificPhoneUserId: string | null = null;
+      const existingTargetPhoneUser = await prisma.user.findUnique({
+        where: { phone_number: '+77715269538' },
+      });
+
+      if (!existingTargetPhoneUser) {
+        const tempTarget = await prisma.user.create({
+          data: {
+            email: `qa_test_target_phone_${Date.now()}@igraem.kz`,
+            full_name: 'QA Целевой Телефон 9538',
+            phone_number: '+77715269538',
+            role: 'user',
+            roles: ['user'],
+            password_hash: await bcrypt.hash(TEST_PASSWORD, 10),
+          },
+        });
+        createdSpecificPhoneUserId = tempTarget.id;
+      }
+
+      const rawSuffix = String((Date.now() % 8999) + 1000);
+      const suffix4 = rawSuffix === '9538' ? '9539' : rawSuffix;
+      const uniquePhone = `+7771526${suffix4}`;
+      const formatted8 = `8 771 526 ${suffix4.slice(0, 2)} ${suffix4.slice(2)}`;
+      const formattedParens = `(771) 526-${suffix4.slice(0, 2)}-${suffix4.slice(2)}`;
+
+      const phoneSearchTestUser = await prisma.user.create({
+        data: {
+          email: `qa_test_phone_search_${Date.now()}@igraem.kz`,
+          full_name: 'QA Поиск Телефона Тест',
+          phone_number: uniquePhone,
+          role: 'user',
+          roles: ['user'],
+          password_hash: await bcrypt.hash(TEST_PASSWORD, 10),
+        },
+      });
+
+      const { browser: b, context, page } = await createBrowser({ width: 1280, height: 900 });
+      try {
+        // 1. Проверка API /api/v1/admin/users: summary по всей таблице + нормализация телефона
+        const fullListRes = await request(app)
+          .get('/api/v1/admin/users?page=1&limit=50')
+          .set('Authorization', `Bearer ${adminToken}`);
+        expect(fullListRes.status).toBe(200);
+        expect(fullListRes.body.success).toBe(true);
+        expect(fullListRes.body.summary).toBeDefined();
+        const fullSummaryTotal = Number(fullListRes.body.summary.total);
+        expect(fullSummaryTotal).toBeGreaterThanOrEqual(Number(fullListRes.body.total));
+        expect(fullSummaryTotal).toBeGreaterThan(0);
+        expect(Number(fullListRes.body.summary.active)).toBeGreaterThan(0);
+        expect(Number(fullListRes.body.totalPages)).toBeGreaterThanOrEqual(1);
+
+        const targetSearchRes = await request(app)
+          .get('/api/v1/admin/users?search=(771)%20526-95-38')
+          .set('Authorization', `Bearer ${adminToken}`);
+        expect(targetSearchRes.status).toBe(200);
+        expect(targetSearchRes.body.data.some((u: any) => u.phone_number === '+77715269538')).toBe(true);
+        expect(Number(targetSearchRes.body.summary.total)).toBe(fullSummaryTotal);
+
+        const spaceSearchRes = await request(app)
+          .get(`/api/v1/admin/users?search=${encodeURIComponent(formatted8)}`)
+          .set('Authorization', `Bearer ${adminToken}`);
+        expect(spaceSearchRes.status).toBe(200);
+        expect(spaceSearchRes.body.data.some((u: any) => u.id === phoneSearchTestUser.id)).toBe(true);
+
+        // 2. Проверка Playwright E2E на /admin -> вкладка «Пользователи»
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, adminToken);
+
+        await page.goto('http://localhost:3000/admin', { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('body.auth-verified', { timeout: 8000 });
+        await page.getByRole('button', { name: /Пользователи/i }).click();
+
+        const searchInput = page.locator('#directoryFilterField');
+        await searchInput.waitFor({ state: 'visible', timeout: 8000 });
+        const inputMeta = await searchInput.evaluate((el: HTMLInputElement) => ({
+          type: el.type,
+          autocomplete: el.getAttribute('autocomplete'),
+          name: el.getAttribute('name') || '',
+          id: el.id || '',
+          value: el.value,
+        }));
+        expect(inputMeta.type).toBe('search');
+        expect(inputMeta.autocomplete).toBe('off');
+        expect(inputMeta.name).not.toMatch(/phone|tel|login|user/i);
+        expect(inputMeta.id).not.toMatch(/phone|tel|login|user/i);
+        expect(inputMeta.value).toBe('');
+
+        await page.waitForFunction(
+          () => {
+            const tbody = document.getElementById('adminUsersManagementTableBody');
+            if (!tbody) return false;
+            const txt = tbody.textContent || '';
+            return tbody.querySelectorAll('tr').length > 0 && !txt.includes('Загрузка') && !txt.includes('Пользователи не найдены');
+          },
+          undefined,
+          { timeout: 8000 }
+        );
+
+        const kpiText = await page.evaluate(() => ({
+          total: document.getElementById('usersTotalKpi')?.textContent?.trim() || '0',
+          active: document.getElementById('usersActiveKpi')?.textContent?.trim() || '0',
+        }));
+        expect(Number(kpiText.total)).toBe(fullSummaryTotal);
+        expect(Number(kpiText.active)).toBeGreaterThan(0);
+
+        if (fullSummaryTotal > 50) {
+          await page.locator('#usersPaginationBar').waitFor({ state: 'visible', timeout: 8000 });
+          await page.locator('#usersNextPageBtn').click();
+          await page.locator('#usersPageIndicator').getByText('Страница 2', { exact: false }).waitFor({ state: 'visible', timeout: 8000 });
+          await page.locator('#usersPrevPageBtn').click();
+          await page.locator('#usersPageIndicator').getByText('Страница 1', { exact: false }).waitFor({ state: 'visible', timeout: 8000 });
+        }
+
+        await searchInput.fill('(771) 526-95-38');
+        await page.locator('#adminUsersManagementTableBody').getByText('+7 *** *** 9538', { exact: false }).waitFor({ state: 'visible', timeout: 8000 });
+        const totalAfterTargetSearch = await page.locator('#usersTotalKpi').textContent();
+        expect(totalAfterTargetSearch?.trim()).toBe(String(fullSummaryTotal));
+
+        await searchInput.fill(formattedParens);
+        await page.locator('#adminUsersManagementTableBody').getByText('QA Поиск Телефона Тест', { exact: false }).waitFor({ state: 'visible', timeout: 8000 });
+      } finally {
+        await context.close().catch(() => {});
+        await b.close().catch(() => {});
+        await prisma.user.delete({ where: { id: phoneSearchTestUser.id } }).catch(() => {});
+        if (createdSpecificPhoneUserId) {
+          await prisma.user.delete({ where: { id: createdSpecificPhoneUserId } }).catch(() => {});
+        }
+      }
+    });
   });
 });

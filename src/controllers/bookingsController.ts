@@ -9,8 +9,30 @@ import { calculateDistanceMeters, extractCoords } from '../utils/geoUtils';
 import { NotificationService } from '../services/notificationService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
 import { TTLockService } from '../services/ttlockService';
+import { sanitizePublicGround } from '../utils/dtoSanitizer';
 
 export class BookingsController {
+  /**
+   * Builds a safe Prisma `OR` filter array for matching a user's `JoinRequest` rows
+   * without ever emitting `{ user_iin: undefined }` or `{ user_phone: undefined }`.
+   */
+  private static buildUserJoinOrFilters(user: {
+    id?: string | null;
+    iin?: string | null;
+    phone_number?: string | null;
+  }): any[] {
+    const filters: any[] = [];
+    if (user.id) {
+      filters.push({ user_id: user.id });
+    }
+    if (typeof user.iin === 'string' && user.iin.trim()) {
+      filters.push({ user_iin: user.iin.trim() });
+    }
+    if (typeof user.phone_number === 'string' && user.phone_number.trim()) {
+      filters.push({ user_phone: user.phone_number.trim() });
+    }
+    return filters;
+  }
   /**
    * Проверка наслоения бронирований для конкретного пользователя.
    * 
@@ -918,13 +940,7 @@ export class BookingsController {
         });
       }
 
-      const orFilters: any[] = [{ user_id: req.user.id }];
-      if (req.user.iin) {
-        orFilters.push({ user_iin: req.user.iin });
-      }
-      if (req.user.phone_number) {
-        orFilters.push({ user_phone: req.user.phone_number });
-      }
+      const orFilters = BookingsController.buildUserJoinOrFilters(req.user);
 
       await prisma.joinRequest.updateMany({
         where: {
@@ -1364,14 +1380,12 @@ export class BookingsController {
         });
       }
 
-      // Check if user already submitted a join request
+      // Check if user already submitted a join request (skip undefined/null IIN & phone)
+      const qrOrFilters = BookingsController.buildUserJoinOrFilters(req.user);
       const existingRequests = await prisma.joinRequest.findMany({
         where: {
           booking_id: currentActiveBooking.id,
-          OR: [
-            { user_iin: req.user.iin },
-            { user_phone: req.user.phone_number },
-          ],
+          OR: qrOrFilters,
         },
         orderBy: { created_at: 'desc' },
       });
@@ -1412,8 +1426,10 @@ export class BookingsController {
           where: { id: first.id },
           data: {
             status: 'PENDING',
+            user_id: req.user.id,
             user_name: req.user.full_name,
-            user_phone: req.user.phone_number,
+            user_iin: req.user.iin || null,
+            user_phone: req.user.phone_number || null,
             created_at: new Date(),
           },
         });
@@ -1421,9 +1437,10 @@ export class BookingsController {
         joinRequest = await prisma.joinRequest.create({
           data: {
             booking_id: currentActiveBooking.id,
-            user_iin: req.user.iin,
+            user_id: req.user.id,
+            user_iin: req.user.iin || null,
             user_name: req.user.full_name,
-            user_phone: req.user.phone_number,
+            user_phone: req.user.phone_number || null,
             status: 'PENDING',
           },
         });
@@ -2077,16 +2094,33 @@ export class BookingsController {
         },
         include: {
           ground: true,
-          host_user: { select: { id: true, full_name: true, phone_number: true, iin: true } },
+          host_user: { select: { id: true, full_name: true, avatar_url: true } },
           guests: { include: { user: { select: { id: true, full_name: true } } } },
-          joinRequests: true,
+          joinRequests: {
+            select: {
+              id: true,
+              booking_id: true,
+              user_id: true,
+              user_name: true,
+              status: true,
+              created_at: true,
+            },
+          },
         },
         orderBy: [{ booking_date: 'asc' }, { start_time: 'asc' }],
       });
 
+      const sanitized = openBookings.map((b) => {
+        const { invite_token: _omitInvite, ground, ...rest } = b;
+        return {
+          ...rest,
+          ground: sanitizePublicGround(ground),
+        };
+      });
+
       return res.json({
         success: true,
-        data: openBookings,
+        data: sanitized,
       });
     } catch (error: any) {
       console.error('[BookingsController.getOpenMatchmakingBookings]', error);
@@ -2203,6 +2237,38 @@ export class BookingsController {
 
       if (!booking) {
         return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
+      }
+
+      // IDOR check: only Admin, Host, approved Guest, or matching JoinRequest participant may view participants
+      const callerFilters = BookingsController.buildUserJoinOrFilters(req.user);
+      const isAllowedParticipant =
+        isAdmin(req.user) ||
+        booking.host_user_id === req.user.id ||
+        booking.guests.some((g) => g.user_id === req.user!.id) ||
+        booking.joinRequests.some(
+          (r) =>
+            (r.user_id && r.user_id === req.user!.id) ||
+            (req.user!.iin && r.user_iin === req.user!.iin) ||
+            (req.user!.phone_number && r.user_phone === req.user!.phone_number)
+        );
+
+      let hasAnyJoinRequest = isAllowedParticipant;
+      if (!hasAnyJoinRequest && callerFilters.length > 0) {
+        const ownRequest = await prisma.joinRequest.findFirst({
+          where: {
+            booking_id: id,
+            OR: callerFilters,
+          },
+          select: { id: true },
+        });
+        hasAnyJoinRequest = Boolean(ownRequest);
+      }
+
+      if (!hasAnyJoinRequest) {
+        return res.status(403).json({
+          success: false,
+          message: 'У вас нет доступа к списку участников этого бронирования',
+        });
       }
 
       // Build Organizer object

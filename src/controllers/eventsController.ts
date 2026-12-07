@@ -5,8 +5,9 @@
 
 import { Request, Response } from 'express';
 import { prisma } from '../config/prisma';
-import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import crypto from 'crypto';
+import { sanitizePublicGround } from '../utils/dtoSanitizer';
 
 /**
  * Генерирует криптографически стойкий 8-символьный инвайт-код для турнира.
@@ -130,7 +131,7 @@ export class EventsController {
    * @param {Response} res - Express-ответ со списком одобренных мероприятий
    * @returns {Promise<Response>} JSON со списком мероприятий
    */
-  public static async getGroundEvents(req: Request, res: Response) {
+  public static async getGroundEvents(req: AuthenticatedRequest, res: Response) {
     try {
       const { groundId } = req.params;
       const { date } = req.query;
@@ -172,7 +173,20 @@ export class EventsController {
         orderBy: { start_time: 'asc' },
       });
 
-      return res.json({ success: true, data: events });
+      const callerId = req.user?.id;
+      const callerIsAdmin = isAdmin(req.user);
+
+      const sanitizedEvents = events.map((ev) => {
+        const canSeePrivate = Boolean(req.user && (callerIsAdmin || ev.organizer_id === callerId));
+        const { invite_code, ground, ...rest } = ev;
+        return {
+          ...rest,
+          ...(canSeePrivate ? { invite_code } : {}),
+          ground: sanitizePublicGround(ground),
+        };
+      });
+
+      return res.json({ success: true, data: sanitizedEvents });
     } catch (error: any) {
       console.error('[EventsController.getGroundEvents] Error:', error);
       return res.status(500).json({ success: false, message: error.message });
@@ -187,7 +201,7 @@ export class EventsController {
    * @param {Response} res - Express-ответ со списком мероприятий
    * @returns {Promise<Response>} JSON массив подтвержденных событий
    */
-  public static async getApprovedEvents(req: Request, res: Response) {
+  public static async getApprovedEvents(req: AuthenticatedRequest, res: Response) {
     try {
       const { date } = req.query;
 
@@ -217,7 +231,20 @@ export class EventsController {
         orderBy: { start_time: 'asc' },
       });
 
-      return res.json({ success: true, data: events });
+      const callerId = req.user?.id;
+      const callerIsAdmin = isAdmin(req.user);
+
+      const sanitizedEvents = events.map((ev) => {
+        const canSeePrivate = Boolean(req.user && (callerIsAdmin || ev.organizer_id === callerId));
+        const { invite_code, ground, ...rest } = ev;
+        return {
+          ...rest,
+          ...(canSeePrivate ? { invite_code } : {}),
+          ground: sanitizePublicGround(ground),
+        };
+      });
+
+      return res.json({ success: true, data: sanitizedEvents });
     } catch (error: any) {
       console.error('[EventsController.getApprovedEvents] Error:', error);
       return res.status(500).json({ success: false, message: error.message });
@@ -232,7 +259,7 @@ export class EventsController {
    * @param {Response} res - Express-ответ с объектом мероприятия
    * @returns {Promise<Response>} JSON объект события или 404
    */
-  public static async getById(req: Request, res: Response) {
+  public static async getById(req: AuthenticatedRequest, res: Response) {
     try {
       const { id } = req.params;
 
@@ -261,7 +288,37 @@ export class EventsController {
         return res.status(404).json({ success: false, message: 'Мероприятие не найдено' });
       }
 
-      return res.json({ success: true, data: event });
+      const canSeePrivate = Boolean(
+        req.user && (isAdmin(req.user) || event.organizer_id === req.user.id)
+      );
+      const { invite_code, ground, organizer, participants, ...rest } = event;
+
+      const sanitizedEvent = {
+        ...rest,
+        ...(canSeePrivate ? { invite_code } : {}),
+        ground: sanitizePublicGround(ground),
+        organizer: organizer
+          ? {
+              id: organizer.id,
+              full_name: organizer.full_name,
+              avatar_url: organizer.avatar_url,
+              ...(canSeePrivate ? { phone_number: organizer.phone_number } : {}),
+            }
+          : null,
+        participants: participants.map((p) => ({
+          ...p,
+          user: p.user
+            ? {
+                id: p.user.id,
+                full_name: p.user.full_name,
+                avatar_url: p.user.avatar_url,
+                ...(canSeePrivate ? { phone_number: p.user.phone_number } : {}),
+              }
+            : null,
+        })),
+      };
+
+      return res.json({ success: true, data: sanitizedEvent });
     } catch (error: any) {
       console.error('[EventsController.getById] Error:', error);
       return res.status(500).json({ success: false, message: error.message });

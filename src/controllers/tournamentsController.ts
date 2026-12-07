@@ -13,6 +13,7 @@ import { getDefaultRulesForSport } from '../utils/tournamentRules';
 import { validateEmblemConfig } from '../utils/mediaSanitizer';
 import { BracketService } from '../services/bracketService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
+import { sanitizePublicGround } from '../utils/dtoSanitizer';
 
 export class TournamentsController {
   /**
@@ -311,11 +312,24 @@ export class TournamentsController {
         : [];
       const groundMap = new Map(grounds.map((g) => [g.id, g]));
 
+      const callerId = req.user?.id;
+      const callerIsAdmin = isAdmin(req.user);
+
       const enrichedTournaments = tournaments.map((t) => {
         const tGroundIds: string[] = Array.isArray(t.groundIds) ? (t.groundIds as string[]) : [];
         const tGrounds = tGroundIds.map((id) => groundMap.get(id)).filter(Boolean);
+        const canSeePhone = Boolean(req.user && (callerIsAdmin || t.organizerId === callerId));
+        const sanitizedOrganizer = t.organizer
+          ? {
+              id: t.organizer.id,
+              full_name: t.organizer.full_name,
+              avatar_url: t.organizer.avatar_url,
+              ...(canSeePhone ? { phone_number: t.organizer.phone_number } : {}),
+            }
+          : null;
         return {
           ...t,
+          organizer: sanitizedOrganizer,
           grounds: tGrounds,
         };
       });
@@ -391,10 +405,65 @@ export class TournamentsController {
         });
       }
 
+      const callerId = req.user?.id;
+      const callerIsAdmin = isAdmin(req.user);
+      const canManageTournament = Boolean(req.user && TournamentsController.canManage(req.user, tournament));
+
+      const sanitizedOrganizer = tournament.organizer
+        ? {
+            id: tournament.organizer.id,
+            full_name: tournament.organizer.full_name,
+            avatar_url: tournament.organizer.avatar_url,
+            ...(canManageTournament ? { phone_number: tournament.organizer.phone_number } : {}),
+          }
+        : null;
+
+      const sanitizedApplications = tournament.applications.map((app) => {
+        const team = app.team;
+        if (!team) return app;
+        const isCaptainOrAdmin = Boolean(req.user && (callerIsAdmin || team.captainId === callerId));
+        const isTeamMember = Boolean(
+          isCaptainOrAdmin || canManageTournament || (callerId && team.roster.some((r) => r.userId === callerId))
+        );
+        const { inviteCode, captain, ...restTeam } = team;
+        return {
+          ...app,
+          team: {
+            ...restTeam,
+            ...(isCaptainOrAdmin ? { inviteCode } : {}),
+            captain: captain
+              ? {
+                  id: captain.id,
+                  full_name: captain.full_name,
+                  ...(isTeamMember ? { phone_number: captain.phone_number } : {}),
+                }
+              : null,
+          },
+        };
+      });
+
+      const sanitizedMatches = tournament.matches.map((m) => {
+        const sanitizeTeam = (tm: any) => {
+          if (!tm) return tm;
+          if (callerIsAdmin || (callerId && tm.captainId === callerId)) return tm;
+          const { inviteCode: _omit, ...restTm } = tm;
+          return restTm;
+        };
+        return {
+          ...m,
+          teamA: sanitizeTeam(m.teamA),
+          teamB: sanitizeTeam(m.teamB),
+          ground: sanitizePublicGround(m.ground),
+        };
+      });
+
       return res.json({
         success: true,
         data: {
           ...tournament,
+          organizer: sanitizedOrganizer,
+          applications: sanitizedApplications,
+          matches: sanitizedMatches,
           grounds: tournamentGrounds,
           standings,
         },
@@ -530,7 +599,27 @@ export class TournamentsController {
    */
   public static async getApplications(req: AuthenticatedRequest, res: Response) {
     try {
+      if (!req.user) {
+        return res.status(401).json({ success: false, message: 'Необходима авторизация' });
+      }
+
       const { id: tournamentId } = req.params;
+
+      const tournament = await prisma.tournament.findUnique({
+        where: { id: tournamentId },
+        select: { id: true, organizerId: true },
+      });
+
+      if (!tournament) {
+        return res.status(404).json({ success: false, message: 'Турнир не найден' });
+      }
+
+      if (!TournamentsController.canManage(req.user, tournament)) {
+        return res.status(403).json({
+          success: false,
+          message: 'У вас нет прав на просмотр заявок этого турнира',
+        });
+      }
 
       const applications = await prisma.tournamentApplication.findMany({
         where: { tournamentId },
@@ -596,6 +685,13 @@ export class TournamentsController {
         return res.status(404).json({ success: false, message: 'Заявка не найдена' });
       }
 
+      if (app.tournamentId !== tournamentId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Заявка не принадлежит указанному турниру',
+        });
+      }
+
       const updated = await prisma.tournamentApplication.update({
         where: { id: appId },
         data: { status: normalizedStatus },
@@ -636,7 +732,7 @@ export class TournamentsController {
         return res.status(404).json({ success: false, message: 'Турнир не найден' });
       }
 
-      if (tournament.organizerId !== userId && !req.user?.roles?.includes('admin')) {
+      if (!TournamentsController.canManage(req.user, tournament)) {
         return res.status(403).json({ success: false, message: 'Недостаточно прав для верификации' });
       }
 
@@ -649,6 +745,21 @@ export class TournamentsController {
 
       if (!rosterMember) {
         return res.status(404).json({ success: false, message: 'Игрок не найден в составе' });
+      }
+
+      const teamAppInTournament = await prisma.tournamentApplication.findFirst({
+        where: {
+          tournamentId,
+          teamId: rosterMember.teamId,
+        },
+        select: { id: true },
+      });
+
+      if (!teamAppInTournament) {
+        return res.status(403).json({
+          success: false,
+          message: 'Игрок не относится к команде, участвующей в этом турнире',
+        });
       }
 
       const updated = await prisma.teamRoster.update({

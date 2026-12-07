@@ -3250,4 +3250,571 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       }
     });
   });
+
+  describe('БЛОК И. Security Wave 2 (XSS в /admin, утечки GET, OOM Matches, IDOR, Prisma OR)', () => {
+    it('S5: C5 Stored XSS в /admin: жалобы с HTML/скриптами и именами экранируются, window.__xss === undefined', async () => {
+      const xssUser = await prisma.user.create({
+        data: {
+          email: `qa_test_xss_${Date.now()}@igraem.kz`,
+          full_name: `XssUser"'><img src=x onerror=window.__xss=3>`,
+          phone_number: `+7709${String(Date.now()).slice(-7)}`,
+          role: 'user',
+          roles: ['user'],
+          password_hash: await bcrypt.hash(TEST_PASSWORD, 10),
+        },
+      });
+
+      const xssPayload = 'Поломка <img src=x onerror=window.__xss=1> & тест';
+      const xssReply = 'Ответ <img src=x onerror=window.__xss=2> принято';
+      const xssIssue = await prisma.issueReport.create({
+        data: {
+          user_id: xssUser.id,
+          ground_id: testGround.id,
+          message: xssPayload,
+          status: 'NEW',
+        },
+      });
+
+      const { browser: b, context, page } = await createBrowser({ width: 1280, height: 900 });
+      try {
+        await context.addInitScript((tok) => {
+          localStorage.setItem('token', tok);
+        }, adminToken);
+
+        await page.goto('http://localhost:3000/admin', { waitUntil: 'domcontentloaded' });
+        await page.waitForSelector('body.auth-verified', { timeout: 8000 });
+
+        await page.getByRole('button', { name: /Жалобы & Проблемы/i }).click();
+        await page.locator('#adminIssuesTableBody').getByText(xssPayload, { exact: false }).waitFor({ state: 'visible', timeout: 8000 });
+
+        const xssBefore = await page.evaluate(() => (window as any).__xss);
+        expect(xssBefore).toBeUndefined();
+
+        const issueRow = page.locator('#adminIssuesTableBody tr', { hasText: 'Поломка' }).first();
+        await issueRow.getByRole('button', { name: /Ответить/i }).click();
+
+        await page.locator('#replyModalText').fill(xssReply);
+        await page.getByRole('button', { name: /Отправить ответ пользователю/i }).click();
+
+        await page.locator('#adminIssuesTableBody').getByText(xssReply, { exact: false }).waitFor({ state: 'visible', timeout: 8000 });
+        const xssAfter = await page.evaluate(() => (window as any).__xss);
+        expect(xssAfter).toBeUndefined();
+      } finally {
+        await context.close().catch(() => {});
+        await b.close().catch(() => {});
+        await prisma.issueReport.delete({ where: { id: xssIssue.id } }).catch(() => {});
+        await prisma.user.delete({ where: { id: xssUser.id } }).catch(() => {});
+      }
+    });
+
+    it('S6: C7 + M3 Публичные GET-маршруты не раскрывают PII/TTLock/инвайты, а banUser/unbanUser не отдают password_hash', async () => {
+      const sensitiveKeys = new Set([
+        'iin',
+        'ttlock_lock_id',
+        'ttlock_mac_address',
+        'qr_code_token',
+        'ttlock_gateway_id',
+        'inviteCode',
+        'invite_code',
+        'invite_token',
+        'phone_number',
+      ]);
+
+      const assertNoSensitiveKeys = (obj: any, routeLabel: string) => {
+        if (!obj || typeof obj !== 'object') return;
+        if (Array.isArray(obj)) {
+          obj.forEach((item) => assertNoSensitiveKeys(item, routeLabel));
+          return;
+        }
+        for (const [k, v] of Object.entries(obj)) {
+          if (sensitiveKeys.has(k)) {
+            throw new Error(`Leaked sensitive key "${k}" in ${routeLabel}`);
+          }
+          if (v && typeof v === 'object') {
+            assertNoSensitiveKeys(v, routeLabel);
+          }
+        }
+      };
+
+      const start = new Date(Date.now() + 3600 * 1000);
+      const end = new Date(Date.now() + 7200 * 1000);
+      const s6Lobby = await prisma.pickupLobby.create({
+        data: {
+          creatorId: captainUser.id,
+          groundId: testGround.id,
+          sportType: 'FOOTBALL',
+          title: 'S6 Public Check Lobby',
+          skillLevel: 'ANY',
+          startTime: start,
+          endTime: end,
+          targetPlayers: 10,
+          inviteCode: 'S6LOBBY1',
+          status: 'OPEN',
+        },
+      });
+      const s6Team = await prisma.team.create({
+        data: {
+          name: 'S6 Public Team',
+          slug: `s6-team-${Date.now()}`,
+          inviteCode: 'S6TEAM11',
+          sportType: 'FOOTBALL',
+          emblemConfig: { shape: 'circle', icon: 'eagle', bgColor: '#DC2626', accentColor: '#FFFFFF' },
+          captainId: captainUser.id,
+        },
+      });
+      const s6Event = await prisma.event.create({
+        data: {
+          title: 'S6 Approved Event',
+          contact_name: 'Contact',
+          contact_phone: '+77001112233',
+          ground_id: testGround.id,
+          organizer_id: captainUser.id,
+          date: new Date(),
+          start_time: '12:00',
+          end_time: '14:00',
+          status: 'APPROVED',
+          invite_code: 'S6EVENT1',
+        },
+      });
+      const s6Booking = await prisma.booking.create({
+        data: {
+          ground_id: testGround.id,
+          host_user_id: captainUser.id,
+          booking_date: getLocalNow().dateStr,
+          start_time: '21:00',
+          end_time: '22:00',
+          status: 'confirmed',
+          is_looking_for_players: true,
+          needed_players_count: 3,
+          total_price: 0,
+        },
+      });
+      const s6TempUser = await prisma.user.create({
+        data: {
+          email: `qa_test_m3_${Date.now()}@igraem.kz`,
+          full_name: 'M3 Ban Check User',
+          phone_number: `+7708${String(Date.now()).slice(-7)}`,
+          role: 'user',
+          roles: ['user'],
+          password_hash: await bcrypt.hash(TEST_PASSWORD, 10),
+        },
+      });
+
+      try {
+        const publicRoutes = [
+          '/api/v1/grounds',
+          '/api/v1/grounds/available',
+          '/api/v1/lobbies',
+          `/api/v1/lobbies/${s6Lobby.id}`,
+          '/api/v1/teams',
+          `/api/v1/teams/${s6Team.id}`,
+          '/api/v1/tournaments',
+          '/api/v1/events',
+          `/api/v1/events/${s6Event.id}`,
+          '/api/v1/bookings/open-matchmaking',
+        ];
+
+        for (const route of publicRoutes) {
+          const res = await request(app).get(route);
+          expect(res.status).toBe(200);
+          assertNoSensitiveKeys(res.body.data, route);
+        }
+
+        const groundsRes = await request(app).get('/api/v1/grounds');
+        expect(groundsRes.status).toBe(200);
+        expect(typeof groundsRes.body.data?.[0]?.has_smart_lock).toBe('boolean');
+
+        const banRes = await request(app)
+          .post(`/api/v1/admin/users/${s6TempUser.id}/ban`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ duration: '24h', reason: 'S6 check' });
+        expect(banRes.status).toBe(200);
+        expect(banRes.body.data?.user).toBeDefined();
+        expect(banRes.body.data?.user?.password_hash).toBeUndefined();
+        expect(banRes.body.data?.user?.reset_password_token).toBeUndefined();
+        expect(banRes.body.data?.user?.email_verification_code).toBeUndefined();
+
+        const unbanRes = await request(app)
+          .post(`/api/v1/admin/users/${s6TempUser.id}/unban`)
+          .set('Authorization', `Bearer ${adminToken}`);
+        expect(unbanRes.status).toBe(200);
+        expect(unbanRes.body.data?.password_hash).toBeUndefined();
+        expect(unbanRes.body.data?.reset_password_token).toBeUndefined();
+        expect(unbanRes.body.data?.email_verification_code).toBeUndefined();
+      } finally {
+        await prisma.userBan.deleteMany({ where: { user_id: s6TempUser.id } }).catch(() => {});
+        await prisma.user.delete({ where: { id: s6TempUser.id } }).catch(() => {});
+        await prisma.booking.delete({ where: { id: s6Booking.id } }).catch(() => {});
+        await prisma.event.delete({ where: { id: s6Event.id } }).catch(() => {});
+        await prisma.team.delete({ where: { id: s6Team.id } }).catch(() => {});
+        await prisma.pickupLobby.delete({ where: { id: s6Lobby.id } }).catch(() => {});
+      }
+    });
+
+    it('S7: H4 Защита от OOM в MatchesController (нет рекурсивного historyStack) и валидация FINISH_MATCH', async () => {
+      const s7Tourn = await prisma.tournament.create({
+        data: {
+          title: 'S7 OOM Tournament',
+          sportType: 'FOOTBALL',
+          format: 'SINGLE_ELIMINATION',
+          status: 'IN_PROGRESS',
+          maxTeams: 4,
+          minPlayersPerTeam: 1,
+          rulesText: 'Rules text for S7 match test',
+          matchDurationMinutes: 45,
+          startDate: new Date(),
+          endDate: new Date(Date.now() + 86400000),
+          organizerId: captainUser.id,
+        },
+      });
+      const teamA = await prisma.team.create({
+        data: {
+          name: 'S7 Team A',
+          slug: `s7-a-${Date.now()}`,
+          inviteCode: 'S7TEAMA1',
+          sportType: 'FOOTBALL',
+          emblemConfig: { shape: 'circle', icon: 'eagle', bgColor: '#DC2626', accentColor: '#FFFFFF' },
+          captainId: captainUser.id,
+        },
+      });
+      const teamB = await prisma.team.create({
+        data: {
+          name: 'S7 Team B',
+          slug: `s7-b-${Date.now()}`,
+          inviteCode: 'S7TEAMB1',
+          sportType: 'FOOTBALL',
+          emblemConfig: { shape: 'shield', icon: 'flame', bgColor: '#2563EB', accentColor: '#FFFFFF' },
+          captainId: playerUser.id,
+        },
+      });
+      const foreignTeam = await prisma.team.create({
+        data: {
+          name: 'S7 Foreign Team',
+          slug: `s7-f-${Date.now()}`,
+          inviteCode: 'S7TEAMF1',
+          sportType: 'FOOTBALL',
+          emblemConfig: { shape: 'hexagon', icon: 'star', bgColor: '#16A34A', accentColor: '#FFFFFF' },
+          captainId: adminUser.id,
+        },
+      });
+      const s7Match = await prisma.tournamentMatch.create({
+        data: {
+          tournamentId: s7Tourn.id,
+          roundNumber: 1,
+          matchOrder: 1,
+          stage: 'FINAL',
+          teamAId: teamA.id,
+          teamBId: teamB.id,
+          groundId: testGround.id,
+          status: 'LIVE',
+        },
+      });
+
+      try {
+        let lastDetails: any = null;
+        for (let i = 0; i < 25; i++) {
+          const scoreRes = await request(app)
+            .post(`/api/matches/${s7Match.id}/action`)
+            .set('Authorization', `Bearer ${captainToken}`)
+            .send({
+              action: 'SCORE_EVENT',
+              payload: { type: 'GOAL', team: 'A', playerName: `Player ${i}`, minute: i + 1 },
+            });
+          expect(scoreRes.status).toBe(200);
+          lastDetails = scoreRes.body.data?.matchDetails;
+        }
+
+        const serializedSize = JSON.stringify(lastDetails).length;
+        expect(serializedSize).toBeLessThan(50000);
+        expect(Array.isArray(lastDetails.historyStack)).toBe(true);
+        expect(lastDetails.historyStack.length).toBe(25);
+        for (const entry of lastDetails.historyStack) {
+          expect(entry.matchDetails?.historyStack).toBeUndefined();
+        }
+
+        const invalidWinnerRes = await request(app)
+          .post(`/api/matches/${s7Match.id}/action`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            action: 'FINISH_MATCH',
+            payload: { winnerTeamId: foreignTeam.id },
+          });
+        expect(invalidWinnerRes.status).toBe(400);
+
+        const validFinishRes = await request(app)
+          .post(`/api/matches/${s7Match.id}/action`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            action: 'FINISH_MATCH',
+            payload: { winnerTeamId: teamA.id },
+          });
+        expect(validFinishRes.status).toBe(200);
+
+        const duplicateFinishRes = await request(app)
+          .post(`/api/matches/${s7Match.id}/action`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({
+            action: 'FINISH_MATCH',
+            payload: { winnerTeamId: teamA.id },
+          });
+        expect(duplicateFinishRes.status).toBe(400);
+      } finally {
+        await prisma.tournamentMatch.delete({ where: { id: s7Match.id } }).catch(() => {});
+        await prisma.team.deleteMany({ where: { id: { in: [teamA.id, teamB.id, foreignTeam.id] } } }).catch(() => {});
+        await prisma.tournament.delete({ where: { id: s7Tourn.id } }).catch(() => {});
+      }
+    });
+
+    it('S8: H1 Закрытие IDOR (участники брони, заявки турнира, cross-tournament appId, чужой booking_id в жалобе) и прав tester/school', async () => {
+      const s8Booking = await prisma.booking.create({
+        data: {
+          ground_id: testGround.id,
+          host_user_id: captainUser.id,
+          booking_date: getLocalNow().dateStr,
+          start_time: '20:00',
+          end_time: '21:00',
+          status: 'confirmed',
+          total_price: 0,
+        },
+      });
+      const s8TournA = await prisma.tournament.create({
+        data: {
+          title: 'S8 Tournament A',
+          sportType: 'FOOTBALL',
+          format: 'SINGLE_ELIMINATION',
+          status: 'REGISTRATION',
+          maxTeams: 4,
+          minPlayersPerTeam: 1,
+          rulesText: 'Rules A for S8 test',
+          matchDurationMinutes: 45,
+          startDate: new Date(Date.now() + 86400000),
+          endDate: new Date(Date.now() + 86400000 * 2),
+          organizerId: captainUser.id,
+        },
+      });
+      const s8TournB = await prisma.tournament.create({
+        data: {
+          title: 'S8 Tournament B',
+          sportType: 'FOOTBALL',
+          format: 'SINGLE_ELIMINATION',
+          status: 'REGISTRATION',
+          maxTeams: 4,
+          minPlayersPerTeam: 1,
+          rulesText: 'Rules B for S8 test',
+          matchDurationMinutes: 45,
+          startDate: new Date(Date.now() + 86400000),
+          endDate: new Date(Date.now() + 86400000 * 2),
+          organizerId: captainUser.id,
+        },
+      });
+      const s8Team = await prisma.team.create({
+        data: {
+          name: 'S8 Team',
+          slug: `s8-team-${Date.now()}`,
+          inviteCode: 'S8TEAM11',
+          sportType: 'FOOTBALL',
+          emblemConfig: { shape: 'circle', icon: 'eagle', bgColor: '#DC2626', accentColor: '#FFFFFF' },
+          captainId: playerUser.id,
+        },
+      });
+      const s8App = await prisma.tournamentApplication.create({
+        data: {
+          tournamentId: s8TournA.id,
+          teamId: s8Team.id,
+          status: 'PENDING',
+        },
+      });
+      const testerUser = await prisma.user.create({
+        data: {
+          email: `qa_test_tester_${Date.now()}@igraem.kz`,
+          full_name: 'S8 Tester User',
+          phone_number: `+7706${String(Date.now()).slice(-7)}`,
+          role: 'tester',
+          roles: ['tester'],
+          password_hash: await bcrypt.hash(TEST_PASSWORD, 10),
+        },
+      });
+      const schoolUser = await prisma.user.create({
+        data: {
+          email: `qa_test_school_${Date.now()}@igraem.kz`,
+          full_name: 'S8 School User',
+          phone_number: `+7705${String(Date.now()).slice(-7)}`,
+          role: 'school',
+          roles: ['school'],
+          password_hash: await bcrypt.hash(TEST_PASSWORD, 10),
+        },
+      });
+
+      const testerTok = jwt.sign(
+        { id: testerUser.id, email: testerUser.email, roles: ['tester'], role: 'tester' },
+        ENV.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      const schoolTok = jwt.sign(
+        { id: schoolUser.id, email: schoolUser.email, roles: ['school'], role: 'school' },
+        ENV.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+
+      try {
+        // 1. Посторонний пользователь не может читать участников чужой брони
+        const partRes = await request(app)
+          .get(`/api/bookings/${s8Booking.id}/participants`)
+          .set('Authorization', `Bearer ${playerToken}`);
+        expect(partRes.status).toBe(403);
+
+        // 2. Не-организатор не может читать заявки турнира
+        const appsRes = await request(app)
+          .get(`/api/tournaments/${s8TournA.id}/applications`)
+          .set('Authorization', `Bearer ${playerToken}`);
+        expect(appsRes.status).toBe(403);
+
+        // 3. Cross-tournament updateApplicationStatus (заявка из турнира A через URL турнира B)
+        const crossAppRes = await request(app)
+          .patch(`/api/tournaments/${s8TournB.id}/applications/${s8App.id}`)
+          .set('Authorization', `Bearer ${captainToken}`)
+          .send({ status: 'APPROVED' });
+        expect(crossAppRes.status).toBe(403);
+
+        // 4. Привязка чужого booking_id к жалобе отклоняется 403
+        const foreignIssueRes = await request(app)
+          .post('/api/issues')
+          .set('Authorization', `Bearer ${playerToken}`)
+          .send({
+            message: 'Попытка привязать чужую бронь',
+            groundId: testGround.id,
+            bookingId: s8Booking.id,
+          });
+        expect(foreignIssueRes.status).toBe(403);
+
+        // 5. Роль tester не имеет доступа к /api/admin/events*
+        const testerAdminEventsRes = await request(app)
+          .get('/api/v1/admin/events')
+          .set('Authorization', `Bearer ${testerTok}`);
+        expect(testerAdminEventsRes.status).toBe(403);
+
+        // 6. Роль school не имеет доступа к force-unlock
+        const schoolForceUnlockRes = await request(app)
+          .post('/api/v1/admin/locks/force-unlock')
+          .set('Authorization', `Bearer ${schoolTok}`)
+          .send({ groundId: testGround.id });
+        expect(schoolForceUnlockRes.status).toBe(403);
+      } finally {
+        await prisma.user.deleteMany({ where: { id: { in: [testerUser.id, schoolUser.id] } } }).catch(() => {});
+        await prisma.tournamentApplication.delete({ where: { id: s8App.id } }).catch(() => {});
+        await prisma.team.delete({ where: { id: s8Team.id } }).catch(() => {});
+        await prisma.tournament.deleteMany({ where: { id: { in: [s8TournA.id, s8TournB.id] } } }).catch(() => {});
+        await prisma.booking.delete({ where: { id: s8Booking.id } }).catch(() => {});
+      }
+    });
+
+    it('S9: H13 Prisma OR без undefined (выход гостя без ИИН не затрагивает чужой JoinRequest) и filter+search в /admin/users', async () => {
+      const noIinUser1 = await prisma.user.create({
+        data: {
+          email: `qa_test_noiin1_${Date.now()}@igraem.kz`,
+          full_name: 'NoIIN Guest 1',
+          iin: null,
+          phone_number: null,
+          role: 'user',
+          roles: ['user'],
+          password_hash: await bcrypt.hash(TEST_PASSWORD, 10),
+        },
+      });
+      const noIinUser2 = await prisma.user.create({
+        data: {
+          email: `qa_test_noiin2_${Date.now()}@igraem.kz`,
+          full_name: 'NoIIN Guest 2',
+          iin: null,
+          phone_number: null,
+          role: 'user',
+          roles: ['user'],
+          password_hash: await bcrypt.hash(TEST_PASSWORD, 10),
+        },
+      });
+
+      const tok1 = jwt.sign(
+        { id: noIinUser1.id, email: noIinUser1.email, roles: ['user'], role: 'user' },
+        ENV.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+
+      const { dateStr: todayStr, timeStr: nowTimeStr } = getLocalNow();
+      const [curH, curM] = nowTimeStr.split(':').map(Number);
+      const nowMin = (curH || 0) * 60 + (curM || 0);
+      const startMin = Math.max(0, Math.min(nowMin - 15, 22 * 60 + 30));
+      const endMin = Math.min(23 * 60 + 59, Math.max(startMin + 60, nowMin + 45));
+      const fmt = (mins: number) =>
+        `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+
+      const s9Booking = await prisma.booking.create({
+        data: {
+          ground_id: testGround.id,
+          host_user_id: captainUser.id,
+          booking_date: todayStr,
+          start_time: fmt(startMin),
+          end_time: fmt(endMin),
+          status: 'confirmed',
+          total_price: 0,
+        },
+      });
+
+      await prisma.bookingGuest.createMany({
+        data: [
+          { booking_id: s9Booking.id, user_id: noIinUser1.id, type: 'invited', status: 'approved' },
+          { booking_id: s9Booking.id, user_id: noIinUser2.id, type: 'invited', status: 'approved' },
+        ],
+      });
+
+      const jr1 = await prisma.joinRequest.create({
+        data: {
+          booking_id: s9Booking.id,
+          user_id: noIinUser1.id,
+          user_name: noIinUser1.full_name,
+          user_iin: null,
+          user_phone: null,
+          status: 'APPROVED',
+        },
+      });
+      const jr2 = await prisma.joinRequest.create({
+        data: {
+          booking_id: s9Booking.id,
+          user_id: noIinUser2.id,
+          user_name: noIinUser2.full_name,
+          user_iin: null,
+          user_phone: null,
+          status: 'APPROVED',
+        },
+      });
+
+      try {
+        const leaveRes = await request(app)
+          .post(`/api/bookings/${s9Booking.id}/complete`)
+          .set('Authorization', `Bearer ${tok1}`)
+          .send({
+            latitude: testGround.latitude,
+            longitude: testGround.longitude,
+          });
+        expect(leaveRes.status).toBe(200);
+
+        const updatedJr1 = await prisma.joinRequest.findUnique({ where: { id: jr1.id } });
+        const updatedJr2 = await prisma.joinRequest.findUnique({ where: { id: jr2.id } });
+        expect(updatedJr1?.status).toBe('LEFT');
+        expect(updatedJr2?.status).toBe('APPROVED');
+
+        // Проверка AND-фильтрации search + filter=blocked на активном (незаблокированном) пользователе
+        const filterRes = await request(app)
+          .get(`/api/v1/admin/users?search=${encodeURIComponent(noIinUser1.email!)}&filter=blocked`)
+          .set('Authorization', `Bearer ${adminToken}`);
+        expect(filterRes.status).toBe(200);
+        expect(filterRes.body.total).toBe(0);
+        expect(filterRes.body.data).toHaveLength(0);
+      } finally {
+        await prisma.lockLog.deleteMany({ where: { booking_id: s9Booking.id } }).catch(() => {});
+        await prisma.joinRequest.deleteMany({ where: { booking_id: s9Booking.id } }).catch(() => {});
+        await prisma.bookingGuest.deleteMany({ where: { booking_id: s9Booking.id } }).catch(() => {});
+        await prisma.booking.delete({ where: { id: s9Booking.id } }).catch(() => {});
+        await prisma.user.deleteMany({ where: { id: { in: [noIinUser1.id, noIinUser2.id] } } }).catch(() => {});
+      }
+    });
+  });
 });

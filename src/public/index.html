@@ -1227,9 +1227,7 @@
 
     function isCurrentUserTesterAdmin() {
       const roles = currentUserRoles.map(r => String(r).toLowerCase());
-      const isAdmin = roles.includes('admin') || roles.includes('superadmin');
-      const isTester = roles.includes('tester');
-      return isAdmin || isTester;
+      return roles.includes('admin') || roles.includes('superadmin');
     }
 
     function updateEventsTabVisibility() {
@@ -1316,6 +1314,7 @@
       }
 
       document.getElementById('bookDate').value = new Date().toISOString().split('T')[0];
+      initAdminDelegatedHandlers();
       await loadAllUsersFromDb();
       await loadGrounds();
       await loadGateways();
@@ -1355,8 +1354,8 @@
       if (!container) return;
       container.innerHTML = registeredUsers.map(u => `
         <div class="user-pill ${u.phone === activePhone ? 'active' : ''}">
-          <div class="user-name">${u.name}</div>
-          <div class="user-meta">ИИН: ${u.iin} | Тел: ${u.phone}</div>
+          <div class="user-name">${escapeHtml(u.name || '')}</div>
+          <div class="user-meta">ИИН: ${escapeHtml(u.iin || '')} | Тел: ${escapeHtml(u.phone || '')}</div>
         </div>
       `).join('');
     }
@@ -1468,13 +1467,231 @@
     }
 
     function escapeHtml(str) {
-      if (!str) return '';
+      if (str === null || str === undefined) return '';
       return String(str)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
+    }
+
+    function safeImageUrl(url) {
+      if (!url || typeof url !== 'string') return '';
+      const trimmed = url.trim();
+      if (/^(https?:\/\/|\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(trimmed)) {
+        return trimmed;
+      }
+      return '';
+    }
+
+    const adminUsersMap = new Map();
+    const cachedAdminUsersMap = new Map();
+    const slotBookingsMap = new Map();
+    let adminDelegatedInitialized = false;
+
+    function initAdminDelegatedHandlers() {
+      if (adminDelegatedInitialized) return;
+      adminDelegatedInitialized = true;
+
+      const usersMgmtTbody = document.getElementById('adminUsersManagementTableBody');
+      if (usersMgmtTbody) {
+        usersMgmtTbody.addEventListener('click', (e) => {
+          const trigger = e.target.closest('[data-action]');
+          if (!trigger) return;
+          const action = trigger.dataset.action;
+          const userId = trigger.dataset.userId;
+          const userObj = userId ? adminUsersMap.get(userId) : null;
+          if (!userId) return;
+
+          if (action === 'toggle-dropdown') {
+            toggleUserDropdown(userId, e);
+          } else if (action === 'reset-password') {
+            openResetPasswordModal(userId, userObj?.full_name || userObj?.fullName || '');
+          } else if (action === 'change-email') {
+            openChangeEmailModal(userId, userObj?.full_name || userObj?.fullName || '', userObj?.email || '');
+          } else if (action === 'change-role') {
+            openChangeRoleModal(userId, userObj?.full_name || userObj?.fullName || '', userObj?.roles || [userObj?.role || 'user']);
+          } else if (action === 'block-user') {
+            toggleUserBlockStatus(userId, true);
+          } else if (action === 'unblock-user') {
+            toggleUserBlockStatus(userId, false);
+          }
+        });
+      }
+
+      const issuesTbody = document.getElementById('adminIssuesTableBody');
+      if (issuesTbody) {
+        issuesTbody.addEventListener('change', (e) => {
+          const sel = e.target.closest('select[data-action="change-issue-status"]');
+          if (sel && sel.dataset.issueId) {
+            changeIssueStatus(sel.dataset.issueId, sel.value);
+          }
+        });
+        issuesTbody.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="reply-issue"]');
+          if (btn && btn.dataset.issueId) {
+            openIssueReplyModal(btn.dataset.issueId);
+          }
+        });
+      }
+
+      const occupiedList = document.getElementById('occupiedSlotsList');
+      if (occupiedList) {
+        occupiedList.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action]');
+          if (!btn) return;
+          const action = btn.dataset.action;
+          if (action === 'cancel-booking' && btn.dataset.bookingId) {
+            cancelBookingSlot(btn.dataset.bookingId);
+          } else if (action === 'request-join' && btn.dataset.bookingId) {
+            requestJoinSlot(btn.dataset.bookingId);
+          } else if (action === 'remove-guest' && btn.dataset.bookingId && btn.dataset.guestId) {
+            removeGuestFromSlot(btn.dataset.bookingId, btn.dataset.guestId);
+          } else if (action === 'save-matchmaking' && btn.dataset.bookingId) {
+            saveMatchmakingSettings(btn.dataset.bookingId);
+          }
+        });
+        occupiedList.addEventListener('change', (e) => {
+          const cb = e.target.closest('input[data-action="toggle-auto-approve"]');
+          if (cb && cb.dataset.bookingId) {
+            toggleAutoApproveCheck(cb.dataset.bookingId);
+          }
+        });
+      }
+
+      const requestsList = document.getElementById('hostIncomingRequestsList');
+      if (requestsList) {
+        requestsList.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="respond-request"]');
+          if (btn && btn.dataset.requestId && btn.dataset.status) {
+            respondJoinRequest(btn.dataset.requestId, btn.dataset.status);
+          }
+        });
+      }
+
+      const matchmakingList = document.getElementById('openMatchmakingList');
+      if (matchmakingList) {
+        matchmakingList.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="respond-matchmaking"]');
+          if (btn && btn.dataset.bookingId) {
+            quickRespondMatchmaking(btn.dataset.bookingId);
+          }
+        });
+      }
+
+      const groundsGrid = document.getElementById('groundsGrid');
+      if (groundsGrid) {
+        groundsGrid.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="edit-ground"]');
+          if (btn && btn.dataset.groundId) {
+            openEditGroundModal(btn.dataset.groundId);
+          }
+        });
+      }
+
+      const gatewaysList = document.getElementById('gatewaysList');
+      if (gatewaysList) {
+        gatewaysList.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action]');
+          if (!btn) return;
+          if (btn.dataset.action === 'quick-force-unlock') {
+            quickForceUnlock();
+          } else if (btn.dataset.action === 'toggle-gateway' && btn.dataset.gatewayId && btn.dataset.nextStatus) {
+            toggleGateway(btn.dataset.gatewayId, btn.dataset.nextStatus);
+          }
+        });
+      }
+
+      const gwCtrl = document.getElementById('adminGatewaysControl');
+      if (gwCtrl) {
+        gwCtrl.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="toggle-gateway"]');
+          if (btn && btn.dataset.gatewayId && btn.dataset.nextStatus) {
+            toggleGateway(btn.dataset.gatewayId, btn.dataset.nextStatus);
+          }
+        });
+      }
+
+      const heatmapGrid = document.getElementById('venueHeatmapGrid');
+      if (heatmapGrid) {
+        heatmapGrid.addEventListener('click', (e) => {
+          const cell = e.target.closest('[data-action="open-slot-modal"]');
+          if (!cell) return;
+          const slotKey = cell.dataset.slotKey;
+          const ctx = slotKey ? slotBookingsMap.get(slotKey) : null;
+          if (ctx) {
+            openSlotBookingsModal(ctx.venueId, encodeURIComponent(ctx.timeSlot), ctx.venueName);
+          }
+        });
+      }
+
+      const slotModalContent = document.getElementById('adminSlotModalContent');
+      if (slotModalContent) {
+        slotModalContent.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action]');
+          if (!btn) return;
+          const action = btn.dataset.action;
+          if (action === 'cancel-slot-booking' && btn.dataset.slotKey) {
+            const ctx = slotBookingsMap.get(btn.dataset.slotKey);
+            if (ctx) adminCancelSlotBooking(ctx.bookingId, ctx.venueId, encodeURIComponent(ctx.slotTime), ctx.venueName);
+          } else if (action === 'ban-user' && btn.dataset.userId) {
+            const uName = slotBookingsMap.get(`user:${btn.dataset.userId}`) || 'Пользователь';
+            openBanUserModal(btn.dataset.userId, uName);
+          } else if (action === 'unban-user' && btn.dataset.userId) {
+            unbanUserByAdmin(btn.dataset.userId);
+          }
+        });
+      }
+
+      const editGroundBans = document.getElementById('editGroundBansList');
+      if (editGroundBans) {
+        editGroundBans.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="unban-from-ground"]');
+          if (btn && btn.dataset.userId) {
+            unbanUserByAdmin(btn.dataset.userId);
+            toggleEditGroundModal(false);
+          }
+        });
+      }
+
+      const bansTbody = document.getElementById('adminBansTableBody');
+      if (bansTbody) {
+        bansTbody.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="unban-user"]');
+          if (btn && btn.dataset.userId) {
+            unbanUserByAdmin(btn.dataset.userId);
+          }
+        });
+      }
+
+      const legacyUsersTbody = document.getElementById('adminUsersTableBody');
+      if (legacyUsersTbody) {
+        legacyUsersTbody.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action]');
+          if (!btn || !btn.dataset.userId) return;
+          const userId = btn.dataset.userId;
+          const userObj = cachedAdminUsersMap.get(userId);
+          const action = btn.dataset.action;
+          if (action === 'change-role') {
+            openChangeRoleModal(userId, userObj?.full_name || 'Без имени', userObj?.roles || [userObj?.role || 'user']);
+          } else if (action === 'unban-user') {
+            unbanUserByAdmin(userId);
+          } else if (action === 'ban-user') {
+            openBanUserModal(userId, userObj?.full_name || 'Без имени');
+          }
+        });
+      }
+
+      const eventsTbody = document.getElementById('adminEventsTableBody');
+      if (eventsTbody) {
+        eventsTbody.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="moderate-event"]');
+          if (btn && btn.dataset.eventId) {
+            openEventModerationModal(btn.dataset.eventId);
+          }
+        });
+      }
     }
 
     async function loadAdminUsers(showLoadingIndicator = false) {
@@ -1517,6 +1734,9 @@
             return;
           }
 
+          adminUsersMap.clear();
+          users.forEach(u => { if (u?.id) adminUsersMap.set(String(u.id), u); });
+
           tbody.innerHTML = users.map(u => {
             // Multi-Role Badges
             const roleBadge = `<div style="display:flex; flex-wrap:wrap; gap:4px;">${renderUserRolesBadges(u.roles, u.role)}</div>`;
@@ -1529,11 +1749,11 @@
               statusBadge = `<span style="display:inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3);"><span class="dot dot-offline" style="width:6px; height:6px;"></span> Заблокирован</span>`;
             }
 
-            const maskedIin = maskIIN(u.iin);
-            const maskedPhone = maskPhone(u.phone_number || u.phoneNumber);
-            const regDate = formatUserDate(u.created_at || u.createdAt);
+            const safeId = escapeHtml(u.id);
+            const maskedIin = escapeHtml(maskIIN(u.iin));
+            const maskedPhone = escapeHtml(maskPhone(u.phone_number || u.phoneNumber));
+            const regDate = escapeHtml(formatUserDate(u.created_at || u.createdAt));
             const emailHtml = u.email ? `<div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">✉️ ${escapeHtml(u.email)}</div>` : '';
-            const safeRolesJson = JSON.stringify(u.roles || [u.role || 'user']).replace(/"/g, '&quot;');
 
             return `
               <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.2s;">
@@ -1555,18 +1775,18 @@
                 </td>
                 <td style="padding: 12px; text-align: right;">
                   <div style="position: relative; display: inline-block;">
-                    <button onclick="toggleUserDropdown('${u.id}', event)" class="btn" style="width: auto; padding: 4px 10px; font-size: 14px; font-weight: bold; background: rgba(255,255,255,0.08); border: 1px solid var(--card-border);">⋮</button>
-                    <div id="userDropdown_${u.id}" class="user-dropdown-menu" style="display: none; position: absolute; right: 0; top: 100%; z-index: 100; min-width: 170px; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); padding: 6px 0; margin-top: 4px; text-align: left;">
-                      <a href="javascript:void(0)" onclick="openResetPasswordModal('${u.id}', '${escapeHtml(u.full_name)}')" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">🔑 Сменить пароль</a>
-                      <a href="javascript:void(0)" onclick="openChangeEmailModal('${u.id}', '${escapeHtml(u.full_name)}', '${escapeHtml(u.email || '')}')" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">✉️ Сменить почту</a>
-                      <a href="javascript:void(0)" onclick="openChangeRoleModal('${u.id}', '${escapeHtml(u.full_name)}', ${safeRolesJson})" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">🎭 Назначить роли</a>
+                    <button type="button" data-action="toggle-dropdown" data-user-id="${safeId}" class="btn" style="width: auto; padding: 4px 10px; font-size: 14px; font-weight: bold; background: rgba(255,255,255,0.08); border: 1px solid var(--card-border);">⋮</button>
+                    <div id="userDropdown_${safeId}" class="user-dropdown-menu" style="display: none; position: absolute; right: 0; top: 100%; z-index: 100; min-width: 170px; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); padding: 6px 0; margin-top: 4px; text-align: left;">
+                      <a href="javascript:void(0)" data-action="reset-password" data-user-id="${safeId}" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">🔑 Сменить пароль</a>
+                      <a href="javascript:void(0)" data-action="change-email" data-user-id="${safeId}" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">✉️ Сменить почту</a>
+                      <a href="javascript:void(0)" data-action="change-role" data-user-id="${safeId}" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">🎭 Назначить роли</a>
                       <hr style="border: none; border-top: 1px solid rgba(255,255,255,0.1); margin: 4px 0;">
                       ${u.status === 'ACTIVE'
-                        ? `<a href="javascript:void(0)" onclick="toggleUserBlockStatus('${u.id}', true)" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #f87171; text-decoration: none; font-size: 12px;">🚫 Заблокировать</a>`
+                        ? `<a href="javascript:void(0)" data-action="block-user" data-user-id="${safeId}" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #f87171; text-decoration: none; font-size: 12px;">🚫 Заблокировать</a>`
                         : `<span style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: rgba(255,255,255,0.3); font-size: 12px; cursor: not-allowed;">🚫 Заблокировать</span>`
                       }
                       ${u.status === 'BLOCKED'
-                        ? `<a href="javascript:void(0)" onclick="toggleUserBlockStatus('${u.id}', false)" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #34d399; text-decoration: none; font-size: 12px;">✅ Разблокировать</a>`
+                        ? `<a href="javascript:void(0)" data-action="unblock-user" data-user-id="${safeId}" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #34d399; text-decoration: none; font-size: 12px;">✅ Разблокировать</a>`
                         : `<span style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: rgba(255,255,255,0.3); font-size: 12px; cursor: not-allowed;">✅ Разблокировать</span>`
                       }
                     </div>
@@ -1879,6 +2099,7 @@
           }
 
           tbody.innerHTML = issues.map(iss => {
+            const safeIssueId = escapeHtml(iss.id);
             const rawDate = iss.created_at || iss.createdAt || new Date();
             const d = new Date(rawDate);
             const dateStr = !isNaN(d.getTime())
@@ -1895,13 +2116,14 @@
               statusBadge = `<span class="tag" style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4);">🟢 Решено</span>`;
             }
 
-            const userName = iss.user?.full_name || iss.user?.name || 'Неизвестный';
-            const phone = iss.user?.phone_number || iss.user?.phone || '';
-            const phoneFormatted = phone ? (phone.startsWith('+') ? phone : '+' + phone) : '—';
-            const userIin = iss.user?.iin || '—';
-            const groundName = iss.ground?.name || 'Школа №11';
-            const groundAddress = iss.ground?.address || '';
-            const messageText = iss.message || '—';
+            const userName = escapeHtml(iss.user?.full_name || iss.user?.name || 'Неизвестный');
+            const phoneRaw = String(iss.user?.phone_number || iss.user?.phone || '');
+            const phoneFormatted = phoneRaw ? (phoneRaw.startsWith('+') ? phoneRaw : '+' + phoneRaw) : '—';
+            const safeTelHref = phoneRaw.replace(/[^+\d]/g, '');
+            const userIin = escapeHtml(iss.user?.iin || '—');
+            const groundName = escapeHtml(iss.ground?.name || 'Школа №11');
+            const groundAddress = escapeHtml(iss.ground?.address || '');
+            const messageText = escapeHtml(iss.message || '—');
 
             let adminReplyHtml = '';
             if (iss.adminReply) {
@@ -1916,10 +2138,10 @@
               adminReplyHtml = `
                 <div style="margin-top: 8px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-left: 3px solid #10b981; border-radius: 8px; padding: 8px 12px; font-size: 11px;">
                   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; flex-wrap: wrap; gap: 4px;">
-                    <span style="font-weight: 700; color: #34d399;">💬 Ответ админа${repDateStr ? ` (${repDateStr})` : ''}</span>
+                    <span style="font-weight: 700; color: #34d399;">💬 Ответ админа${repDateStr ? ` (${escapeHtml(repDateStr)})` : ''}</span>
                     ${readBadge}
                   </div>
-                  <div style="color: #e2e8f0; white-space: pre-wrap; word-break: break-word;">${iss.adminReply}</div>
+                  <div style="color: #e2e8f0; white-space: pre-wrap; word-break: break-word;">${escapeHtml(iss.adminReply)}</div>
                 </div>
               `;
             }
@@ -1927,19 +2149,19 @@
             return `
               <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); vertical-align: top;">
                 <td style="padding: 12px 10px; font-family: monospace; font-size: 11px; color: #9ca3af; white-space: nowrap;">
-                  ${dateStr}
+                  ${escapeHtml(dateStr)}
                 </td>
                 <td style="padding: 12px 10px;">
                   <div style="font-weight: 700; color: #fff;">${userName}</div>
                   <div style="font-size: 11px; margin-top: 2px;">
-                    ${phone ? `<a href="tel:${phoneFormatted}" style="color: #38bdf8; text-decoration: none; font-weight: 600;">📞 ${phoneFormatted}</a>` : '<span style="color: var(--text-muted);">—</span>'}
+                    ${phoneRaw ? `<a href="tel:${escapeHtml(safeTelHref)}" style="color: #38bdf8; text-decoration: none; font-weight: 600;">📞 ${escapeHtml(phoneFormatted)}</a>` : '<span style="color: var(--text-muted);">—</span>'}
                   </div>
                   <div style="font-size: 10px; color: var(--text-muted); font-family: monospace;">ИИН: ${userIin}</div>
                 </td>
                 <td style="padding: 12px 10px;">
                   <div style="font-weight: 600; color: #e2e8f0;">${groundName}</div>
                   ${groundAddress ? `<div style="font-size: 11px; color: var(--text-muted);">${groundAddress}</div>` : ''}
-                  ${iss.booking ? `<div style="font-size: 10px; color: #34d399; margin-top: 2px;">Бронь: ${iss.booking.booking_date} (${iss.booking.start_time}–${iss.booking.end_time})</div>` : ''}
+                  ${iss.booking ? `<div style="font-size: 10px; color: #34d399; margin-top: 2px;">Бронь: ${escapeHtml(iss.booking.booking_date)} (${escapeHtml(iss.booking.start_time)}–${escapeHtml(iss.booking.end_time)})</div>` : ''}
                 </td>
                 <td style="padding: 12px 10px; line-height: 1.4;">
                   <div style="background: rgba(0,0,0,0.3); padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); color: #f3f4f6; font-size: 12px; white-space: pre-wrap; word-break: break-word;">${messageText}</div>
@@ -1950,12 +2172,12 @@
                 </td>
                 <td style="padding: 12px 10px; text-align: right; min-width: 170px;">
                   <div style="display: flex; flex-direction: column; gap: 8px; align-items: stretch;">
-                    <select onchange="changeIssueStatus('${iss.id}', this.value)" style="width: 100%; min-width: 135px; padding: 7px 10px; font-size: 12px; border-radius: 8px; background: #1e293b; color: #fff; border: 1px solid var(--card-border); cursor: pointer;">
+                    <select data-action="change-issue-status" data-issue-id="${safeIssueId}" style="width: 100%; min-width: 135px; padding: 7px 10px; font-size: 12px; border-radius: 8px; background: #1e293b; color: #fff; border: 1px solid var(--card-border); cursor: pointer;">
                       <option value="NEW" ${st === 'NEW' ? 'selected' : ''}>🔴 Новая</option>
                       <option value="IN_PROGRESS" ${st === 'IN_PROGRESS' ? 'selected' : ''}>🟡 В работе</option>
                       <option value="RESOLVED" ${st === 'RESOLVED' ? 'selected' : ''}>🟢 Решено</option>
                     </select>
-                    <button onclick="openIssueReplyModal('${iss.id}')" style="width: 100%; min-width: 135px; padding: 7px 12px; font-size: 12px; font-weight: 600; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; transition: all 0.2s; ${iss.adminReply ? 'background: #334155; color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4);' : 'background: #059669; color: #ffffff; border: none;'}">
+                    <button type="button" data-action="reply-issue" data-issue-id="${safeIssueId}" style="width: 100%; min-width: 135px; padding: 7px 12px; font-size: 12px; font-weight: 600; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; transition: all 0.2s; ${iss.adminReply ? 'background: #334155; color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4);' : 'background: #059669; color: #ffffff; border: none;'}">
                       ${iss.adminReply ? '✏️ Изменить ответ' : '✉️ Ответить'}
                     </button>
                   </div>
@@ -1967,7 +2189,7 @@
       } catch (err) {
         console.error('loadAdminIssues error:', err);
         if (tbody) {
-          tbody.innerHTML = `<tr><td colspan="6" style="padding: 24px; text-align: center; color: #f87171; font-size: 13px;">Ошибка загрузки обращений: ${err.message || err}</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="6" style="padding: 24px; text-align: center; color: #f87171; font-size: 13px;">Ошибка загрузки обращений: ${escapeHtml(err?.message || err)}</td></tr>`;
         }
       } finally {
         isLoadingIssues = false;
@@ -2082,6 +2304,7 @@
         const currentActiveUser = presetUsers.find(u => u.phone === activePhone);
 
         container.innerHTML = data.data.map(b => {
+          const safeBookingId = escapeHtml(b.id);
           const totalParticipants = 1 + (b.guests ? b.guests.length : 0);
           const isHost = b.host_user_id === currentUserId;
           const isGuest = b.guests && b.guests.some(g => g.user_id === currentUserId);
@@ -2092,7 +2315,7 @@
             actionBtn = `
               <div style="display: flex; align-items: center; gap: 8px;">
                 <span class="system-badge">👑 Вы хозяин слота</span>
-                <button class="btn btn-danger" style="width: auto; padding: 6px 12px; font-size: 12px;" onclick="cancelBookingSlot('${b.id}')">🚫 Отменить бронь</button>
+                <button type="button" class="btn btn-danger" style="width: auto; padding: 6px 12px; font-size: 12px;" data-action="cancel-booking" data-booking-id="${safeBookingId}">🚫 Отменить бронь</button>
               </div>
             `;
           } else if (isGuest) {
@@ -2106,7 +2329,7 @@
               actionBtn = '<span class="status-pill status-offline">❌ Заявка отклонена</span>';
             }
           } else {
-            actionBtn = `<button class="btn" style="width: auto; padding: 6px 14px; font-size: 12px;" onclick="requestJoinSlot('${b.id}')">🙋 Попроситься в команду</button>`;
+            actionBtn = `<button type="button" class="btn" style="width: auto; padding: 6px 14px; font-size: 12px;" data-action="request-join" data-booking-id="${safeBookingId}">🙋 Попроситься в команду</button>`;
           }
 
           let guestsListHtml = '';
@@ -2117,8 +2340,8 @@
                 <div style="display: flex; flex-wrap: wrap; gap: 6px;">
                   ${b.guests.map(g => `
                     <span style="background: rgba(255,255,255,0.06); padding: 4px 8px; border-radius: 6px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px;">
-                      <span>👤 ${g.user?.full_name || 'Гость'}</span>
-                      ${isHost ? `<button onclick="removeGuestFromSlot('${b.id}', '${g.id}')" title="Удалить из слота" style="background: none; border: none; color: #f87171; font-size: 14px; cursor: pointer; padding: 0 2px; font-weight: bold;">✕</button>` : ''}
+                      <span>👤 ${escapeHtml(g.user?.full_name || 'Гость')}</span>
+                      ${isHost ? `<button type="button" data-action="remove-guest" data-booking-id="${safeBookingId}" data-guest-id="${escapeHtml(g.id)}" title="Удалить из слота" style="background: none; border: none; color: #f87171; font-size: 14px; cursor: pointer; padding: 0 2px; font-weight: bold;">✕</button>` : ''}
                     </span>
                   `).join('')}
                 </div>
@@ -2135,22 +2358,22 @@
                 </div>
                 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 12px;">
                   <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: #fff;">
-                    <input type="checkbox" id="mmLooking_${b.id}" ${b.is_looking_for_players ? 'checked' : ''} style="accent-color: #f59e0b;" onchange="toggleAutoApproveCheck('${b.id}')">
+                    <input type="checkbox" id="mmLooking_${safeBookingId}" data-action="toggle-auto-approve" data-booking-id="${safeBookingId}" ${b.is_looking_for_players ? 'checked' : ''} style="accent-color: #f59e0b;">
                     🔥 Ищем игроков
                   </label>
 
                   <div style="display: flex; align-items: center; gap: 4px;">
                     <span style="color: var(--text-muted);">Требуется:</span>
-                    <input type="number" id="mmNeeded_${b.id}" value="${b.needed_players_count || 1}" min="1" max="14" style="width: 50px; padding: 2px 6px; font-size: 12px;">
+                    <input type="number" id="mmNeeded_${safeBookingId}" value="${Number(b.needed_players_count) || 1}" min="1" max="14" style="width: 50px; padding: 2px 6px; font-size: 12px;">
                     <span style="color: var(--text-muted);">чел.</span>
                   </div>
 
                   <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: #fff;">
-                    <input type="checkbox" id="mmAuto_${b.id}" ${b.auto_approve_players ? 'checked' : ''} ${!b.is_looking_for_players ? 'disabled' : ''} style="accent-color: #10b981;">
+                    <input type="checkbox" id="mmAuto_${safeBookingId}" ${b.auto_approve_players ? 'checked' : ''} ${!b.is_looking_for_players ? 'disabled' : ''} style="accent-color: #10b981;">
                     ⚡ Авто-прием заявок
                   </label>
 
-                  <button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #f59e0b, #d97706);" onclick="saveMatchmakingSettings('${b.id}')">💾 Сохранить</button>
+                  <button type="button" class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #f59e0b, #d97706);" data-action="save-matchmaking" data-booking-id="${safeBookingId}">💾 Сохранить</button>
                 </div>
               </div>
             `;
@@ -2160,12 +2383,12 @@
             <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--card-border); padding: 14px; border-radius: 12px; margin-bottom: 10px;">
               <div style="display: flex; justify-content: space-between; align-items: center;">
                 <div>
-                  <div style="font-weight: 700; font-size: 14px; color: #fff;">${b.ground.name}</div>
+                  <div style="font-weight: 700; font-size: 14px; color: #fff;">${escapeHtml(b.ground?.name || '')}</div>
                   <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-                    📅 ${b.booking_date} (${b.start_time} - ${b.end_time}) | 👤 Хозяин: <b>${b.host_user?.full_name || 'Неизвестен'}</b>
+                    📅 ${escapeHtml(b.booking_date)} (${escapeHtml(b.start_time)} - ${escapeHtml(b.end_time)}) | 👤 Хозяин: <b>${escapeHtml(b.host_user?.full_name || 'Неизвестен')}</b>
                   </div>
                   <div style="font-size: 12px; color: #34d399; margin-top: 4px;">
-                    👥 Участников: <b>${totalParticipants}/15</b> ${b.is_looking_for_players ? `<span style="color: #fbbf24; margin-left: 8px;">🔥 Ищем ${b.needed_players_count} чел.${b.auto_approve_players ? ' (⚡ Авто-прием)' : ''}</span>` : ''}
+                    👥 Участников: <b>${totalParticipants}/15</b> ${b.is_looking_for_players ? `<span style="color: #fbbf24; margin-left: 8px;">🔥 Ищем ${Number(b.needed_players_count) || 0} чел.${b.auto_approve_players ? ' (⚡ Авто-прием)' : ''}</span>` : ''}
                   </div>
                 </div>
                 <div>${actionBtn}</div>
@@ -2198,19 +2421,20 @@
         }
 
         container.innerHTML = data.data.map(r => {
+          const safeReqId = escapeHtml(r.id);
           let statusBadge = '';
           let actionButtons = '';
           if (r.status === 'PENDING_SPONTANEOUS') {
             statusBadge = '<span class="status-pill status-offline" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4);">⚡ Спонтанный вход у калитки</span>';
             actionButtons = `
-              <button class="btn" style="width: auto; padding: 6px 12px; font-size: 12px; background: linear-gradient(135deg, #10b981, #059669);" onclick="respondJoinRequest('${r.id}', 'APPROVED')">✅ Принять & Открыть замок</button>
-              <button class="btn btn-danger" style="width: auto; padding: 6px 12px; font-size: 12px; margin-left: 6px;" onclick="respondJoinRequest('${r.id}', 'REJECTED')">❌ Отклонить</button>
+              <button type="button" class="btn" style="width: auto; padding: 6px 12px; font-size: 12px; background: linear-gradient(135deg, #10b981, #059669);" data-action="respond-request" data-request-id="${safeReqId}" data-status="APPROVED">✅ Принять & Открыть замок</button>
+              <button type="button" class="btn btn-danger" style="width: auto; padding: 6px 12px; font-size: 12px; margin-left: 6px;" data-action="respond-request" data-request-id="${safeReqId}" data-status="REJECTED">❌ Отклонить</button>
             `;
           } else if (r.status === 'PENDING') {
             statusBadge = '<span class="status-pill status-offline">⏳ На рассмотрении</span>';
             actionButtons = `
-              <button class="btn" style="width: auto; padding: 6px 12px; font-size: 12px; background: linear-gradient(135deg, #10b981, #059669);" onclick="respondJoinRequest('${r.id}', 'APPROVED')">✅ Принять</button>
-              <button class="btn btn-danger" style="width: auto; padding: 6px 12px; font-size: 12px; margin-left: 6px;" onclick="respondJoinRequest('${r.id}', 'REJECTED')">❌ Отклонить</button>
+              <button type="button" class="btn" style="width: auto; padding: 6px 12px; font-size: 12px; background: linear-gradient(135deg, #10b981, #059669);" data-action="respond-request" data-request-id="${safeReqId}" data-status="APPROVED">✅ Принять</button>
+              <button type="button" class="btn btn-danger" style="width: auto; padding: 6px 12px; font-size: 12px; margin-left: 6px;" data-action="respond-request" data-request-id="${safeReqId}" data-status="REJECTED">❌ Отклонить</button>
             `;
           } else if (r.status === 'APPROVED') {
             statusBadge = '<span class="status-pill status-online">✅ Одобрено</span>';
@@ -2218,17 +2442,17 @@
             statusBadge = '<span class="status-pill status-offline">❌ Отклонено</span>';
           }
 
-          const groundName = r.booking?.ground?.name || 'Спортивная площадка';
-          const bookingDate = r.booking?.booking_date || '';
-          const bookingTime = r.booking ? `${r.booking.start_time} - ${r.booking.end_time}` : '';
-          const applicantFullName = (r.user_name && !r.user_name.includes('?')) ? r.user_name : (r.user?.full_name || 'Участник');
+          const groundName = escapeHtml(r.booking?.ground?.name || 'Спортивная площадка');
+          const bookingDate = escapeHtml(r.booking?.booking_date || '');
+          const bookingTime = r.booking ? `${escapeHtml(r.booking.start_time)} - ${escapeHtml(r.booking.end_time)}` : '';
+          const applicantFullName = escapeHtml((r.user_name && !r.user_name.includes('?')) ? r.user_name : (r.user?.full_name || 'Участник'));
 
           return `
             <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--card-border); padding: 14px; border-radius: 12px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
               <div>
                 <div style="font-weight: 700; font-size: 14px; color: #fff;">👤 ${applicantFullName}</div>
                 <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
-                  ИИН: <b>${r.user_iin}</b> | Тел: <b>${r.user_phone}</b>
+                  ИИН: <b>${escapeHtml(r.user_iin || '—')}</b> | Тел: <b>${escapeHtml(r.user_phone || '—')}</b>
                 </div>
                 <div style="font-size: 12px; color: #60a5fa; margin-top: 4px;">
                   🏟️ ${groundName} (${bookingDate} ${bookingTime})
@@ -2340,7 +2564,7 @@
     }
 
     async function loadGrounds() {
-      const res = await fetch(`${API_BASE}/grounds`);
+      const res = await adminFetch(`${API_BASE}/admin/grounds`);
       const data = await res.json();
       if (!data.success) return;
 
@@ -2349,26 +2573,30 @@
       const select = document.getElementById('bookGroundSelect');
       const qrSelect = document.getElementById('qrUnlockTokenSelect');
       
-      grid.innerHTML = data.data.map(g => `
+      grid.innerHTML = data.data.map(g => {
+        const safeGroundId = escapeHtml(g.id);
+        const safeType = escapeHtml(g.type || '');
+        return `
         <div class="ground-card">
           <div class="ground-header">
-            <span class="ground-title">${g.name}</span>
+            <span class="ground-title">${escapeHtml(g.name)}</span>
             <div>
-              <span class="tag tag-${g.type}">${g.type}</span>
-              <button class="btn" style="width: auto; padding: 2px 8px; font-size: 11px; margin-left: 6px; background: rgba(255,255,255,0.1);" onclick="openEditGroundModal('${g.id}')">✏️ Редактировать</button>
+              <span class="tag tag-${safeType}">${safeType}</span>
+              <button type="button" class="btn" style="width: auto; padding: 2px 8px; font-size: 11px; margin-left: 6px; background: rgba(255,255,255,0.1);" data-action="edit-ground" data-ground-id="${safeGroundId}">✏️ Редактировать</button>
             </div>
           </div>
-          <div style="font-size: 13px; color: var(--text-muted);">${g.address}</div>
+          <div style="font-size: 13px; color: var(--text-muted);">${escapeHtml(g.address)}</div>
           <div style="font-size: 13px; margin-top: 6px;">
-            💰 Стоимость: <b>${g.cost_per_hour === 0 ? '0 ₸ (Бесплатно)' : g.cost_per_hour + ' ₸/час'}</b> | 📍 ${g.latitude.toFixed(4)}, ${g.longitude.toFixed(4)} (Радиус: ${g.allowed_radius_meters || 50}м)
+            💰 Стоимость: <b>${g.cost_per_hour === 0 ? '0 ₸ (Бесплатно)' : escapeHtml(g.cost_per_hour) + ' ₸/час'}</b> | 📍 ${Number(g.latitude).toFixed(4)}, ${Number(g.longitude).toFixed(4)} (Радиус: ${Number(g.allowed_radius_meters) || 50}м)
           </div>
-          <div class="qr-badge">🚪 QR дверного замка: ${g.qr_code_token}</div>
+          <div class="qr-badge">🚪 QR дверного замка: ${escapeHtml(g.qr_code_token)}</div>
         </div>
-      `).join('');
+      `;
+      }).join('');
 
-      select.innerHTML = data.data.map(g => `<option value="${g.id}">${g.name}</option>`).join('');
+      select.innerHTML = data.data.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join('');
       if (qrSelect) {
-        qrSelect.innerHTML = data.data.map(g => `<option value="${g.qr_code_token}">${g.qr_code_token} (${g.name})</option>`).join('');
+        qrSelect.innerHTML = data.data.map(g => `<option value="${escapeHtml(g.qr_code_token)}">${escapeHtml(g.qr_code_token)} (${escapeHtml(g.name)})</option>`).join('');
       }
     }
 
@@ -2446,18 +2674,18 @@
             </div>
 
             <div style="font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 6px;">
-              ${lockData.name || 'Школа №11'}
+              ${escapeHtml(lockData.name || 'Школа №11')}
             </div>
 
             <!-- Parameters Grid -->
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 11px; margin-bottom: 10px; background: rgba(0,0,0,0.25); padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.05);">
               <div>
                 <span style="color: var(--text-muted);">Батарея:</span>
-                <span style="font-weight: 700; color: ${batteryColor}; margin-left: 4px;">🔋 ${battery}%</span>
+                <span style="font-weight: 700; color: ${batteryColor}; margin-left: 4px;">🔋 ${Number(battery)}%</span>
               </div>
               <div>
                 <span style="color: var(--text-muted);">Шлюз:</span>
-                <span style="font-weight: 600; color: #38bdf8; margin-left: 4px;">📶 ${lockData.wifiGateway || 'ONLINE'}</span>
+                <span style="font-weight: 600; color: #38bdf8; margin-left: 4px;">📶 ${escapeHtml(lockData.wifiGateway || 'ONLINE')}</span>
               </div>
               <div style="grid-column: span 2; display: flex; align-items: center; gap: 4px;">
                 <span style="color: var(--text-muted);">Состояние:</span>
@@ -2466,7 +2694,7 @@
             </div>
 
             <!-- Emergency Force Unlock Button -->
-            <button class="btn btn-danger" style="width: 100%; padding: 7px 12px; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 6px;" onclick="quickForceUnlock()">
+            <button type="button" class="btn btn-danger" style="width: 100%; padding: 7px 12px; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 6px;" data-action="quick-force-unlock">
               <span>⚡ Экстренно открыть замок</span>
             </button>
           </div>
@@ -2482,12 +2710,12 @@
                 return `
                   <div style="margin-bottom: 6px; padding: 8px 10px; background: rgba(255,255,255,0.02); border: 1px solid var(--card-border); border-radius: 8px; font-size: 11px; display: flex; justify-content: space-between; align-items: center;">
                     <div>
-                      <div style="font-weight: 600; color: #e2e8f0;">${gw.gateway_name}</div>
+                      <div style="font-weight: 600; color: #e2e8f0;">${escapeHtml(gw.gateway_name)}</div>
                       <span class="status-pill status-${gwClass}" style="font-size: 10px; padding: 1px 6px; margin-top: 2px;">
                         <span class="dot dot-${gwClass}"></span> ${gwOnline ? 'В сети' : 'Отключен'}
                       </span>
                     </div>
-                    <button class="btn" style="width: auto; padding: 3px 8px; font-size: 10px; font-weight: bold; background: ${gwOnline ? 'rgba(239, 68, 68, 0.2)' : 'rgba(16, 185, 129, 0.2)'}; border: 1px solid ${gwOnline ? '#ef4444' : '#10b981'}; color: ${gwOnline ? '#fca5a5' : '#6ee7b7'};" onclick="toggleGateway('${gw.id}', '${gwOnline ? 'offline' : 'online'}')">
+                    <button type="button" class="btn" style="width: auto; padding: 3px 8px; font-size: 10px; font-weight: bold; background: ${gwOnline ? 'rgba(239, 68, 68, 0.2)' : 'rgba(16, 185, 129, 0.2)'}; border: 1px solid ${gwOnline ? '#ef4444' : '#10b981'}; color: ${gwOnline ? '#fca5a5' : '#6ee7b7'};" data-action="toggle-gateway" data-gateway-id="${escapeHtml(gw.id)}" data-next-status="${gwOnline ? 'offline' : 'online'}">
                       ${gwOnline ? '🔴 Выкл' : '🟢 Вкл'}
                     </button>
                   </div>
@@ -2507,8 +2735,8 @@
                 </span>
                 <span style="font-weight: 700; color: #10b981; font-size: 11px;">🔋 85%</span>
               </div>
-              <div style="font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 8px;">${currentLockName}</div>
-              <button class="btn btn-danger" style="width: 100%; padding: 7px 12px; font-size: 11px; font-weight: 700;" onclick="quickForceUnlock()">
+              <div style="font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 8px;">${escapeHtml(currentLockName)}</div>
+              <button type="button" class="btn btn-danger" style="width: 100%; padding: 7px 12px; font-size: 11px; font-weight: 700;" data-action="quick-force-unlock">
                 ⚡ Экстренно открыть замок
               </button>
             </div>
@@ -2677,10 +2905,10 @@
       if (data.success && data.data.isValid) {
         const d = data.data;
         const formattedDate = new Date(d.birthDate).toLocaleDateString('ru-RU');
-        log.innerHTML = `✅ <b>ИИН ВАЛИДЕН</b>\n🎂 Дата рождения: ${formattedDate}\n👤 Пол: ${d.gender === 'male' ? 'Мужской (Код ' + iin[6] + ')' : 'Женский (Код ' + iin[6] + ')'}\n🔢 Контрольный разряд: Сверен (12-я цифра = ${iin[11]})`;
+        log.innerHTML = `✅ <b>ИИН ВАЛИДЕН</b>\n🎂 Дата рождения: ${escapeHtml(formattedDate)}\n👤 Пол: ${d.gender === 'male' ? 'Мужской (Код ' + escapeHtml(iin[6]) + ')' : 'Женский (Код ' + escapeHtml(iin[6]) + ')'}\n🔢 Контрольный разряд: Сверен (12-я цифра = ${escapeHtml(iin[11])})`;
         log.style.color = '#34d399';
       } else {
-        log.innerHTML = `❌ <b>ОШИБКА ВАЛИДАЦИИ ИИН</b>\nПричина: ${data.data?.error || 'Неверный формат'}`;
+        log.innerHTML = `❌ <b>ОШИБКА ВАЛИДАЦИИ ИИН</b>\nПричина: ${escapeHtml(data.data?.error || 'Неверный формат')}`;
         log.style.color = '#f87171';
       }
     }
@@ -2808,7 +3036,7 @@
             <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
               <div>
                 🟢 <b>У вас есть активный доступ к площадке!</b><br>
-                <span style="font-size: 12px; color: #a7f3d0;">🏟️ ${d.ground_name} (${d.timeSlot}) | 👤 ${d.role}</span>
+                <span style="font-size: 12px; color: #a7f3d0;">🏟️ ${escapeHtml(d.ground_name)} (${escapeHtml(d.timeSlot)}) | 👤 ${escapeHtml(d.role)}</span>
               </div>
               <button class="btn" style="width: auto; padding: 6px 14px; font-size: 12px; background: linear-gradient(135deg, #10b981, #059669);" onclick="unlockAppButton()">🔓 1-Click Открыть</button>
             </div>
@@ -2852,8 +3080,8 @@
         const ctrl = document.getElementById('adminGatewaysControl');
         ctrl.innerHTML = data.data.map(gw => `
           <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.05); padding:10px; border-radius:8px; margin-bottom:8px;">
-            <div><b>${gw.gateway_name}</b> (Статус: ${gw.status})</div>
-            <button class="${gw.status === 'online' ? 'btn btn-danger' : 'btn'}" style="width:auto; padding:6px 12px;" onclick="toggleGateway('${gw.id}', '${gw.status === 'online' ? 'offline' : 'online'}')">
+            <div><b>${escapeHtml(gw.gateway_name)}</b> (Статус: ${escapeHtml(gw.status)})</div>
+            <button type="button" class="${gw.status === 'online' ? 'btn btn-danger' : 'btn'}" style="width:auto; padding:6px 12px;" data-action="toggle-gateway" data-gateway-id="${escapeHtml(gw.id)}" data-next-status="${gw.status === 'online' ? 'offline' : 'online'}">
               Переключить в ${gw.status === 'online' ? 'ОФЛАЙН (Сбой 5G)' : 'ОНЛАЙН'}
             </button>
           </div>
@@ -2879,14 +3107,14 @@
           document.getElementById('analyticsAvgTeam').innerText = `${d.averageTeamSize} чел.`;
         }
 
-        const groundsRes = await fetch(`${API_BASE}/grounds`);
+        const groundsRes = await adminFetch(`${API_BASE}/admin/grounds`);
         const groundsData = await groundsRes.json();
         if (groundsData.success) {
           const select = document.getElementById('analyticsVenueSelect');
-          if (select) select.innerHTML = groundsData.data.map(g => `<option value="${g.id}">${g.name}</option>`).join('');
+          if (select) select.innerHTML = groundsData.data.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join('');
           
           const forceUnlockSelect = document.getElementById('adminForceUnlockGroundSelect');
-          if (forceUnlockSelect) forceUnlockSelect.innerHTML = groundsData.data.map(g => `<option value="${g.id}">${g.name}</option>`).join('');
+          if (forceUnlockSelect) forceUnlockSelect.innerHTML = groundsData.data.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join('');
 
           if (groundsData.data.length && select) {
             await loadVenueHeatmap();
@@ -2933,20 +3161,24 @@
         const data = await res.json();
         if (data.success) {
           const d = data.data;
-          container.innerHTML = d.hourlyMatrix.map(slot => {
+          container.innerHTML = d.hourlyMatrix.map((slot, idx) => {
             const isClickable = slot.bookingsCount > 0;
-            const clickAttr = isClickable 
-              ? `onclick="openSlotBookingsModal('${venueId}', '${encodeURIComponent(slot.timeSlot)}', '${escapeHtml(venueName)}')"` 
+            const slotKey = `hm_${venueId}_${idx}`;
+            if (isClickable) {
+              slotBookingsMap.set(slotKey, { venueId, timeSlot: slot.timeSlot, venueName });
+            }
+            const clickAttr = isClickable
+              ? `data-action="open-slot-modal" data-slot-key="${escapeHtml(slotKey)}"`
               : '';
-            const titleAttr = isClickable 
-              ? `title="Нажмите, чтобы просмотреть список броней и игроков на этот слот"` 
+            const titleAttr = isClickable
+              ? `title="Нажмите, чтобы просмотреть список броней и игроков на этот слот"`
               : `title="В этот слот нет активных бронирований"`;
 
             return `
-              <div class="heatmap-cell level-${slot.level} ${isClickable ? 'clickable' : ''}" ${clickAttr} ${titleAttr}>
-                <div style="font-size: 13px; font-weight: 700; color: #fff;">${slot.timeSlot}</div>
-                <div style="font-size: 12px; margin-top: 4px;">📅 Слотов: <b>${slot.bookingsCount}</b></div>
-                <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">👥 Игроков: ${slot.totalPlayers}</div>
+              <div class="heatmap-cell level-${escapeHtml(slot.level)} ${isClickable ? 'clickable' : ''}" ${clickAttr} ${titleAttr}>
+                <div style="font-size: 13px; font-weight: 700; color: #fff;">${escapeHtml(slot.timeSlot)}</div>
+                <div style="font-size: 12px; margin-top: 4px;">📅 Слотов: <b>${Number(slot.bookingsCount) || 0}</b></div>
+                <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">👥 Игроков: ${Number(slot.totalPlayers) || 0}</div>
                 ${isClickable ? '<div style="font-size: 10px; color: #38bdf8; margin-top: 6px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 3px;">🔍 Подробнее</div>' : ''}
               </div>
             `;
@@ -2968,7 +3200,7 @@
       const contentEl = document.getElementById('adminSlotModalContent');
 
       if (titleEl) {
-        titleEl.innerHTML = `📅 Бронирования на ${slotTime} <span style="font-size: 13px; font-weight: normal; color: var(--text-muted);">(${venueName || 'Площадка'})</span>`;
+        titleEl.innerHTML = `📅 Бронирования на ${escapeHtml(slotTime)} <span style="font-size: 13px; font-weight: normal; color: var(--text-muted);">(${escapeHtml(venueName || 'Площадка')})</span>`;
       }
       if (contentEl) {
         contentEl.innerHTML = `
@@ -2990,7 +3222,7 @@
             <div style="text-align: center; padding: 40px 20px; color: var(--text-muted); background: rgba(255,255,255,0.02); border-radius: 14px; border: 1px dashed var(--card-border);">
               <div style="font-size: 32px; margin-bottom: 8px;">📭</div>
               <div style="font-size: 14px; font-weight: 600; color: #fff; margin-bottom: 4px;">Нет активных бронирований</div>
-              <div style="font-size: 12px;">На слот ${slotTime} нет записей в системе.</div>
+              <div style="font-size: 12px;">На слот ${escapeHtml(slotTime)} нет записей в системе.</div>
             </div>
           `;
           return;
@@ -3002,7 +3234,7 @@
         contentEl.innerHTML = `
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 12px; color: var(--text-muted); padding: 0 4px;">
             <div>Всего записей: <b style="color: #fff;">${bookings.length}</b></div>
-            <div>Площадка: <b style="color: #10b981;">${ground.name}</b></div>
+            <div>Площадка: <b style="color: #10b981;">${escapeHtml(ground.name)}</b></div>
           </div>
           <div style="display: flex; flex-direction: column; gap: 14px;">
             ${bookings.map((b) => {
@@ -3030,9 +3262,16 @@
 
               const statusColor = b.status === 'confirmed' ? '#10b981' : b.status === 'completed' ? '#38bdf8' : '#ef4444';
               const statusBg = b.status === 'confirmed' ? 'rgba(16, 185, 129, 0.15)' : b.status === 'completed' ? 'rgba(56, 189, 248, 0.15)' : 'rgba(239, 68, 68, 0.15)';
-              const user = b.user;
+              const user = b.user || {};
+              const safeUserId = escapeHtml(user.id || '');
               const formattedDate = new Date(b.created_at).toLocaleString('ru-RU');
-              const safeUserName = (user.full_name || 'Пользователь').replace(/'/g, "\\'");
+              const phoneStr = String(user.phone || '');
+              const safeTel = phoneStr.replace(/[^+\d]/g, '');
+              const sbKey = `sb_${b.id}`;
+              slotBookingsMap.set(sbKey, { bookingId: b.id, venueId, slotTime, venueName });
+              if (user.id) {
+                slotBookingsMap.set(`user:${user.id}`, user.full_name || 'Пользователь');
+              }
 
               return `
                 <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--card-border); border-radius: 14px; padding: 16px; transition: all 0.2s ease;">
@@ -3044,11 +3283,11 @@
                         ${user.is_banned ? '<span style="font-size: 10px; background: rgba(239, 68, 68, 0.2); color: #f87171; padding: 2px 6px; border-radius: 6px; border: 1px solid rgba(239,68,68,0.4);">⛔ Заблокирован</span>' : ''}
                       </div>
                       <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">
-                        Бронь #${b.id.slice(0, 8)} • Дата игры: <b style="color: #e2e8f0;">${b.booking_date}</b>
+                        Бронь #${escapeHtml(String(b.id).slice(0, 8))} • Дата игры: <b style="color: #e2e8f0;">${escapeHtml(b.booking_date)}</b>
                       </div>
                     </div>
                     <span style="font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 20px; background: ${statusBg}; color: ${statusColor}; border: 1px solid ${statusColor}40;">
-                      ${b.status_label}
+                      ${escapeHtml(b.status_label)}
                     </span>
                   </div>
 
@@ -3056,7 +3295,7 @@
                   <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; font-size: 12px; margin-bottom: 12px;">
                     <div>
                       <span style="color: var(--text-muted);">📞 Телефон:</span> 
-                      <a href="tel:${user.phone}" style="color: #38bdf8; font-weight: 600; text-decoration: underline; margin-left: 4px;">${user.phone}</a>
+                      <a href="tel:${escapeHtml(safeTel)}" style="color: #38bdf8; font-weight: 600; text-decoration: underline; margin-left: 4px;">${escapeHtml(phoneStr)}</a>
                     </div>
                     <div>
                       <span style="color: var(--text-muted);">✉️ Email:</span> 
@@ -3064,15 +3303,15 @@
                     </div>
                     <div>
                       <span style="color: var(--text-muted);">🪪 ИИН:</span> 
-                      <span style="color: ${user.iin && user.iin !== 'Не указан' ? '#e2e8f0' : 'var(--text-muted)'}; font-weight: 600; margin-left: 4px;">${user.iin || 'Не указан'}</span>
+                      <span style="color: ${user.iin && user.iin !== 'Не указан' ? '#e2e8f0' : 'var(--text-muted)'}; font-weight: 600; margin-left: 4px;">${escapeHtml(user.iin || 'Не указан')}</span>
                     </div>
                     <div>
                       <span style="color: var(--text-muted);">⏱️ Время слота:</span> 
-                      <span style="color: #10b981; font-weight: 700; margin-left: 4px;">${b.time_slot}</span>
+                      <span style="color: #10b981; font-weight: 700; margin-left: 4px;">${escapeHtml(b.time_slot)}</span>
                     </div>
                     <div style="grid-column: 1 / -1;">
                       <span style="color: var(--text-muted);">🕒 Создано в системе:</span> 
-                      <span style="color: #94a3b8; margin-left: 4px;">${formattedDate}</span>
+                      <span style="color: #94a3b8; margin-left: 4px;">${escapeHtml(formattedDate)}</span>
                     </div>
                   </div>
 
@@ -3083,7 +3322,7 @@
                       <div style="display: flex; flex-wrap: wrap; gap: 6px;">
                         ${b.guests.map(g => `
                           <span style="background: rgba(255,255,255,0.06); padding: 2px 8px; border-radius: 6px; color: #e2e8f0;">
-                            ${escapeHtml(g.full_name)} (${g.phone})
+                            ${escapeHtml(g.full_name)} (${escapeHtml(g.phone)})
                           </span>
                         `).join('')}
                       </div>
@@ -3093,16 +3332,16 @@
                   <!-- Quick Admin Action Buttons -->
                   <div style="display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.04); justify-content: flex-end;">
                     ${isCancellable ? `
-                      <button class="btn" style="width: auto; padding: 5px 12px; font-size: 11px; background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);" onclick="adminCancelSlotBooking('${b.id}', '${venueId}', '${encodeURIComponent(slotTime)}', '${escapeHtml(venueName)}')">
+                      <button type="button" class="btn" style="width: auto; padding: 5px 12px; font-size: 11px; background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);" data-action="cancel-slot-booking" data-slot-key="${escapeHtml(sbKey)}">
                         🚫 Отменить бронь
                       </button>
                     ` : ''}
                     ${!user.is_banned ? `
-                      <button class="btn" style="width: auto; padding: 5px 12px; font-size: 11px; background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4);" onclick="openBanUserModal('${user.id}', '${safeUserName}')">
+                      <button type="button" class="btn" style="width: auto; padding: 5px 12px; font-size: 11px; background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4);" data-action="ban-user" data-user-id="${safeUserId}">
                         ⛔ Заблокировать пользователя
                       </button>
                     ` : `
-                      <button class="btn" style="width: auto; padding: 5px 12px; font-size: 11px; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4);" onclick="unbanUserByAdmin('${user.id}')">
+                      <button type="button" class="btn" style="width: auto; padding: 5px 12px; font-size: 11px; background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4);" data-action="unban-user" data-user-id="${safeUserId}">
                         ✅ Разблокировать пользователя
                       </button>
                     `}
@@ -3113,7 +3352,7 @@
           </div>
         `;
       } catch (err) {
-        contentEl.innerHTML = `<div style="color: #f87171; text-align: center; padding: 30px;">Ошибка загрузки данных слота: ${err.message}</div>`;
+        contentEl.innerHTML = `<div style="color: #f87171; text-align: center; padding: 30px;">Ошибка загрузки данных слота: ${escapeHtml(err?.message || err)}</div>`;
       }
     }
 
@@ -3232,7 +3471,7 @@
           statusBox.innerHTML = `✅ <b>ИИН валиден</b> (${genderText})`;
           statusBox.style.color = '#34d399';
         } else {
-          statusBox.innerHTML = `❌ ${data.data?.error || 'Неверный ИИН'}`;
+          statusBox.innerHTML = `❌ ${escapeHtml(data.data?.error || 'Неверный ИИН')}`;
           statusBox.style.color = '#f87171';
         }
       } catch (err) {
@@ -3355,10 +3594,10 @@
             bansContainer.innerHTML = bans.map(b => `
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.06);">
                 <div>
-                  <span style="color: #fff; font-weight: 600;">${b.user?.full_name || 'Пользователь'}</span>
-                  <span style="color: #fca5a5;">(${b.reason})</span>
+                  <span style="color: #fff; font-weight: 600;">${escapeHtml(b.user?.full_name || 'Пользователь')}</span>
+                  <span style="color: #fca5a5;">(${escapeHtml(b.reason)})</span>
                 </div>
-                <button class="btn" style="width: auto; padding: 2px 8px; font-size: 10px; background: #10b981;" onclick="unbanUserByAdmin('${b.user_id}'); toggleEditGroundModal(false);">🔓 Снять бан</button>
+                <button type="button" class="btn" style="width: auto; padding: 2px 8px; font-size: 10px; background: #10b981;" data-action="unban-from-ground" data-user-id="${escapeHtml(b.user_id)}">🔓 Снять бан</button>
               </div>
             `).join('');
           }
@@ -3408,16 +3647,17 @@
           const ground = b.ground || null;
           const bannedUntilStr = user.banned_until ? new Date(user.banned_until).toLocaleString('ru-RU') : (b.banned_until ? new Date(b.banned_until).toLocaleString('ru-RU') : '24 часа');
           const groundDisplayName = ground && ground.name ? ground.name : '🌐 Все площадки (Глобальный)';
+          const safeBanUserId = escapeHtml(user.id || '');
 
           return `
             <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
               <td style="padding: 8px;">
-                <div style="font-weight: 700; color: #fff;">${user.full_name || 'Неизвестен'} ${user.role === 'admin' ? '<span class="system-badge">Admin</span>' : ''}</div>
-                <div style="font-size: 11px; color: var(--text-muted);">ИИН: ${user.iin || '--'} | Тел: ${user.phone_number || '--'}</div>
+                <div style="font-weight: 700; color: #fff;">${escapeHtml(user.full_name || 'Неизвестен')} ${user.role === 'admin' ? '<span class="system-badge">Admin</span>' : ''}</div>
+                <div style="font-size: 11px; color: var(--text-muted);">ИИН: ${escapeHtml(user.iin || '--')} | Тел: ${escapeHtml(user.phone_number || '--')}</div>
               </td>
-              <td style="padding: 8px; color: #93c5fd; font-weight: 600;">${groundDisplayName}</td>
-              <td style="padding: 8px; color: #fca5a5;">${b.reason}</td>
-              <td style="padding: 8px; color: var(--text-muted);">${bannedUntilStr}</td>
+              <td style="padding: 8px; color: #93c5fd; font-weight: 600;">${escapeHtml(groundDisplayName)}</td>
+              <td style="padding: 8px; color: #fca5a5;">${escapeHtml(b.reason || '')}</td>
+              <td style="padding: 8px; color: var(--text-muted);">${escapeHtml(bannedUntilStr)}</td>
               <td style="padding: 8px;">
                 ${isResolved 
                   ? '<span class="status-pill status-online">🟢 Снят / Амнистирован</span>' 
@@ -3425,7 +3665,7 @@
               </td>
               <td style="padding: 8px; text-align: right;">
                 ${!isResolved || user.is_banned
-                  ? `<button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #10b981, #059669);" onclick="unbanUserByAdmin('${user.id}')">🔓 Снять бан</button>`
+                  ? `<button type="button" class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #10b981, #059669);" data-action="unban-user" data-user-id="${safeBanUserId}">🔓 Снять бан</button>`
                   : '<span style="font-size: 11px; color: var(--text-muted);">--</span>'}
               </td>
             </tr>
@@ -3530,30 +3770,33 @@
         return;
       }
 
+      cachedAdminUsersMap.clear();
+      filteredUsers.forEach(u => { if (u?.id) cachedAdminUsersMap.set(String(u.id), u); });
+
       tableBody.innerHTML = filteredUsers.map(u => {
         const isBanned = u.is_banned;
         const bannedUntilStr = u.banned_until ? new Date(u.banned_until).toLocaleString('ru-RU') : '';
         const createdAtStr = (u.created_at || u.createdAt) ? new Date(u.created_at || u.createdAt).toLocaleString('ru-RU') : '--';
         const isNew = (u.created_at || u.createdAt) && new Date(u.created_at || u.createdAt).getTime() >= twentyFourHoursAgo;
         const shortId = u.id ? (u.id.length > 8 ? u.id.substring(0, 8) + '...' : u.id) : '--';
-        const safeName = (u.full_name || 'Без имени').replace(/'/g, "\\'");
+        const safeUserId = escapeHtml(u.id || '');
 
         return `
           <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
-            <td style="padding: 8px; font-family: monospace; color: #94a3b8; font-size: 11px;" title="${u.id}">
-              ${shortId}
+            <td style="padding: 8px; font-family: monospace; color: #94a3b8; font-size: 11px;" title="${safeUserId}">
+              ${escapeHtml(shortId)}
             </td>
             <td style="padding: 8px;">
               <div style="font-weight: 700; color: #fff; display: flex; align-items: center; gap: 6px;">
-                <span>${u.full_name || 'Без имени'}</span>
+                <span>${escapeHtml(u.full_name || 'Без имени')}</span>
                 ${isNew ? '<span style="font-size: 10px; background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(52,211,153,0.3); padding: 1px 6px; border-radius: 10px; font-weight: 700;">NEW</span>' : ''}
               </div>
               <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">
-                Тел: ${u.phone_number || '--'} | ИИН: ${u.iin || '--'}
+                Тел: ${escapeHtml(u.phone_number || '--')} | ИИН: ${escapeHtml(u.iin || '--')}
               </div>
             </td>
             <td style="padding: 8px; color: #e2e8f0; font-size: 11px; font-weight: 500;">
-              📅 ${createdAtStr}
+              📅 ${escapeHtml(createdAtStr)}
             </td>
             <td style="padding: 8px;">
               <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
@@ -3561,16 +3804,16 @@
                   ${renderUserRolesBadges(u.roles, u.role)}
                 </div>
                 ${isBanned 
-                  ? `<span class="status-pill status-offline" style="font-size: 10px;">🔴 Заблокирован до ${bannedUntilStr}</span>` 
+                  ? `<span class="status-pill status-offline" style="font-size: 10px;">🔴 Заблокирован до ${escapeHtml(bannedUntilStr)}</span>` 
                   : '<span class="status-pill status-online" style="font-size: 10px;">🟢 Активен</span>'}
               </div>
             </td>
             <td style="padding: 8px; text-align: right;">
               <div style="display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end;">
-                <button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: rgba(255,255,255,0.08); border: 1px solid var(--card-border);" onclick="openChangeRoleModal('${u.id}', '${safeName}', ${JSON.stringify(u.roles || [u.role || 'user']).replace(/"/g, '&quot;')})">🎭 Роли</button>
+                <button type="button" class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: rgba(255,255,255,0.08); border: 1px solid var(--card-border);" data-action="change-role" data-user-id="${safeUserId}">🎭 Роли</button>
                 ${isBanned 
-                  ? `<button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #10b981, #059669);" onclick="unbanUserByAdmin('${u.id}')">🔓 Снять бан</button>`
-                  : `<button class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #ef4444, #dc2626);" onclick="openBanUserModal('${u.id}', '${safeName}')">⛔ Забанить</button>`}
+                  ? `<button type="button" class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #10b981, #059669);" data-action="unban-user" data-user-id="${safeUserId}">🔓 Снять бан</button>`
+                  : `<button type="button" class="btn" style="width: auto; padding: 4px 10px; font-size: 11px; background: linear-gradient(135deg, #ef4444, #dc2626);" data-action="ban-user" data-user-id="${safeUserId}">⛔ Забанить</button>`}
               </div>
             </td>
           </tr>
@@ -3585,7 +3828,7 @@
 
       const groundSelect = document.getElementById('banTargetGroundSelect');
       if (groundSelect && window.allGroundsData) {
-        groundSelect.innerHTML = '<option value="">🌐 Все площадки</option>' + window.allGroundsData.map(g => `<option value="${g.id}">${g.name}</option>`).join('');
+        groundSelect.innerHTML = '<option value="">🌐 Все площадки</option>' + window.allGroundsData.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join('');
       }
 
       toggleBanUserModal(true);
@@ -3789,6 +4032,7 @@
         const currentActiveUser = presetUsers.find(u => u.phone === activePhone);
 
         container.innerHTML = data.data.map(b => {
+          const safeBookingId = escapeHtml(b.id);
           const totalParticipants = 1 + (b.guests ? b.guests.length : 0);
           const isHost = b.host_user_id === currentUserId;
           const isGuest = b.guests && b.guests.some(g => g.user_id === currentUserId);
@@ -3802,22 +4046,23 @@
           } else if (myRequest) {
             actionBtn = `<span class="status-pill ${myRequest.status === 'APPROVED' ? 'status-online' : 'status-offline'}">${myRequest.status === 'APPROVED' ? '🎉 Заявка одобрена!' : '⏳ Заявка отправлена'}</span>`;
           } else {
-            actionBtn = `<button class="btn" style="width: auto; padding: 6px 14px; font-size: 12px; background: linear-gradient(135deg, #10b981, #059669);" onclick="quickRespondMatchmaking('${b.id}')">⚡ Быстрый отклик</button>`;
+            actionBtn = `<button type="button" class="btn" style="width: auto; padding: 6px 14px; font-size: 12px; background: linear-gradient(135deg, #10b981, #059669);" data-action="respond-matchmaking" data-booking-id="${safeBookingId}">⚡ Быстрый отклик</button>`;
           }
 
+          const gType = escapeHtml(b.ground?.type || '');
           return `
             <div style="background: rgba(245, 158, 11, 0.05); border: 1px solid rgba(245, 158, 11, 0.25); padding: 14px; border-radius: 12px; margin-bottom: 10px;">
               <div style="display: flex; justify-content: space-between; align-items: center;">
                 <div>
                   <div style="font-weight: 700; font-size: 14px; color: #fff; display: flex; align-items: center; gap: 8px;">
-                    <span>${b.ground.name}</span>
-                    <span class="tag tag-${b.ground.type}">${b.ground.type}</span>
+                    <span>${escapeHtml(b.ground?.name || '')}</span>
+                    <span class="tag tag-${gType}">${gType}</span>
                   </div>
                   <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-                    📅 ${b.booking_date} (${b.start_time} - ${b.end_time}) | 👤 Организатор: <b>${b.host_user?.full_name || 'Хозяин'}</b>
+                    📅 ${escapeHtml(b.booking_date)} (${escapeHtml(b.start_time)} - ${escapeHtml(b.end_time)}) | 👤 Организатор: <b>${escapeHtml(b.host_user?.full_name || 'Хозяин')}</b>
                   </div>
                   <div style="display: flex; gap: 8px; margin-top: 6px; font-size: 11px;">
-                    <span style="background: rgba(245, 158, 11, 0.2); color: #fde68a; padding: 3px 8px; border-radius: 6px; font-weight: 700;">🔥 Ищем ${b.needed_players_count} чел.</span>
+                    <span style="background: rgba(245, 158, 11, 0.2); color: #fde68a; padding: 3px 8px; border-radius: 6px; font-weight: 700;">🔥 Ищем ${Number(b.needed_players_count) || 0} чел.</span>
                     ${b.auto_approve_players ? '<span style="background: rgba(16, 185, 129, 0.2); color: #6ee7b7; padding: 3px 8px; border-radius: 6px; font-weight: 700;">⚡ 1-Click Авто-прием</span>' : '<span style="background: rgba(255,255,255,0.06); color: var(--text-muted); padding: 3px 8px; border-radius: 6px;">⏳ Ручное подтверждение</span>'}
                     <span style="color: #a7f3d0; padding: 3px 0;">👥 Занято: ${totalParticipants}/15</span>
                   </div>
@@ -4006,15 +4251,17 @@
           statusBadge = '<span class="status-pill" style="background: rgba(100, 116, 139, 0.2); color: #cbd5e1; padding: 4px 10px; font-size: 11px;">⚪ Завершено</span>';
         }
 
+        const safeEventId = escapeHtml(ev.id || '');
         const dateStr = ev.date ? new Date(ev.date).toLocaleDateString('ru-RU') : '—';
         const createdDate = ev.created_at ? new Date(ev.created_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
         const groundTitle = ev.ground?.name || '—';
         const orgHtml = ev.organization ? `<div style="font-size: 11px; color: var(--text-muted);">${escapeHtml(ev.organization)}</div>` : '';
 
-        const logoImg = ev.logo_url ? `<img src="${escapeHtml(ev.logo_url)}" style="width: 28px; height: 28px; border-radius: 6px; object-fit: cover; border: 1px solid rgba(255,255,255,0.1);">` : '<span style="font-size: 16px;">🏆</span>';
+        const safeLogo = safeImageUrl(ev.logo_url);
+        const logoImg = safeLogo ? `<img src="${escapeHtml(safeLogo)}" style="width: 28px; height: 28px; border-radius: 6px; object-fit: cover; border: 1px solid rgba(255,255,255,0.1);">` : '<span style="font-size: 16px;">🏆</span>';
 
         return `
-          <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.02)'" onmouseout="this.style.background='transparent'">
+          <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.2s;">
             <td style="padding: 12px;">
               <div style="display: flex; align-items: center; gap: 10px;">
                 ${logoImg}
@@ -4028,8 +4275,8 @@
               🏟️ ${escapeHtml(groundTitle)}
             </td>
             <td style="padding: 12px; font-size: 12px; color: #e2e8f0; white-space: nowrap;">
-              📅 ${dateStr}<br>
-              <span style="color: var(--text-muted); font-size: 11px;">⏰ ${ev.start_time} — ${ev.end_time}</span>
+              📅 ${escapeHtml(dateStr)}<br>
+              <span style="color: var(--text-muted); font-size: 11px;">⏰ ${escapeHtml(ev.start_time)} — ${escapeHtml(ev.end_time)}</span>
             </td>
             <td style="padding: 12px; font-size: 12px; color: #d1d5db;">
               <b>${escapeHtml(ev.contact_name)}</b><br>
@@ -4039,10 +4286,10 @@
               ${statusBadge}
             </td>
             <td style="padding: 12px; font-size: 11px; color: var(--text-muted); white-space: nowrap;">
-              ${createdDate}
+              ${escapeHtml(createdDate)}
             </td>
             <td style="padding: 12px; text-align: right; white-space: nowrap;">
-              <button class="btn" style="width: auto; padding: 6px 14px; font-size: 12px; background: linear-gradient(135deg, #38bdf8, #0284c7); color: #fff; font-weight: 700;" onclick="openEventModerationModal('${ev.id}')">
+              <button type="button" class="btn" style="width: auto; padding: 6px 14px; font-size: 12px; background: linear-gradient(135deg, #38bdf8, #0284c7); color: #fff; font-weight: 700;" data-action="moderate-event" data-event-id="${safeEventId}">
                 🔍 Модерация
               </button>
             </td>
@@ -4091,14 +4338,14 @@
       const groundSelect = document.getElementById('modEventGroundSelect');
       if (groundSelect) {
         try {
-          const res = await fetch(`${API_BASE}/grounds`);
+          const res = await adminFetch(`${API_BASE}/admin/grounds`);
           const d = await res.json();
           if (d.success && Array.isArray(d.data)) {
-            groundSelect.innerHTML = d.data.map(g => `<option value="${g.id}" ${g.id === ev.ground_id ? 'selected' : ''}>${g.name} (${g.type === 'football' ? 'Футбол' : 'Баскетбол'}) — ${g.address || ''}</option>`).join('');
+            groundSelect.innerHTML = d.data.map(g => `<option value="${escapeHtml(g.id)}" ${g.id === ev.ground_id ? 'selected' : ''}>${escapeHtml(g.name)} (${g.type === 'football' ? 'Футбол' : 'Баскетбол'}) — ${escapeHtml(g.address || '')}</option>`).join('');
           }
         } catch {
           if (ev.ground) {
-            groundSelect.innerHTML = `<option value="${ev.ground.id}" selected>${ev.ground.name}</option>`;
+            groundSelect.innerHTML = `<option value="${escapeHtml(ev.ground.id)}" selected>${escapeHtml(ev.ground.name)}</option>`;
           }
         }
       }
@@ -4133,24 +4380,38 @@
     }
 
     function updateLogoPreview() {
-      const url = (document.getElementById('modEventLogoUrl')?.value || '').trim();
+      const url = safeImageUrl(document.getElementById('modEventLogoUrl')?.value || '');
       const preview = document.getElementById('modEventLogoPreview');
       if (!preview) return;
+      preview.innerHTML = '';
       if (url) {
-        preview.innerHTML = `<img src="${url}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.parentElement.innerHTML='<span style=\\'font-size:24px;\\'>⚠️</span>'">`;
+        const img = document.createElement('img');
+        img.src = url;
+        img.style.cssText = 'width: 100%; height: 100%; object-fit: cover;';
+        img.addEventListener('error', () => {
+          preview.innerHTML = '<span style="font-size:24px;">⚠️</span>';
+        });
+        preview.appendChild(img);
       } else {
-        preview.innerHTML = `<span style="font-size: 24px;">🏆</span>`;
+        preview.innerHTML = '<span style="font-size: 24px;">🏆</span>';
       }
     }
 
     function updateBannerPreview() {
-      const url = (document.getElementById('modEventBannerUrl')?.value || '').trim();
+      const url = safeImageUrl(document.getElementById('modEventBannerUrl')?.value || '');
       const preview = document.getElementById('modEventBannerPreview');
       if (!preview) return;
+      preview.innerHTML = '';
       if (url) {
-        preview.innerHTML = `<img src="${url}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.parentElement.innerHTML='<span style=\\'font-size:12px;color:red;\\'>Ошибка загрузки</span>'">`;
+        const img = document.createElement('img');
+        img.src = url;
+        img.style.cssText = 'width: 100%; height: 100%; object-fit: cover;';
+        img.addEventListener('error', () => {
+          preview.innerHTML = '<span style="font-size:12px;color:red;">Ошибка загрузки</span>';
+        });
+        preview.appendChild(img);
       } else {
-        preview.innerHTML = `<span style="font-size: 12px; color: var(--text-muted);">Нет обложки (по умолчанию)</span>`;
+        preview.innerHTML = '<span style="font-size: 12px; color: var(--text-muted);">Нет обложки (по умолчанию)</span>';
       }
     }
 

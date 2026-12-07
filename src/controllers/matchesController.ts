@@ -7,9 +7,10 @@
 
 import { Response } from 'express';
 import { prisma } from '../config/prisma';
-import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { BracketService } from '../services/bracketService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
+import { sanitizePublicGround, sanitizePublicBooking } from '../utils/dtoSanitizer';
 
 export class MatchesController {
   /**
@@ -64,7 +65,52 @@ export class MatchesController {
         return res.status(404).json({ success: false, message: 'Матч не найден' });
       }
 
-      return res.json({ success: true, data: match });
+      const callerId = req.user?.id;
+      const callerIsAdmin = isAdmin(req.user);
+      const isAuthorizedViewer = Boolean(
+        req.user &&
+          (callerIsAdmin ||
+            match.refereeId === callerId ||
+            match.tournament.organizerId === callerId ||
+            match.teamA?.captainId === callerId ||
+            match.teamB?.captainId === callerId ||
+            match.teamA?.roster.some((r) => r.userId === callerId) ||
+            match.teamB?.roster.some((r) => r.userId === callerId))
+      );
+
+      const sanitizeMatchTeam = (tm: any) => {
+        if (!tm) return tm;
+        const canSeeInvite = Boolean(req.user && (callerIsAdmin || tm.captainId === callerId));
+        const { inviteCode, captain, ...restTm } = tm;
+        return {
+          ...restTm,
+          ...(canSeeInvite ? { inviteCode } : {}),
+          captain: captain
+            ? {
+                id: captain.id,
+                full_name: captain.full_name,
+                ...(isAuthorizedViewer ? { phone_number: captain.phone_number } : {}),
+              }
+            : null,
+        };
+      };
+
+      const sanitizedMatch = {
+        ...match,
+        teamA: sanitizeMatchTeam(match.teamA),
+        teamB: sanitizeMatchTeam(match.teamB),
+        ground: sanitizePublicGround(match.ground),
+        booking: sanitizePublicBooking(match.booking),
+        referee: match.referee
+          ? {
+              id: match.referee.id,
+              full_name: match.referee.full_name,
+              ...(isAuthorizedViewer ? { phone_number: match.referee.phone_number } : {}),
+            }
+          : null,
+      };
+
+      return res.json({ success: true, data: sanitizedMatch });
     } catch (err: any) {
       console.error('[MatchesController.getMatchById] Error:', err);
       return res.status(500).json({ success: false, message: 'Ошибка при получении матча' });
@@ -173,6 +219,28 @@ export class MatchesController {
         }
 
         const previousState = historyStack.pop();
+        const prevDetails = previousState?.matchDetails || {};
+        const curTimeline = Array.isArray(currentDetails.timeline) ? currentDetails.timeline : [];
+        const curScorers = Array.isArray(currentDetails.scorers) ? currentDetails.scorers : [];
+        const curSets = Array.isArray(currentDetails.sets) ? currentDetails.sets : [];
+
+        const restoredTimeline = Array.isArray(prevDetails.timeline)
+          ? prevDetails.timeline
+          : typeof prevDetails.timelineLength === 'number'
+          ? curTimeline.slice(Math.max(0, curTimeline.length - prevDetails.timelineLength))
+          : curTimeline;
+
+        const restoredScorers = Array.isArray(prevDetails.scorers)
+          ? prevDetails.scorers
+          : typeof prevDetails.scorersLength === 'number'
+          ? curScorers.slice(0, prevDetails.scorersLength)
+          : curScorers;
+
+        const restoredSets = Array.isArray(prevDetails.sets)
+          ? prevDetails.sets
+          : typeof prevDetails.setsLength === 'number'
+          ? curSets.slice(0, prevDetails.setsLength)
+          : curSets;
 
         const updated = await prisma.tournamentMatch.update({
           where: { id },
@@ -180,7 +248,11 @@ export class MatchesController {
             scoreA: previousState.scoreA,
             scoreB: previousState.scoreB,
             matchDetails: {
-              ...previousState.matchDetails,
+              ...currentDetails,
+              ...prevDetails,
+              timeline: restoredTimeline,
+              scorers: restoredScorers,
+              sets: restoredSets,
               historyStack,
             },
           },
@@ -192,13 +264,25 @@ export class MatchesController {
 
       // 4. СОБЫТИЯ СЧЕТА И ПРОТОКОЛА (SCORE_EVENT)
       if (action === 'SCORE_EVENT') {
-        // Сохраняем слепок в стек для отмены Undo
+        // Сохраняем компактный слепок без historyStack и без дублирования массивов timeline/scorers/sets
+        const {
+          historyStack: _ignored,
+          timeline: snapTimeline,
+          scorers: snapScorers,
+          sets: snapSets,
+          ...scalarSnapshot
+        } = currentDetails;
         historyStack.push({
           scoreA: match.scoreA,
           scoreB: match.scoreB,
-          matchDetails: JSON.parse(JSON.stringify(currentDetails)),
+          matchDetails: {
+            ...JSON.parse(JSON.stringify(scalarSnapshot)),
+            timelineLength: Array.isArray(snapTimeline) ? snapTimeline.length : 0,
+            scorersLength: Array.isArray(snapScorers) ? snapScorers.length : 0,
+            setsLength: Array.isArray(snapSets) ? snapSets.length : 0,
+          },
         });
-        if (historyStack.length > 50) historyStack.shift();
+        const boundedHistoryStack = historyStack.slice(-50);
 
         let newScoreA = match.scoreA;
         let newScoreB = match.scoreB;
@@ -352,7 +436,7 @@ export class MatchesController {
               sets,
               penaltyA,
               penaltyB,
-              historyStack,
+              historyStack: boundedHistoryStack,
             },
           },
           include: { teamA: true, teamB: true, ground: true },
@@ -363,8 +447,23 @@ export class MatchesController {
 
       // 5. ЗАВЕРШЕНИЕ МАТЧА (Подписание протокола)
       if (action === 'FINISH_MATCH') {
-        let winnerTeamId: string | null = payload?.winnerTeamId || req.body.winnerTeamId || null;
-        if (!winnerTeamId) {
+        if (match.status === 'COMPLETED') {
+          return res.status(400).json({
+            success: false,
+            message: 'Матч уже завершен',
+          });
+        }
+
+        const rawWinnerId = payload?.winnerTeamId !== undefined ? payload.winnerTeamId : req.body.winnerTeamId;
+        let winnerTeamId: string | null = rawWinnerId || null;
+        if (winnerTeamId !== null) {
+          if (winnerTeamId !== match.teamAId && winnerTeamId !== match.teamBId) {
+            return res.status(400).json({
+              success: false,
+              message: 'Указанный победитель не является участником этого матча',
+            });
+          }
+        } else {
           if (match.scoreA > match.scoreB) {
             winnerTeamId = match.teamAId;
           } else if (match.scoreB > match.scoreA) {

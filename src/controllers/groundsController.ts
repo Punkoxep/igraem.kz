@@ -2,6 +2,8 @@ import { Request, Response } from 'express';
 import { prisma } from '../config/prisma';
 import { v4 as uuidv4 } from 'uuid';
 import { getLocalNow } from '../utils/dateUtils';
+import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
+import { sanitizePublicGround } from '../utils/dtoSanitizer';
 
 export class GroundsController {
   /**
@@ -12,6 +14,53 @@ export class GroundsController {
    * @returns {Promise<Response>} JSON массив площадок с полями rating, reviews_count и occupied_slots
    */
   public static async getAllGrounds(req: Request, res: Response) {
+    try {
+      const grounds = await prisma.ground.findMany({
+        include: {
+          gateways: true,
+          reviews: true,
+          bookings: {
+            where: { status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] } },
+            select: {
+              id: true,
+              booking_date: true,
+              start_time: true,
+              end_time: true,
+            },
+          },
+        },
+        orderBy: { created_at: 'desc' },
+      });
+
+      const formattedGrounds = grounds.map((g: any) => {
+        const totalReviews = g.reviews ? g.reviews.length : 0;
+        const avgRating = totalReviews > 0
+          ? Number((g.reviews.reduce((acc: number, r: any) => acc + r.rating, 0) / totalReviews).toFixed(1))
+          : 0.0;
+
+        return sanitizePublicGround({
+          ...g,
+          rating: avgRating,
+          reviews_count: totalReviews,
+          occupied_slots: g.bookings || [],
+        });
+      });
+
+      return res.json({
+        success: true,
+        data: formattedGrounds,
+      });
+    } catch (error: any) {
+      return res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  /**
+   * Полный каталог площадок для административной панели (включая QR и TTLock метаданные).
+   * @route GET /api/v1/admin/grounds
+   * @access Private (Admin)
+   */
+  public static async getAdminGrounds(req: Request, res: Response) {
     try {
       const grounds = await prisma.ground.findMany({
         include: {
@@ -240,7 +289,7 @@ export class GroundsController {
           ? Number((g.reviews.reduce((acc: number, r: any) => acc + r.rating, 0) / totalReviews).toFixed(1))
           : 0.0;
 
-        const formatted = {
+        const formatted = sanitizePublicGround({
           ...g,
           rating: avgRating,
           reviews_count: totalReviews,
@@ -252,7 +301,7 @@ export class GroundsController {
           requested_slots_count: parsedSlots.length,
           busy_slots: busySlots,
           conflict_reason: busySlots.length > 0 ? busySlots[0].reason : null,
-        };
+        });
 
         if (isGroundAvailable) {
           availableGrounds.push(formatted);
@@ -337,7 +386,7 @@ export class GroundsController {
    * @param {Response} res - Express-ответ с данными площадки и текущей сессии
    * @returns {Promise<Response>} JSON объект площадки и активного бронирования
    */
-  public static async getGroundByQrToken(req: Request, res: Response) {
+  public static async getGroundByQrToken(req: AuthenticatedRequest, res: Response) {
     try {
       const { qr_code_token } = req.params;
 
@@ -392,22 +441,48 @@ export class GroundsController {
         ? 1 + currentActiveBooking.guests.length // Хост + зарегистрированные гости
         : 0;
 
+      const callerId = req.user?.id;
+      const canSeePhones = Boolean(
+        req.user &&
+          currentActiveBooking &&
+          (isAdmin(req.user) ||
+            currentActiveBooking.host_user_id === callerId ||
+            currentActiveBooking.guests.some((g) => g.user_id === callerId && g.status === 'approved'))
+      );
+
+      const sanitizedBooking = currentActiveBooking
+        ? {
+            id: currentActiveBooking.id,
+            host: currentActiveBooking.host_user
+              ? {
+                  id: currentActiveBooking.host_user.id,
+                  full_name: currentActiveBooking.host_user.full_name,
+                  ...(canSeePhones ? { phone_number: currentActiveBooking.host_user.phone_number } : {}),
+                }
+              : null,
+            start_time: currentActiveBooking.start_time,
+            end_time: currentActiveBooking.end_time,
+            totalParticipants,
+            availableSlots: Math.max(0, 15 - totalParticipants),
+            guests: currentActiveBooking.guests.map((g) => ({
+              ...g,
+              user: g.user
+                ? {
+                    id: g.user.id,
+                    full_name: g.user.full_name,
+                    ...(canSeePhones ? { phone_number: g.user.phone_number } : {}),
+                  }
+                : null,
+            })),
+          }
+        : null;
+
       return res.json({
         success: true,
         data: {
-          ground,
+          ground: sanitizePublicGround(ground),
           hasActiveSession: !!currentActiveBooking,
-          activeBooking: currentActiveBooking
-            ? {
-                id: currentActiveBooking.id,
-                host: currentActiveBooking.host_user,
-                start_time: currentActiveBooking.start_time,
-                end_time: currentActiveBooking.end_time,
-                totalParticipants,
-                availableSlots: Math.max(0, 15 - totalParticipants),
-                guests: currentActiveBooking.guests,
-              }
-            : null,
+          activeBooking: sanitizedBooking,
         },
       });
     } catch (error: any) {

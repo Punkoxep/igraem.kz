@@ -159,6 +159,68 @@ export const authenticateJwt = async (req: AuthenticatedRequest, res: Response, 
 };
 
 /**
+ * Опциональная аутентификация JWT для публичных GET-маршрутов:
+ * заполняет `req.user`, если передан валидный Bearer-токен, и молча пропускает гостей без 401.
+ */
+export const optionalAuthenticateJwt = async (req: AuthenticatedRequest, _res: Response, next: NextFunction) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return next();
+  }
+
+  const token = authHeader.split(' ')[1];
+  if (!token) {
+    return next();
+  }
+
+  try {
+    const decoded = jwt.verify(token, ENV.JWT_SECRET) as any;
+    const userId = decoded?.id || decoded?.userId || decoded?.sub;
+    if (!userId) {
+      return next();
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        iin: true,
+        phone_number: true,
+        email: true,
+        full_name: true,
+        role: true,
+        roles: true,
+        avatar_url: true,
+        is_banned: true,
+        is_blocked: true,
+      },
+    });
+
+    if (user) {
+      const rawRoles = Array.isArray(user.roles) && user.roles.length > 0
+        ? user.roles
+        : [user.role || 'user'];
+      const roles = rawRoles.map((r: string) => r.toLowerCase());
+
+      req.user = {
+        id: user.id,
+        iin: user.iin || undefined,
+        phone_number: user.phone_number || undefined,
+        email: user.email || undefined,
+        full_name: user.full_name,
+        avatar_url: user.avatar_url || undefined,
+        roles,
+        role: roles[0] || 'user',
+      };
+    }
+  } catch {
+    // Invalid or expired optional token: treat request as unauthenticated guest
+  }
+
+  return next();
+};
+
+/**
  * Middleware жесткого ограничения: только системные администраторы.
  */
 export const requireAdmin = (req: AuthenticatedRequest, res: Response, next: NextFunction) => {

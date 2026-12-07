@@ -6,7 +6,7 @@
 import { Response } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../config/prisma';
-import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { sanitizeAndValidateInput } from '../utils/sanitize';
 import { validateEmblemConfig, validateAndSanitizeFacePhoto } from '../utils/mediaSanitizer';
 import { InAppNotificationService } from '../services/inAppNotificationService';
@@ -121,9 +121,16 @@ export class TeamsController {
 
       const teams = await prisma.team.findMany({
         where,
-        include: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          sportType: true,
+          emblemConfig: true,
+          captainId: true,
+          createdAt: true,
           captain: {
-            select: { id: true, full_name: true, phone_number: true, avatar_url: true },
+            select: { id: true, full_name: true, avatar_url: true },
           },
           _count: {
             select: { roster: true },
@@ -171,7 +178,16 @@ export class TeamsController {
         orderBy: { createdAt: 'desc' },
       });
 
-      return res.json({ success: true, data: teams });
+      const callerIsAdmin = isAdmin(req.user);
+      const sanitizedTeams = teams.map((team) => {
+        if (callerIsAdmin || team.captainId === userId) {
+          return team;
+        }
+        const { inviteCode: _omitInvite, ...rest } = team;
+        return rest;
+      });
+
+      return res.json({ success: true, data: sanitizedTeams });
     } catch (err: any) {
       console.error('[TeamsController.getMyTeams] Error:', err);
       return res.status(500).json({ success: false, message: 'Ошибка при получении команд' });
@@ -215,7 +231,38 @@ export class TeamsController {
         return res.status(404).json({ success: false, message: 'Команда не найдена' });
       }
 
-      return res.json({ success: true, data: team });
+      const callerId = req.user?.id;
+      const isCaptainOrAdmin = Boolean(req.user && (team.captainId === callerId || isAdmin(req.user)));
+      const isMember = Boolean(
+        isCaptainOrAdmin || (callerId && team.roster.some((r) => r.userId === callerId))
+      );
+
+      const { inviteCode, captain, roster, ...restTeam } = team;
+      const sanitizedTeam = {
+        ...restTeam,
+        ...(isCaptainOrAdmin ? { inviteCode } : {}),
+        captain: captain
+          ? {
+              id: captain.id,
+              full_name: captain.full_name,
+              avatar_url: captain.avatar_url,
+              ...(isMember ? { phone_number: captain.phone_number } : {}),
+            }
+          : null,
+        roster: roster.map((r) => ({
+          ...r,
+          user: r.user
+            ? {
+                id: r.user.id,
+                full_name: r.user.full_name,
+                avatar_url: r.user.avatar_url,
+                ...(isMember ? { phone_number: r.user.phone_number } : {}),
+              }
+            : null,
+        })),
+      };
+
+      return res.json({ success: true, data: sanitizedTeam });
     } catch (err: any) {
       console.error('[TeamsController.getTeamById] Error:', err);
       return res.status(500).json({ success: false, message: 'Ошибка при получении данных команды' });

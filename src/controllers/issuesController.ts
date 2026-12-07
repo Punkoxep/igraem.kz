@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import { prisma } from '../config/prisma';
-import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { NotificationService } from '../services/notificationService';
 
 export class IssuesController {
@@ -40,10 +40,52 @@ export class IssuesController {
         }
       }
 
-      if (!ground && targetBookingId) {
-        const b = await prisma.booking.findUnique({ where: { id: targetBookingId } });
-        if (b) {
-          ground = await prisma.ground.findUnique({ where: { id: b.ground_id } });
+      if (targetBookingId) {
+        const targetBooking = await prisma.booking.findUnique({
+          where: { id: targetBookingId },
+          include: {
+            guests: { where: { user_id: req.user.id, status: 'approved' } },
+          },
+        });
+
+        if (!targetBooking) {
+          return res.status(403).json({
+            success: false,
+            message: 'Вы не можете привязать обращение к несуществующему или чужому бронированию',
+          });
+        }
+
+        const isOwnerOrGuest =
+          isAdmin(req.user) ||
+          targetBooking.host_user_id === req.user.id ||
+          targetBooking.guests.length > 0;
+
+        let isApprovedJoiner = isOwnerOrGuest;
+        if (!isApprovedJoiner) {
+          const joinFilters: any[] = [{ user_id: req.user.id }];
+          if (req.user.iin) joinFilters.push({ user_iin: req.user.iin });
+          if (req.user.phone_number) joinFilters.push({ user_phone: req.user.phone_number });
+
+          const approvedReq = await prisma.joinRequest.findFirst({
+            where: {
+              booking_id: targetBookingId,
+              status: { in: ['APPROVED', 'approved', 'ACCEPTED', 'accepted'] },
+              OR: joinFilters,
+            },
+            select: { id: true },
+          });
+          isApprovedJoiner = Boolean(approvedReq);
+        }
+
+        if (!isApprovedJoiner) {
+          return res.status(403).json({
+            success: false,
+            message: 'Вы не можете привязать обращение к чужому бронированию',
+          });
+        }
+
+        if (!ground) {
+          ground = await prisma.ground.findUnique({ where: { id: targetBooking.ground_id } });
         }
       }
 

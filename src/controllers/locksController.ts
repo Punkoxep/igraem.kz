@@ -1021,11 +1021,13 @@ export class LocksController {
 
       const roles = (req.user.roles || (req.user.role ? [req.user.role] : ['user'])).map((r) => r.toLowerCase());
       const isAdmin = roles.includes('admin') || roles.includes('superadmin');
-      const isSchool = roles.includes('school') || roles.includes('teacher');
 
-      if (!isAdmin && !isSchool) {
-        return res.status(403).json({ success: false, message: 'Доступ запрещен: требуются права администратора или школы' });
+      // В схеме БД нет привязки роли school/teacher к конкретному ground_id,
+      // поэтому экстренное принудительное открытие ограничено строго системным администратором.
+      if (!isAdmin) {
+        return res.status(403).json({ success: false, message: 'Доступ запрещен: требуются права администратора' });
       }
+      const isSchool = false;
 
       const { groundId, ground_id, lockId } = req.body;
       const targetGroundId = groundId || ground_id;

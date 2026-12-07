@@ -19,16 +19,15 @@ import { AuthenticatedRequest } from '../middlewares/authMiddleware';
  * @param {Response} res - Express-ответ для возврата 403 при отказе
  * @returns {boolean} true, если доступ подтвержден
  */
-function verifyAdminTester(req: AuthenticatedRequest, res: Response): boolean {
+function verifyAdminOnly(req: AuthenticatedRequest, res: Response): boolean {
   const userRoles = Array.isArray(req.user?.roles)
     ? req.user.roles.map((r: string) => r.toLowerCase())
     : [((req.user as any)?.role || '').toLowerCase()];
   const isAdmin = userRoles.includes('admin') || userRoles.includes('superadmin');
-  const isTester = userRoles.includes('tester');
-  if (!isAdmin && !isTester) {
+  if (!isAdmin) {
     res.status(403).json({
       success: false,
-      message: 'Доступ к разделу ограничен: требуются права администратора или роль тестировщика',
+      message: 'Доступ к разделу ограничен: требуются права администратора',
     });
     return false;
   }
@@ -51,7 +50,7 @@ export class AdminEventsController {
    */
   public static async listEvents(req: AuthenticatedRequest, res: Response) {
     try {
-      if (!verifyAdminTester(req, res)) return;
+      if (!verifyAdminOnly(req, res)) return;
 
       const page = Math.max(1, parseInt(req.query.page as string) || 1);
       const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string) || 20));
@@ -132,7 +131,7 @@ export class AdminEventsController {
    */
   public static async updateEvent(req: AuthenticatedRequest, res: Response) {
     try {
-      if (!verifyAdminTester(req, res)) return;
+      if (!verifyAdminOnly(req, res)) return;
 
       const { id } = req.params;
       const {
@@ -244,7 +243,7 @@ export class AdminEventsController {
    */
   public static async removeParticipant(req: AuthenticatedRequest, res: Response) {
     try {
-      if (!verifyAdminTester(req, res)) return;
+      if (!verifyAdminOnly(req, res)) return;
 
       const { id, userId } = req.params;
 

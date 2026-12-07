@@ -772,13 +772,26 @@ export class AdminController {
         return res.status(404).json({ success: false, message: 'Пользователь не найден' });
       }
 
-      // Unban user
+      // Unban user (explicit safe select without sensitive credentials)
       const updatedUser = await prisma.user.update({
         where: { id: userId },
         data: {
           is_banned: false,
           banned_until: null,
           is_blocked: false,
+        },
+        select: {
+          id: true,
+          full_name: true,
+          phone_number: true,
+          iin: true,
+          email: true,
+          role: true,
+          roles: true,
+          is_blocked: true,
+          is_banned: true,
+          banned_until: true,
+          created_at: true,
         },
       });
 
@@ -806,31 +819,36 @@ export class AdminController {
   public static async getUsersList(req: Request, res: Response) {
     try {
       const { filter, search, page, limit } = req.query;
-      let whereClause: any = {};
+      const andConditions: any[] = [];
 
       // Search across name, IIN, phone, and email
       if (search && typeof search === 'string' && search.trim()) {
         const query = search.trim();
-        whereClause.OR = [
-          { full_name: { contains: query, mode: 'insensitive' } },
-          { iin: { contains: query } },
-          { phone_number: { contains: query } },
-          { email: { contains: query, mode: 'insensitive' } },
-        ];
+        andConditions.push({
+          OR: [
+            { full_name: { contains: query, mode: 'insensitive' } },
+            { iin: { contains: query } },
+            { phone_number: { contains: query } },
+            { email: { contains: query, mode: 'insensitive' } },
+          ],
+        });
       }
 
-      // Filter modes
+      // Filter modes combined via AND so search + filter narrow rather than broaden
       const now = new Date();
       if (filter === 'new') {
         const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-        whereClause.created_at = { gte: twentyFourHoursAgo };
+        andConditions.push({ created_at: { gte: twentyFourHoursAgo } });
       } else if (filter === 'blocked') {
-        whereClause.OR = [
-          ...(whereClause.OR || []),
-          { is_blocked: true },
-          { is_banned: true },
-        ];
+        andConditions.push({
+          OR: [
+            { is_blocked: true },
+            { is_banned: true },
+          ],
+        });
       }
+
+      const whereClause: any = andConditions.length > 0 ? { AND: andConditions } : {};
 
       const pageNum = Math.max(1, parseInt(page as string) || 1);
       const limitNum = Math.min(100, Math.max(1, parseInt(limit as string) || 50));
@@ -1215,6 +1233,19 @@ export class AdminController {
           is_blocked: true,
           is_banned: true,
           banned_until: bannedUntil,
+        },
+        select: {
+          id: true,
+          full_name: true,
+          phone_number: true,
+          iin: true,
+          email: true,
+          role: true,
+          roles: true,
+          is_blocked: true,
+          is_banned: true,
+          banned_until: true,
+          created_at: true,
         },
       });
 

@@ -1,9 +1,10 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { prisma } from '../config/prisma';
-import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { InAppNotificationService } from '../services/inAppNotificationService';
 import { sanitizeAndValidateInput } from '../utils/sanitize';
+import { sanitizePublicGround, sanitizePublicBooking } from '../utils/dtoSanitizer';
 
 export class LobbiesController {
   /**
@@ -386,7 +387,7 @@ export class LobbiesController {
         where: whereClause,
         include: {
           creator: {
-            select: { id: true, full_name: true, avatar_url: true, phone_number: true },
+            select: { id: true, full_name: true, avatar_url: true },
           },
           ground: {
             select: {
@@ -403,7 +404,7 @@ export class LobbiesController {
           },
           participants: {
             include: {
-              user: { select: { id: true, full_name: true, avatar_url: true, phone_number: true } },
+              user: { select: { id: true, full_name: true, avatar_url: true } },
             },
           },
         },
@@ -424,8 +425,11 @@ export class LobbiesController {
         const approvedCount = approvedParticipants.length;
         const spotsLeft = Math.max(0, lobby.targetPlayers - approvedCount);
 
+        const { inviteCode: _omitInvite, ground, ...rest } = lobby;
+
         return {
-          ...lobby,
+          ...rest,
+          ground: sanitizePublicGround(ground),
           status: currentStatus,
           approvedCount,
           spotsLeft,
@@ -513,18 +517,48 @@ export class LobbiesController {
 
       const now = new Date();
 
+      const callerIsAdmin = isAdmin(req.user);
+
       const enriched = lobbies.map((lobby) => {
         let currentStatus = lobby.status;
         if ((lobby.status === 'OPEN' || lobby.status === 'FULL') && now >= lobby.startTime && now <= lobby.endTime) {
           currentStatus = 'IN_PROGRESS';
         }
-        const approvedParticipants = lobby.participants.filter((p) => p.status === 'APPROVED');
+        const userParticipant = lobby.participants.find((p) => p.userId === userId);
+        const canSeeSensitive = Boolean(
+          callerIsAdmin || lobby.creatorId === userId || userParticipant?.status === 'APPROVED'
+        );
+
+        const sanitizedParticipants = lobby.participants.map((p) => ({
+          ...p,
+          user: p.user
+            ? {
+                id: p.user.id,
+                full_name: p.user.full_name,
+                avatar_url: p.user.avatar_url,
+                ...(canSeeSensitive ? { phone_number: p.user.phone_number } : {}),
+              }
+            : null,
+        }));
+
+        const approvedParticipants = sanitizedParticipants.filter((p) => p.status === 'APPROVED');
         const approvedCount = approvedParticipants.length;
         const spotsLeft = Math.max(0, lobby.targetPlayers - approvedCount);
-        const userParticipant = lobby.participants.find((p) => p.userId === userId);
+        const { inviteCode, creator, ground, ...rest } = lobby;
 
         return {
-          ...lobby,
+          ...rest,
+          ...(canSeeSensitive ? { inviteCode } : {}),
+          creator: creator
+            ? {
+                id: creator.id,
+                full_name: creator.full_name,
+                avatar_url: creator.avatar_url,
+                ...(canSeeSensitive ? { phone_number: creator.phone_number } : {}),
+              }
+            : null,
+          ground: sanitizePublicGround(ground),
+          participants: sanitizedParticipants,
           status: currentStatus,
           approvedCount,
           spotsLeft,
@@ -581,14 +615,47 @@ export class LobbiesController {
         currentStatus = 'IN_PROGRESS';
       }
 
-      const approvedParticipants = lobby.participants.filter((p) => p.status === 'APPROVED');
+      const callerId = req.user?.id;
+      const isAuthorized = Boolean(
+        req.user &&
+          (isAdmin(req.user) ||
+            lobby.creatorId === callerId ||
+            lobby.participants.some((p) => p.userId === callerId && p.status === 'APPROVED'))
+      );
+
+      const sanitizedParticipants = lobby.participants.map((p) => ({
+        ...p,
+        user: p.user
+          ? {
+              id: p.user.id,
+              full_name: p.user.full_name,
+              avatar_url: p.user.avatar_url,
+              ...(isAuthorized ? { phone_number: p.user.phone_number } : {}),
+            }
+          : null,
+      }));
+
+      const approvedParticipants = sanitizedParticipants.filter((p) => p.status === 'APPROVED');
       const approvedCount = approvedParticipants.length;
       const spotsLeft = Math.max(0, lobby.targetPlayers - approvedCount);
+      const { inviteCode, creator, ground, booking, ...rest } = lobby;
 
       return res.json({
         success: true,
         data: {
-          ...lobby,
+          ...rest,
+          ...(isAuthorized ? { inviteCode } : {}),
+          creator: creator
+            ? {
+                id: creator.id,
+                full_name: creator.full_name,
+                avatar_url: creator.avatar_url,
+                ...(isAuthorized ? { phone_number: creator.phone_number } : {}),
+              }
+            : null,
+          ground: sanitizePublicGround(ground),
+          booking: sanitizePublicBooking(booking),
+          participants: sanitizedParticipants,
           status: currentStatus,
           approvedCount,
           spotsLeft,

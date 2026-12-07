@@ -13,7 +13,10 @@ import { getDefaultRulesForSport } from '../utils/tournamentRules';
 import { validateEmblemConfig } from '../utils/mediaSanitizer';
 import { BracketService } from '../services/bracketService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
+import { NotificationService } from '../services/notificationService';
 import { sanitizePublicGround } from '../utils/dtoSanitizer';
+import { parsePagination } from '../utils/pagination';
+import { acquireAdvisoryLock } from '../utils/dbLock';
 
 export class TournamentsController {
   /**
@@ -180,91 +183,82 @@ export class TournamentsController {
       let updatedCount = 0;
 
       // 1. Турниры на этапе регистрации (REGISTRATION), у которых startDate прошла более чем на 2 часа
+      const registrationCutoff = new Date(now - 2 * 3600 * 1000);
       const registrationTournaments = await prisma.tournament.findMany({
         where: {
           status: 'REGISTRATION',
+          startDate: { lte: registrationCutoff },
         },
         include: {
           matches: { select: { id: true } },
-          applications: { where: { status: 'PENDING' } },
+          applications: { where: { status: 'PENDING' }, select: { id: true } },
+          organizer: {
+            select: {
+              id: true,
+              push_subscription: true,
+              pushSubscriptions: { select: { endpoint: true, p256dh: true, auth: true } },
+            },
+          },
         },
       });
 
       for (const tournament of registrationTournaments) {
-        const startTime = new Date(tournament.startDate).getTime();
-        if (startTime + 2 * 3600 * 1000 <= now) {
-          const targetStatus = (tournament.matches && tournament.matches.length > 0) ? 'FINISHED' : 'CANCELLED';
+        const targetStatus = (tournament.matches && tournament.matches.length > 0) ? 'FINISHED' : 'CANCELLED';
 
-          await prisma.$transaction(async (tx) => {
-            // Переводим статус турнира
-            await tx.tournament.update({
-              where: { id: tournament.id },
-              data: { status: targetStatus },
-            });
-
-            // Отклоняем висящие заявки
-            if (tournament.applications && tournament.applications.length > 0) {
-              await tx.tournamentApplication.updateMany({
-                where: {
-                  tournamentId: tournament.id,
-                  status: 'PENDING',
-                },
-                data: { status: 'REJECTED' },
-              });
-            }
-
-            // Отправляем уведомление организатору
-            await tx.inAppNotification.create({
-              data: {
-                userId: tournament.organizerId,
-                type: 'TOURNAMENT_EXPIRED',
-                title: 'Турнир закрыт',
-                message: `Турнир «${tournament.title}» автоматически закрыт, так как время проведения прошло.`,
-              },
-            });
+        await prisma.$transaction(async (tx) => {
+          await tx.tournament.update({
+            where: { id: tournament.id },
+            data: { status: targetStatus },
           });
 
-          // Пробуем отправить Web Push организатору
-          try {
-            const organizer = await prisma.user.findUnique({
-              where: { id: tournament.organizerId },
-              select: { push_subscription: true },
+          if (tournament.applications && tournament.applications.length > 0) {
+            await tx.tournamentApplication.updateMany({
+              where: {
+                tournamentId: tournament.id,
+                status: 'PENDING',
+              },
+              data: { status: 'REJECTED' },
             });
-            if (organizer?.push_subscription) {
-              const { NotificationService } = require('../services/notificationService');
-              await NotificationService.sendPush(organizer.push_subscription, {
-                title: 'Турнир закрыт',
-                body: `Турнир «${tournament.title}» автоматически закрыт, так как время проведения прошло.`,
-              }).catch(() => {});
-            }
-          } catch (_) {}
+          }
 
-          updatedCount++;
-        }
+          await tx.inAppNotification.create({
+            data: {
+              userId: tournament.organizerId,
+              type: 'TOURNAMENT_EXPIRED',
+              title: 'Турнир закрыт',
+              message: `Турнир «${tournament.title}» автоматически закрыт, так как время проведения прошло.`,
+            },
+          });
+        });
+
+        try {
+          if (tournament.organizer) {
+            await NotificationService.sendPushToUserSubscriptions(tournament.organizer, {
+              title: 'Турнир закрыт',
+              body: `Турнир «${tournament.title}» автоматически закрыт, так как время проведения прошло.`,
+            }).catch(() => {});
+          }
+        } catch (_) {}
+
+        updatedCount++;
       }
 
       // 2. Турниры в статусе SEEDED или IN_PROGRESS, у которых прошла endDate (или startDate + 24ч)
+      const activeExpiryCutoff = new Date(now);
       const activeTournaments = await prisma.tournament.findMany({
         where: {
           status: { in: ['SEEDED', 'IN_PROGRESS'] },
+          endDate: { lte: activeExpiryCutoff },
         },
+        select: { id: true },
       });
 
-      for (const tournament of activeTournaments) {
-        let expiryTime: number;
-        if (tournament.endDate) {
-          expiryTime = new Date(tournament.endDate).getTime();
-        } else {
-          expiryTime = new Date(tournament.startDate).getTime() + 24 * 3600 * 1000;
-        }
-
-        if (expiryTime <= now) {
-          await prisma.tournament.update({
-            where: { id: tournament.id },
-            data: { status: 'FINISHED' },
-          });
-          updatedCount++;
-        }
+      if (activeTournaments.length > 0) {
+        const updatedActive = await prisma.tournament.updateMany({
+          where: { id: { in: activeTournaments.map((t) => t.id) } },
+          data: { status: 'FINISHED' },
+        });
+        updatedCount += updatedActive.count;
       }
 
       return updatedCount;
@@ -279,8 +273,8 @@ export class TournamentsController {
    */
   public static async getTournaments(req: AuthenticatedRequest, res: Response) {
     try {
-      await TournamentsController.processExpiredTournaments();
       const { sportType, status } = req.query;
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
 
       const where: any = {};
       if (sportType && typeof sportType === 'string' && sportType !== 'all') {
@@ -290,23 +284,28 @@ export class TournamentsController {
         where.status = status.toUpperCase();
       }
 
-      const tournaments = await prisma.tournament.findMany({
-        where,
-        include: {
-          organizer: {
-            select: { id: true, full_name: true, phone_number: true, avatar_url: true },
-          },
-          _count: {
-            select: {
-              applications: {
-                where: { status: 'APPROVED' },
+      const [total, tournaments] = await Promise.all([
+        prisma.tournament.count({ where }),
+        prisma.tournament.findMany({
+          where,
+          include: {
+            organizer: {
+              select: { id: true, full_name: true, phone_number: true, avatar_url: true },
+            },
+            _count: {
+              select: {
+                applications: {
+                  where: { status: 'APPROVED' },
+                },
+                matches: true,
               },
-              matches: true,
             },
           },
-        },
-        orderBy: { startDate: 'desc' },
-      });
+          orderBy: { startDate: 'desc' },
+          skip,
+          take,
+        }),
+      ]);
 
       const allGroundIds: string[] = [];
       for (const t of tournaments) {
@@ -345,7 +344,7 @@ export class TournamentsController {
         };
       });
 
-      return res.json({ success: true, data: enrichedTournaments });
+      return res.json({ success: true, total, page, limit, data: enrichedTournaments });
     } catch (err: any) {
       console.error('[TournamentsController.getTournaments] Error:', err);
       return res.status(500).json({ success: false, message: 'Ошибка при получении списка турниров' });
@@ -357,7 +356,6 @@ export class TournamentsController {
    */
   public static async getTournamentById(req: AuthenticatedRequest, res: Response) {
     try {
-      await TournamentsController.processExpiredTournaments();
       const { id } = req.params;
 
       const tournament = await prisma.tournament.findUnique({
@@ -502,102 +500,121 @@ export class TournamentsController {
         return res.status(400).json({ success: false, message: 'Укажите ID команды' });
       }
 
-      const tournament = await prisma.tournament.findUnique({
-        where: { id: tournamentId },
-        include: {
-          applications: {
-            where: { status: { in: ['PENDING', 'APPROVED'] } },
-            include: {
-              team: {
-                include: {
-                  roster: {
-                    include: {
-                      user: { select: { id: true, full_name: true } },
+      const txResult = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLock(tx, `tournament:${tournamentId}`);
+
+        const tournament = await tx.tournament.findUnique({
+          where: { id: tournamentId },
+          include: {
+            applications: {
+              where: { status: { in: ['PENDING', 'APPROVED'] } },
+              include: {
+                team: {
+                  include: {
+                    roster: {
+                      include: {
+                        user: { select: { id: true, full_name: true } },
+                      },
                     },
                   },
                 },
               },
             },
           },
-        },
-      });
+        });
 
-      if (!tournament) {
-        return res.status(404).json({ success: false, message: 'Турнир не найден' });
-      }
+        if (!tournament) {
+          return { status: 404 as const, body: { success: false, message: 'Турнир не найден' } };
+        }
 
-      if (tournament.status !== 'REGISTRATION') {
-        return res.status(400).json({ success: false, message: 'Регистрация на турнир закрыта' });
-      }
+        if (tournament.status !== 'REGISTRATION') {
+          return { status: 400 as const, body: { success: false, message: 'Регистрация на турнир закрыта' } };
+        }
 
-      const team = await prisma.team.findUnique({
-        where: { id: teamId },
-        include: {
-          roster: {
-            include: {
-              user: { select: { id: true, full_name: true } },
+        const team = await tx.team.findUnique({
+          where: { id: teamId },
+          include: {
+            roster: {
+              include: {
+                user: { select: { id: true, full_name: true } },
+              },
             },
           },
-        },
-      });
-
-      if (!team) {
-        return res.status(404).json({ success: false, message: 'Команда не найдена' });
-      }
-
-      if (team.captainId !== userId) {
-        return res.status(403).json({ success: false, message: 'Только капитан команды может подавать заявку' });
-      }
-
-      // Проверка минимального количества игроков
-      if (team.roster.length < tournament.minPlayersPerTeam) {
-        return res.status(400).json({
-          success: false,
-          message: `В составе команды минимум ${tournament.minPlayersPerTeam} игроков. Текущий состав: ${team.roster.length}`,
         });
-      }
 
-      // Проверка, не подана ли уже заявка
-      const existingApp = tournament.applications.find((a) => a.teamId === teamId);
-      if (existingApp) {
-        return res.status(400).json({ success: false, message: 'Команда уже подала заявку на этот турнир' });
-      }
+        if (!team) {
+          return { status: 404 as const, body: { success: false, message: 'Команда не найдена' } };
+        }
 
-      // СТРОГАЯ СЕРВЕРНАЯ ЗАЩИТА: Запрет игроку играть за две разные команды на одном турнире
-      const applyingUserIds = new Set(team.roster.map((r) => r.userId));
-      for (const app of tournament.applications) {
-        if (app.teamId === teamId) continue;
-        for (const player of app.team.roster) {
-          if (applyingUserIds.has(player.userId)) {
-            const conflictName = player.user?.full_name || 'Игрок';
-            return res.status(400).json({
+        if (team.captainId !== userId) {
+          return { status: 403 as const, body: { success: false, message: 'Только капитан команды может подавать заявку' } };
+        }
+
+        if (team.roster.length < tournament.minPlayersPerTeam) {
+          return {
+            status: 400 as const,
+            body: {
               success: false,
-              message: `Игрок ${conflictName} уже заявлен на этот турнир в составе команды «${app.team.name}». Запрещено играть за две команды!`,
-            });
+              message: `В составе команды минимум ${tournament.minPlayersPerTeam} игроков. Текущий состав: ${team.roster.length}`,
+            },
+          };
+        }
+
+        const existingApp = tournament.applications.find((a) => a.teamId === teamId);
+        if (existingApp) {
+          return { status: 400 as const, body: { success: false, message: 'Команда уже подала заявку на этот турнир' } };
+        }
+
+        const applyingUserIds = new Set(team.roster.map((r) => r.userId));
+        for (const app of tournament.applications) {
+          if (app.teamId === teamId) continue;
+          for (const player of app.team.roster) {
+            if (applyingUserIds.has(player.userId)) {
+              const conflictName = player.user?.full_name || 'Игрок';
+              return {
+                status: 400 as const,
+                body: {
+                  success: false,
+                  message: `Игрок ${conflictName} уже заявлен на этот турнир в составе команды «${app.team.name}». Запрещено играть за две команды!`,
+                },
+              };
+            }
           }
         }
-      }
 
-      const application = await prisma.tournamentApplication.create({
-        data: {
-          tournamentId,
-          teamId,
-          status: 'PENDING',
-        },
+        const application = await tx.tournamentApplication.create({
+          data: {
+            tournamentId,
+            teamId,
+            status: 'PENDING',
+          },
+        });
+
+        return {
+          status: 201 as const,
+          organizerId: tournament.organizerId,
+          tournamentTitle: tournament.title,
+          teamName: team.name,
+          application,
+        };
       });
 
-      // Уведомление организатору турнира
+      if (txResult.status !== 201) {
+        return res.status(txResult.status).json(txResult.body);
+      }
+
+      // Уведомление организатору турнира после коммита транзакции
       await InAppNotificationService.createNotification({
-        userId: tournament.organizerId,
+        userId: txResult.organizerId,
         type: 'JOIN_REQUEST',
         title: 'Новая заявка на турнир!',
-        message: `Команда «${team.name}» подала заявку на участие в турнире «${tournament.title}».`,
+        message: `Команда «${txResult.teamName}» подала заявку на участие в турнире «${txResult.tournamentTitle}».`,
       });
 
       return res.status(201).json({
         success: true,
         message: 'Заявка успешно отправлена на модерацию',
-        data: application,
+        data: txResult.application,
       });
     } catch (err: any) {
       console.error('[TournamentsController.applyTeam] Error:', err);

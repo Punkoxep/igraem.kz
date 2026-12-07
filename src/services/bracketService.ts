@@ -6,6 +6,7 @@
 
 import { prisma } from '../config/prisma';
 import { assertUserNotBanned } from '../middlewares/authMiddleware';
+import { acquireAdvisoryLocks } from '../utils/dbLock';
 import {
   getLocalNow,
   getLocalDateString,
@@ -27,6 +28,7 @@ export class BracketService {
    * Finds the next conflict-free non-school slot (Almaty +05:00) on a ground and creates a match Booking.
    */
   private static async scheduleFreeMatchBooking(
+    db: any,
     ground: any,
     candidateStart: Date,
     matchDurationMinutes: number,
@@ -64,7 +66,7 @@ export class BracketService {
       }
 
       // 2. Respect existing active bookings
-      const overlappingBooking = await prisma.booking.findFirst({
+      const overlappingBooking = await db.booking.findFirst({
         where: {
           ground_id: ground.id,
           booking_date: dateStr,
@@ -85,7 +87,7 @@ export class BracketService {
       }
 
       // 3. Respect approved events
-      const overlappingEvent = await findOverlappingApprovedEvent(ground.id, dateStr, startStr, endStr);
+      const overlappingEvent = await findOverlappingApprovedEvent(ground.id, dateStr, startStr, endStr, db);
       if (overlappingEvent) {
         const jumpTo = parseDateInLocalTime(dateStr, overlappingEvent.end_time);
         cursorStart =
@@ -95,7 +97,7 @@ export class BracketService {
         continue;
       }
 
-      const newBooking = await prisma.booking.create({
+      const newBooking = await db.booking.create({
         data: {
           ground_id: ground.id,
           host_user_id: organizerId,
@@ -120,29 +122,59 @@ export class BracketService {
   }
 
   /**
-   * Генерация сетки и расписания турнира
+   * Генерация сетки и расписания турнира (атомарно в транзакции с advisory-блокировкой)
    */
   public static async generateBracket(
     tournamentId: string,
     actorUserId: string,
     options?: { isAdmin?: boolean }
   ) {
-    const tournament = await prisma.tournament.findUnique({
+    const preMeta = await prisma.tournament.findUnique({
       where: { id: tournamentId },
-      include: {
-        applications: {
-          where: { status: 'APPROVED' },
+      select: { id: true, organizerId: true, groundIds: true, startDate: true },
+    });
+
+    if (!preMeta) {
+      throw new Error('Турнир не найден');
+    }
+
+    const preGroundIds: string[] = Array.isArray(preMeta.groundIds) ? (preMeta.groundIds as string[]) : [];
+    const preDefaultGroundId = preGroundIds.length > 0 ? preGroundIds[0] : null;
+    const lockDateStr = getLocalDateString(new Date(preMeta.startDate));
+
+    // Проверка активного бана до транзакции
+    await assertUserNotBanned(preMeta.organizerId, preDefaultGroundId);
+    if (!options?.isAdmin && actorUserId !== preMeta.organizerId) {
+      await assertUserNotBanned(actorUserId, preDefaultGroundId);
+    }
+
+    const lockKeys = [`tournament:${tournamentId}`];
+    if (preDefaultGroundId) {
+      lockKeys.push(`ground:${preDefaultGroundId}:${lockDateStr}`);
+    }
+
+    return prisma.$transaction(
+      async (tx) => {
+        await acquireAdvisoryLocks(tx, lockKeys);
+
+        const tournament = await tx.tournament.findUnique({
+          where: { id: tournamentId },
           include: {
-            team: {
+            applications: {
+              where: { status: 'APPROVED' },
               include: {
-                roster: {
+                team: {
                   include: {
-                    user: {
-                      select: {
-                        id: true,
-                        full_name: true,
-                        phone_number: true,
-                        avatar_url: true,
+                    roster: {
+                      include: {
+                        user: {
+                          select: {
+                            id: true,
+                            full_name: true,
+                            phone_number: true,
+                            avatar_url: true,
+                          },
+                        },
                       },
                     },
                   },
@@ -150,120 +182,114 @@ export class BracketService {
               },
             },
           },
-        },
-      },
-    });
+        });
 
-    if (!tournament) {
-      throw new Error('Турнир не найден');
-    }
+        if (!tournament) {
+          throw new Error('Турнир не найден');
+        }
 
-    if (tournament.organizerId !== actorUserId && !options?.isAdmin) {
-      throw new Error('Только организатор турнира или администратор может генерировать сетку');
-    }
+        if (tournament.organizerId !== actorUserId && !options?.isAdmin) {
+          throw new Error('Только организатор турнира или администратор может генерировать сетку');
+        }
 
-    const approvedApps = tournament.applications;
-    if (approvedApps.length < 2) {
-      throw new Error('Для генерации сетки необходимо минимум 2 одобренные команды');
-    }
+        const approvedApps = tournament.applications;
+        if (approvedApps.length < 2) {
+          throw new Error('Для генерации сетки необходимо минимум 2 одобренные команды');
+        }
 
-    // Площадки турнира
-    const groundIds: string[] = Array.isArray(tournament.groundIds) ? (tournament.groundIds as string[]) : [];
-    let defaultGroundId: string | null = groundIds.length > 0 ? groundIds[0] : null;
+        // Площадки турнира
+        const groundIds: string[] = Array.isArray(tournament.groundIds) ? (tournament.groundIds as string[]) : [];
+        let defaultGroundId: string | null = groundIds.length > 0 ? groundIds[0] : null;
 
-    if (!defaultGroundId && !tournament.customAddress) {
-      const anyGround = await prisma.ground.findFirst({ select: { id: true } });
-      defaultGroundId = anyGround?.id || null;
-    }
+        if (!defaultGroundId && !tournament.customAddress) {
+          const anyGround = await tx.ground.findFirst({ select: { id: true } });
+          defaultGroundId = anyGround?.id || null;
+        }
 
-    // Проверка активного бана организатора (и актора, если не админ)
-    await assertUserNotBanned(tournament.organizerId, defaultGroundId);
-    if (!options?.isAdmin && actorUserId !== tournament.organizerId) {
-      await assertUserNotBanned(actorUserId, defaultGroundId);
-    }
+        const defaultGround = defaultGroundId
+          ? await tx.ground.findUnique({ where: { id: defaultGroundId } })
+          : null;
 
-    const defaultGround = defaultGroundId
-      ? await prisma.ground.findUnique({ where: { id: defaultGroundId } })
-      : null;
+        // 1. Заморозка составов команд (frozenRosterJson)
+        for (const app of approvedApps) {
+          const rosterSnapshot = app.team.roster.map((r) => ({
+            id: r.id,
+            userId: r.userId,
+            userName: r.user?.full_name || 'Игрок',
+            role: r.role,
+            jerseyNumber: r.jerseyNumber,
+            facePhotoData: r.facePhotoData,
+            verificationStatus: r.verificationStatus,
+          }));
 
-    // 1. Заморозка составов команд (frozenRosterJson)
-    for (const app of approvedApps) {
-      const rosterSnapshot = app.team.roster.map((r) => ({
-        id: r.id,
-        userId: r.userId,
-        userName: r.user?.full_name || 'Игрок',
-        role: r.role,
-        jerseyNumber: r.jerseyNumber,
-        facePhotoData: r.facePhotoData,
-        verificationStatus: r.verificationStatus,
-      }));
+          await tx.tournamentApplication.update({
+            where: { id: app.id },
+            data: {
+              frozenRosterJson: rosterSnapshot as any,
+            },
+          });
+        }
 
-      await prisma.tournamentApplication.update({
-        where: { id: app.id },
-        data: {
-          frozenRosterJson: rosterSnapshot as any,
-        },
-      });
-    }
+        // 2. Очищаем старые матчи турнира и привязанные брони
+        const existingMatches = await tx.tournamentMatch.findMany({
+          where: { tournamentId },
+          select: { id: true, bookingId: true },
+        });
 
-    // 2. Очищаем старые матчи турнира, если они были
-    const existingMatches = await prisma.tournamentMatch.findMany({
-      where: { tournamentId },
-      select: { id: true, bookingId: true },
-    });
+        const oldBookingIds = existingMatches.map((m) => m.bookingId).filter(Boolean) as string[];
+        await tx.tournamentMatch.deleteMany({ where: { tournamentId } });
+        if (oldBookingIds.length > 0) {
+          await tx.booking.deleteMany({ where: { id: { in: oldBookingIds } } });
+        }
 
-    for (const m of existingMatches) {
-      if (m.bookingId) {
-        await prisma.booking.delete({ where: { id: m.bookingId } }).catch(() => {});
-      }
-    }
-    await prisma.tournamentMatch.deleteMany({ where: { tournamentId } });
+        // Время начала матчей в часовом поясе Asia/Almaty (+05:00)
+        const startDateStr = getLocalDateString(new Date(tournament.startDate));
+        const startTimeStr =
+          tournament.startTime && typeof tournament.startTime === 'string' && /^\d{2}:\d{2}/.test(tournament.startTime.trim())
+            ? tournament.startTime.trim().slice(0, 5)
+            : '10:00';
+        const currentMatchTime = parseDateInLocalTime(startDateStr, startTimeStr);
+        const matchDurationMinutes = tournament.matchDurationMinutes || 45;
 
-    // Время начала матчей в часовом поясе Asia/Almaty (+05:00)
-    const startDateStr = getLocalDateString(new Date(tournament.startDate));
-    const startTimeStr =
-      tournament.startTime && typeof tournament.startTime === 'string' && /^\d{2}:\d{2}/.test(tournament.startTime.trim())
-        ? tournament.startTime.trim().slice(0, 5)
-        : '10:00';
-    const currentMatchTime = parseDateInLocalTime(startDateStr, startTimeStr);
-    const matchDurationMinutes = tournament.matchDurationMinutes || 45;
+        // 3. Генерация в зависимости от формата внутри транзакции
+        if (tournament.format === 'ROUND_ROBIN') {
+          await this.generateRoundRobin(tx, tournament, approvedApps, defaultGround, currentMatchTime, matchDurationMinutes);
+        } else if (tournament.format === 'DOUBLE_ELIMINATION') {
+          await this.generateDoubleElimination(tx, tournament, approvedApps, defaultGround, currentMatchTime, matchDurationMinutes);
+        } else {
+          await this.generateSingleElimination(tx, tournament, approvedApps, defaultGround, currentMatchTime, matchDurationMinutes);
+        }
 
-    // 3. Генерация в зависимости от формата
-    if (tournament.format === 'ROUND_ROBIN') {
-      await this.generateRoundRobin(tournament, approvedApps, defaultGround, currentMatchTime, matchDurationMinutes);
-    } else if (tournament.format === 'DOUBLE_ELIMINATION') {
-      await this.generateDoubleElimination(tournament, approvedApps, defaultGround, currentMatchTime, matchDurationMinutes);
-    } else {
-      // SINGLE_ELIMINATION по умолчанию
-      await this.generateSingleElimination(tournament, approvedApps, defaultGround, currentMatchTime, matchDurationMinutes);
-    }
-
-    // 4. Переводим турнир в статус SEEDED (или IN_PROGRESS)
-    const updatedTournament = await prisma.tournament.update({
-      where: { id: tournamentId },
-      data: { status: 'SEEDED' },
-      include: {
-        matches: {
+        // 4. Переводим турнир в статус SEEDED
+        const updatedTournament = await tx.tournament.update({
+          where: { id: tournamentId },
+          data: { status: 'SEEDED' },
           include: {
-            teamA: true,
-            teamB: true,
-            ground: true,
+            matches: {
+              include: {
+                teamA: true,
+                teamB: true,
+                ground: true,
+              },
+              orderBy: [{ roundNumber: 'asc' }, { matchOrder: 'asc' }],
+            },
+            applications: {
+              include: { team: true },
+            },
           },
-          orderBy: [{ roundNumber: 'asc' }, { matchOrder: 'asc' }],
-        },
-        applications: {
-          include: { team: true },
-        },
-      },
-    });
+        });
 
-    return updatedTournament;
+        return updatedTournament;
+      },
+      { timeout: 20000 }
+    );
   }
 
   /**
    * Генерация сетки SINGLE_ELIMINATION
    */
   private static async generateSingleElimination(
+    db: any,
     tournament: any,
     approvedApps: any[],
     ground: any | null,
@@ -319,6 +345,7 @@ export class BracketService {
 
         if (ground) {
           const scheduled = await BracketService.scheduleFreeMatchBooking(
+            db,
             ground,
             runningMatchTime,
             matchDurationMinutes,
@@ -330,7 +357,7 @@ export class BracketService {
           runningMatchTime = scheduled.nextRunningTime;
         }
 
-        const createdMatch = await prisma.tournamentMatch.create({
+        const createdMatch = await db.tournamentMatch.create({
           data: {
             tournamentId: tournament.id,
             stage,
@@ -378,7 +405,7 @@ export class BracketService {
 
       // Если в паре только одна команда (технический проход BYE)
       if (pair.teamAId && !pair.teamBId) {
-        await prisma.tournamentMatch.update({
+        await db.tournamentMatch.update({
           where: { id: match.id },
           data: {
             teamAId: pair.teamAId,
@@ -391,13 +418,13 @@ export class BracketService {
         // Сразу продвигаем команду в следующий раунд
         if (match.nextMatchId) {
           const updateData = match.nextMatchSlot === 'TEAM_A' ? { teamAId: pair.teamAId } : { teamBId: pair.teamAId };
-          await prisma.tournamentMatch.update({
+          await db.tournamentMatch.update({
             where: { id: match.nextMatchId },
             data: updateData,
           });
         }
       } else if (!pair.teamAId && pair.teamBId) {
-        await prisma.tournamentMatch.update({
+        await db.tournamentMatch.update({
           where: { id: match.id },
           data: {
             teamAId: null,
@@ -409,13 +436,13 @@ export class BracketService {
 
         if (match.nextMatchId) {
           const updateData = match.nextMatchSlot === 'TEAM_A' ? { teamAId: pair.teamBId } : { teamBId: pair.teamBId };
-          await prisma.tournamentMatch.update({
+          await db.tournamentMatch.update({
             where: { id: match.nextMatchId },
             data: updateData,
           });
         }
       } else {
-        await prisma.tournamentMatch.update({
+        await db.tournamentMatch.update({
           where: { id: match.id },
           data: {
             teamAId: pair.teamAId,
@@ -430,6 +457,7 @@ export class BracketService {
    * Генерация кругового турнира ROUND_ROBIN (каждый с каждым)
    */
   private static async generateRoundRobin(
+    db: any,
     tournament: any,
     approvedApps: any[],
     ground: any | null,
@@ -457,6 +485,7 @@ export class BracketService {
 
       if (ground) {
         const scheduled = await BracketService.scheduleFreeMatchBooking(
+          db,
           ground,
           runningMatchTime,
           matchDurationMinutes,
@@ -468,7 +497,7 @@ export class BracketService {
         runningMatchTime = scheduled.nextRunningTime;
       }
 
-      await prisma.tournamentMatch.create({
+      await db.tournamentMatch.create({
         data: {
           tournamentId: tournament.id,
           stage: 'GROUP_ROUND',
@@ -497,17 +526,14 @@ export class BracketService {
    * Генерация DOUBLE_ELIMINATION (Верхняя и нижняя сетки)
    */
   private static async generateDoubleElimination(
+    db: any,
     tournament: any,
     approvedApps: any[],
     ground: any | null,
     startDateTime: Date,
     matchDurationMinutes: number
   ) {
-    // Базовая реализация Double Elimination:
-    // 1. Верхняя сетка (Winners)
-    // 2. Нижняя сетка (Losers)
-    // 3. Суперфинал (Grand Final)
-    await this.generateSingleElimination(tournament, approvedApps, ground, startDateTime, matchDurationMinutes);
+    await this.generateSingleElimination(db, tournament, approvedApps, ground, startDateTime, matchDurationMinutes);
   }
 
   /**

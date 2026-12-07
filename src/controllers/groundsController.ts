@@ -23,6 +23,7 @@ export class GroundsController {
       const { city, sport } = req.query as { city?: string; sport?: string };
       const cleanCity = typeof city === 'string' ? city.trim() : '';
       const cleanSport = typeof sport === 'string' ? sport.trim() : '';
+      const yesterdayDateStr = getLocalDateString(new Date(Date.now() - 24 * 60 * 60 * 1000));
 
       const grounds = await prisma.ground.findMany({
         where: {
@@ -33,7 +34,10 @@ export class GroundsController {
           gateways: true,
           reviews: true,
           bookings: {
-            where: { status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] } },
+            where: {
+              booking_date: { gte: yesterdayDateStr },
+              status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] },
+            },
             select: {
               id: true,
               booking_date: true,
@@ -75,12 +79,17 @@ export class GroundsController {
    */
   public static async getAdminGrounds(req: Request, res: Response) {
     try {
+      const yesterdayDateStr = getLocalDateString(new Date(Date.now() - 24 * 60 * 60 * 1000));
+
       const grounds = await prisma.ground.findMany({
         include: {
           gateways: true,
           reviews: true,
           bookings: {
-            where: { status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] } },
+            where: {
+              booking_date: { gte: yesterdayDateStr },
+              status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] },
+            },
             select: {
               id: true,
               booking_date: true,

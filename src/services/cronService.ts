@@ -100,31 +100,38 @@ export class CronService {
         status: { in: ['OPEN', 'FULL'] },
         startTime: { gte: windowStart, lte: windowEnd },
       },
-      include: {
-        creator: true,
+      select: {
+        id: true,
+        title: true,
+        creatorId: true,
       },
     });
 
-    const { InAppNotificationService } = require('./inAppNotificationService');
+    if (lobbies.length === 0) return;
 
-    for (const lobby of lobbies) {
-      const existing = await prisma.inAppNotification.findFirst({
-        where: {
-          userId: lobby.creatorId,
-          lobbyId: lobby.id,
-          type: 'CONFIRM_GAME_REMINDER',
-        },
+    const existingNotifications = await prisma.inAppNotification.findMany({
+      where: {
+        lobbyId: { in: lobbies.map((l) => l.id) },
+        type: 'CONFIRM_GAME_REMINDER',
+      },
+      select: { lobbyId: true },
+    });
+
+    const notifiedLobbyIds = new Set(existingNotifications.map((n) => n.lobbyId).filter(Boolean));
+    const missingReminders = lobbies
+      .filter((lobby) => !notifiedLobbyIds.has(lobby.id))
+      .map((lobby) => ({
+        userId: lobby.creatorId,
+        type: 'CONFIRM_GAME_REMINDER',
+        title: 'До начала сбора осталось 30 минут!',
+        message: `Сбор «${lobby.title}» начнется совсем скоро. Не забудьте подтвердить проведение игры и отметить участников в карточке сбора!`,
+        lobbyId: lobby.id,
+      }));
+
+    if (missingReminders.length > 0) {
+      await prisma.inAppNotification.createMany({
+        data: missingReminders,
       });
-
-      if (!existing) {
-        await InAppNotificationService.createNotification({
-          userId: lobby.creatorId,
-          type: 'CONFIRM_GAME_REMINDER',
-          title: 'До начала сбора осталось 30 минут!',
-          message: `Сбор «${lobby.title}» начнется совсем скоро. Не забудьте подтвердить проведение игры и отметить участников в карточке сбора!`,
-          lobbyId: lobby.id,
-        });
-      }
     }
   }
 

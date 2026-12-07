@@ -52,6 +52,7 @@ model User {
   teamRosters          TeamRoster[]       @relation("UserTeamRosters")
   refereeMatches       TournamentMatch[]  @relation("RefereeMatches")
 
+  @@index([reset_password_token])
   @@map("users")
 }
 
@@ -120,9 +121,9 @@ model Gateway {
 model Booking {
   id                     String         @id @default(uuid())
   ground_id              String
-  ground                 Ground         @relation(fields: [ground_id], references: [id], onDelete: Cascade)
+  ground                 Ground         @relation(fields: [ground_id], references: [id], onDelete: Restrict)
   host_user_id           String
-  host_user              User           @relation("HostBookings", fields: [host_user_id], references: [id], onDelete: Cascade)
+  host_user              User           @relation("HostBookings", fields: [host_user_id], references: [id], onDelete: Restrict)
   booking_date           String         // 'YYYY-MM-DD'
   start_time             String         // 'HH:mm'
   end_time               String         // 'HH:mm'
@@ -145,6 +146,10 @@ model Booking {
   pickupLobby  PickupLobby?
   tournamentMatch TournamentMatch? @relation("TournamentMatchBooking")
 
+  @@index([ground_id, booking_date, status])
+  @@index([host_user_id, booking_date, status])
+  @@index([booking_date, status, is_door_opened])
+  @@index([status, is_looking_for_players])
   @@map("bookings")
 }
 
@@ -160,6 +165,7 @@ model BookingGuest {
   created_at    DateTime @default(now())
 
   @@unique([booking_id, user_id])
+  @@index([user_id, status])
   @@map("booking_guests")
 }
 
@@ -168,15 +174,18 @@ model LockLog {
   booking_id  String?
   booking     Booking? @relation(fields: [booking_id], references: [id], onDelete: SetNull)
   user_id     String
-  user        User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [user_id], references: [id], onDelete: Restrict)
   ground_id   String
-  ground      Ground   @relation(fields: [ground_id], references: [id], onDelete: Cascade)
+  ground      Ground   @relation(fields: [ground_id], references: [id], onDelete: Restrict)
   method      String   // 'app_button' | 'qr_code'
   unlock_type String   // 'online_cloud' | 'offline_passcode' | 'offline_ekey'
   success     Boolean
   details     String?
   created_at  DateTime @default(now())
 
+  @@index([booking_id, details, created_at])
+  @@index([ground_id, created_at])
+  @@index([user_id, created_at])
   @@map("lock_logs")
 }
 
@@ -203,13 +212,15 @@ model JoinRequest {
   status     String   @default("PENDING") // 'PENDING' | 'APPROVED' | 'REJECTED'
   created_at DateTime @default(now())
 
+  @@index([booking_id, status])
+  @@index([user_id])
   @@map("join_requests")
 }
 
 model VenueDailyStats {
   id                   String   @id @default(uuid())
   ground_id            String
-  ground               Ground   @relation(fields: [ground_id], references: [id], onDelete: Cascade)
+  ground               Ground   @relation(fields: [ground_id], references: [id], onDelete: Restrict)
   date                 String   // 'YYYY-MM-DD'
   total_bookings       Int      @default(0)
   unique_players_count Int      @default(0)
@@ -233,6 +244,7 @@ model UserBan {
   is_resolved  Boolean   @default(false)
   created_at   DateTime  @default(now())
 
+  @@index([user_id, is_resolved, banned_until])
   @@map("user_bans")
 }
 
@@ -253,6 +265,9 @@ model IssueReport {
   created_at      DateTime  @default(now())
   updated_at      DateTime  @updatedAt
 
+  @@index([user_id, replyReadByUser])
+  @@index([status, created_at])
+  @@index([ground_id])
   @@map("issue_reports")
 }
 
@@ -283,13 +298,15 @@ model Event {
   status        String             @default("PENDING") // PENDING, APPROVED, REJECTED, COMPLETED
   invite_code   String             @unique @default(cuid())
   ground_id     String
-  ground        Ground             @relation(fields: [ground_id], references: [id])
+  ground        Ground             @relation(fields: [ground_id], references: [id], onDelete: Restrict)
   organizer_id  String
-  organizer     User               @relation("OrganizedEvents", fields: [organizer_id], references: [id])
+  organizer     User               @relation("OrganizedEvents", fields: [organizer_id], references: [id], onDelete: Restrict)
   participants  EventParticipant[]
   created_at    DateTime           @default(now())
   updated_at    DateTime           @updatedAt
 
+  @@index([ground_id, status, date])
+  @@index([status, date])
   @@map("events")
 }
 
@@ -355,6 +372,9 @@ model PickupLobby {
   createdAt       DateTime           @default(now()) @map("created_at")
   updatedAt       DateTime           @updatedAt @map("updated_at")
 
+  @@index([status, endTime])
+  @@index([creatorId, status, endTime])
+  @@index([groundId, startTime])
   @@map("pickup_lobbies")
 }
 
@@ -371,6 +391,7 @@ model LobbyParticipant {
   updatedAt  DateTime          @updatedAt @map("updated_at")
 
   @@unique([lobbyId, userId])
+  @@index([userId, status])
   @@map("lobby_participants")
 }
 
@@ -383,6 +404,7 @@ model LobbyMessage {
   text       String
   createdAt  DateTime    @default(now()) @map("created_at")
 
+  @@index([lobbyId, createdAt])
   @@map("lobby_messages")
 }
 
@@ -400,6 +422,7 @@ model InAppNotification {
   isRead       Boolean  @default(false) @map("is_read")
   createdAt    DateTime @default(now()) @map("created_at")
 
+  @@index([userId, isRead, createdAt])
   @@map("in_app_notifications")
 }
 
@@ -417,7 +440,7 @@ model Tournament {
   startDate            DateTime                @map("start_date")
   endDate              DateTime                @map("end_date")
   organizerId          String                  @map("organizer_id")
-  organizer            User                    @relation("OrganizedTournaments", fields: [organizerId], references: [id], onDelete: Cascade)
+  organizer            User                    @relation("OrganizedTournaments", fields: [organizerId], references: [id], onDelete: Restrict)
   groundIds            Json                    @default("[]") @map("ground_ids")
   customAddress        String?                 @map("custom_address")
   customLat            Float?                  @map("custom_lat")
@@ -429,6 +452,9 @@ model Tournament {
   applications         TournamentApplication[]
   matches              TournamentMatch[]
 
+  @@index([status, startDate])
+  @@index([status, endDate])
+  @@index([organizerId])
   @@map("tournaments")
 }
 
@@ -440,7 +466,7 @@ model Team {
   sportType    String                  @map("sport_type")
   emblemConfig Json                    @map("emblem_config")
   captainId    String                  @map("captain_id")
-  captain      User                    @relation("CaptainTeams", fields: [captainId], references: [id], onDelete: Cascade)
+  captain      User                    @relation("CaptainTeams", fields: [captainId], references: [id], onDelete: Restrict)
   createdAt    DateTime                @default(now()) @map("created_at")
 
   roster         TeamRoster[]
@@ -465,6 +491,7 @@ model TeamRoster {
   createdAt          DateTime @default(now()) @map("created_at")
 
   @@unique([teamId, userId])
+  @@index([userId])
   @@map("team_rosters")
 }
 
@@ -512,6 +539,8 @@ model TournamentMatch {
   createdAt     DateTime    @default(now()) @map("created_at")
   updatedAt     DateTime    @updatedAt @map("updated_at")
 
+  @@index([tournamentId, roundNumber, matchOrder])
+  @@index([status, startTime, endTime])
   @@map("tournament_matches")
 }
 

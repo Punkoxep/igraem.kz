@@ -3,6 +3,7 @@ import { prisma } from '../config/prisma';
 import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { NotificationService } from '../services/notificationService';
 import { sanitizeAndValidateInput } from '../utils/sanitize';
+import { parsePagination } from '../utils/pagination';
 
 export class IssuesController {
   /**
@@ -126,7 +127,7 @@ export class IssuesController {
         },
       });
 
-      // Notify all admins about new issue
+      // Notify all admins about new issue (batched DB writes + multi-device push without N+1 queries)
       try {
         const admins = await prisma.user.findMany({
           where: {
@@ -135,32 +136,42 @@ export class IssuesController {
               { roles: { hasSome: ['admin', 'superadmin', 'ADMIN', 'SUPERADMIN'] } },
             ],
           },
+          select: {
+            id: true,
+            push_subscription: true,
+            pushSubscriptions: {
+              select: { endpoint: true, p256dh: true, auth: true },
+            },
+          },
         });
 
-        for (const admin of admins) {
-          try {
-            await prisma.inAppNotification.create({
-              data: {
+        if (admins.length > 0) {
+          const previewText = `${cleanMessage.substring(0, 60)}${cleanMessage.length > 60 ? '...' : ''}`;
+          await prisma.inAppNotification
+            .createMany({
+              data: admins.map((admin) => ({
                 userId: admin.id,
                 type: 'NEW_ISSUE',
                 title: '⚠️ Новая жалоба от пользователя',
-                message: `${req.user.full_name || 'Пользователь'} оставил обращение по ${ground.name}: "${message.trim().substring(0, 60)}${message.trim().length > 60 ? '...' : ''}"`,
+                message: `${req.user!.full_name || 'Пользователь'} оставил обращение по ${ground.name}: "${previewText}"`,
                 issueId: issue.id,
-              },
+              })),
+            })
+            .catch((nErr) => {
+              console.warn('[IssuesController.createIssue] batch inAppNotification error:', nErr);
             });
-          } catch (nErr) {
-            console.warn('[IssuesController.createIssue] inAppNotification for admin error:', nErr);
-          }
 
-          try {
-            await NotificationService.sendPushToUser(admin.id, {
-              title: '⚠️ Новая жалоба | IGRAEM.KZ',
-              body: `${ground.name}: ${message.trim().substring(0, 80)}`,
-              data: { url: '/admin' },
-            });
-          } catch (pErr) {
-            console.warn('[IssuesController.createIssue] Push to admin error:', pErr);
-          }
+          const pushPayload = {
+            title: '⚠️ Новая жалоба | IGRAEM.KZ',
+            body: `${ground.name}: ${cleanMessage.substring(0, 80)}`,
+            data: { url: '/admin' },
+          };
+
+          await Promise.allSettled(
+            admins.map((admin) =>
+              NotificationService.sendPushToUserSubscriptions(admin, pushPayload)
+            )
+          );
         }
       } catch (adminNotifErr) {
         console.warn('[IssuesController.createIssue] Admin notification error:', adminNotifErr);
@@ -191,6 +202,7 @@ export class IssuesController {
         ground_id?: string;
         search?: string;
       };
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
 
       const whereClause: any = {};
 
@@ -213,7 +225,7 @@ export class IssuesController {
         ];
       }
 
-      const [issues, totalCount, newCount, inProgressCount, resolvedCount] = await Promise.all([
+      const [issues, filteredTotal, totalCount, newCount, inProgressCount, resolvedCount] = await Promise.all([
         prisma.issueReport.findMany({
           where: whereClause,
           include: {
@@ -228,7 +240,10 @@ export class IssuesController {
             },
           },
           orderBy: { created_at: 'desc' },
+          skip,
+          take,
         }),
+        prisma.issueReport.count({ where: whereClause }),
         prisma.issueReport.count(),
         prisma.issueReport.count({ where: { status: 'NEW' } }),
         prisma.issueReport.count({ where: { status: 'IN_PROGRESS' } }),
@@ -273,6 +288,9 @@ export class IssuesController {
 
       return res.status(200).json({
         success: true,
+        total: filteredTotal,
+        page,
+        limit,
         data: formattedIssues,
         issues: formattedIssues,
         metrics: {

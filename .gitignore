@@ -45,7 +45,12 @@ test_*.ps1
 playwright-report/
 test-results/
 
-# Backups
+# Backups & Database Dumps
 _db_backup/
 scripts/backup.ps1
 *.zip
+*.sql
+*.dump
+*.bak
+*.rar
+*.tar.gz

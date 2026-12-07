@@ -13,8 +13,7 @@
     "leaflet": "^1.9.4",
     "lucide-react": "^0.344.0",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "sports-ground-sharing-backend": "file:.."
+    "react-dom": "^18.2.0"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.8",

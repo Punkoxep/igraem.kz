@@ -10,6 +10,7 @@ import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { sanitizeAndValidateInput } from '../utils/sanitize';
 import { validateEmblemConfig, validateAndSanitizeFacePhoto } from '../utils/mediaSanitizer';
 import { InAppNotificationService } from '../services/inAppNotificationService';
+import { parsePagination } from '../utils/pagination';
 
 export class TeamsController {
   /**
@@ -110,6 +111,7 @@ export class TeamsController {
   public static async getTeams(req: AuthenticatedRequest, res: Response) {
     try {
       const { sportType, search } = req.query;
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
 
       const where: any = {};
       if (sportType && typeof sportType === 'string' && sportType !== 'all') {
@@ -119,27 +121,32 @@ export class TeamsController {
         where.name = { contains: search.trim(), mode: 'insensitive' };
       }
 
-      const teams = await prisma.team.findMany({
-        where,
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          sportType: true,
-          emblemConfig: true,
-          captainId: true,
-          createdAt: true,
-          captain: {
-            select: { id: true, full_name: true, avatar_url: true },
+      const [total, teams] = await Promise.all([
+        prisma.team.count({ where }),
+        prisma.team.findMany({
+          where,
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            sportType: true,
+            emblemConfig: true,
+            captainId: true,
+            createdAt: true,
+            captain: {
+              select: { id: true, full_name: true, avatar_url: true },
+            },
+            _count: {
+              select: { roster: true },
+            },
           },
-          _count: {
-            select: { roster: true },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take,
+        }),
+      ]);
 
-      return res.json({ success: true, data: teams });
+      return res.json({ success: true, total, page, limit, data: teams });
     } catch (err: any) {
       console.error('[TeamsController.getTeams] Error:', err);
       return res.status(500).json({ success: false, message: 'Ошибка при получении списка команд' });
@@ -156,27 +163,35 @@ export class TeamsController {
         return res.status(401).json({ success: false, message: 'Необходима авторизация' });
       }
 
-      const teams = await prisma.team.findMany({
-        where: {
-          OR: [{ captainId: userId }, { roster: { some: { userId } } }],
-        },
-        include: {
-          captain: {
-            select: { id: true, full_name: true, phone_number: true, avatar_url: true },
-          },
-          roster: {
-            include: {
-              user: {
-                select: { id: true, full_name: true, phone_number: true, avatar_url: true },
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
+      const where = {
+        OR: [{ captainId: userId }, { roster: { some: { userId } } }],
+      };
+
+      const [total, teams] = await Promise.all([
+        prisma.team.count({ where }),
+        prisma.team.findMany({
+          where,
+          include: {
+            captain: {
+              select: { id: true, full_name: true, phone_number: true, avatar_url: true },
+            },
+            roster: {
+              include: {
+                user: {
+                  select: { id: true, full_name: true, phone_number: true, avatar_url: true },
+                },
               },
             },
+            _count: {
+              select: { roster: true },
+            },
           },
-          _count: {
-            select: { roster: true },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take,
+        }),
+      ]);
 
       const callerIsAdmin = isAdmin(req.user);
       const sanitizedTeams = teams.map((team) => {
@@ -187,7 +202,7 @@ export class TeamsController {
         return rest;
       });
 
-      return res.json({ success: true, data: sanitizedTeams });
+      return res.json({ success: true, total, page, limit, data: sanitizedTeams });
     } catch (err: any) {
       console.error('[TeamsController.getMyTeams] Error:', err);
       return res.status(500).json({ success: false, message: 'Ошибка при получении команд' });

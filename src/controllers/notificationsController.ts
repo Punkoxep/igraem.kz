@@ -28,14 +28,18 @@ export class NotificationsController {
 
       const user = await prisma.user.findUnique({
         where: { id: req.user.id },
-        select: { notify_30min: true, push_subscription: true },
+        select: {
+          notify_30min: true,
+          push_subscription: true,
+          _count: { select: { pushSubscriptions: true } },
+        },
       });
 
       return res.json({
         success: true,
         data: {
           notify_30min: user?.notify_30min ?? false,
-          hasSubscription: !!user?.push_subscription,
+          hasSubscription: Boolean((user?._count?.pushSubscriptions ?? 0) > 0 || user?.push_subscription),
         },
       });
     } catch (error: any) {

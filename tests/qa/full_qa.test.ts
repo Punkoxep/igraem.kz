@@ -3703,11 +3703,11 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
           .send({ groundId: testGround.id });
         expect(schoolForceUnlockRes.status).toBe(403);
       } finally {
-        await prisma.user.deleteMany({ where: { id: { in: [testerUser.id, schoolUser.id] } } }).catch(() => {});
         await prisma.tournamentApplication.delete({ where: { id: s8App.id } }).catch(() => {});
         await prisma.team.delete({ where: { id: s8Team.id } }).catch(() => {});
         await prisma.tournament.deleteMany({ where: { id: { in: [s8TournA.id, s8TournB.id] } } }).catch(() => {});
         await prisma.booking.delete({ where: { id: s8Booking.id } }).catch(() => {});
+        await prisma.user.deleteMany({ where: { id: { in: [testerUser.id, schoolUser.id] } } }).catch(() => {});
       }
     });
 
@@ -3940,6 +3940,9 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         if (createdBookingId) {
           await prisma.booking.delete({ where: { id: createdBookingId } }).catch(() => {});
         }
+        await prisma.lockLog.deleteMany({ where: { ground_id: paidGround.id } }).catch(() => {});
+        await prisma.venueDailyStats.deleteMany({ where: { ground_id: paidGround.id } }).catch(() => {});
+        await prisma.booking.deleteMany({ where: { ground_id: paidGround.id } }).catch(() => {});
         await prisma.user.delete({ where: { id: bannedUser.id } }).catch(() => {});
         await prisma.ground.delete({ where: { id: paidGround.id } }).catch(() => {});
       }
@@ -4101,6 +4104,237 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await context.close().catch(() => {});
         await b.close().catch(() => {});
       }
+    });
+  });
+
+  // ==========================================================
+  // БЛОК Л. Security Wave 4: Индексы БД, транзакции, гонки и пагинация
+  // ==========================================================
+  describe('БЛОК Л. Security Wave 4: Индексы БД, транзакции, гонки и пагинация', () => {
+    it('S16: H5 Гонка бронирования — два параллельных createBooking на один слот дают ровно 1x201 и 1x409 без дубля в БД', async () => {
+      const raceGround = await prisma.ground.create({
+        data: {
+          name: 'QA S16 Race Ground',
+          type: 'football',
+          address: 'г. Темиртау, S16 тест-гонка',
+          latitude: 50.056,
+          longitude: 72.956,
+          cost_per_hour: 3000,
+          operating_schedule: '08:00 - 23:00',
+          qr_code_token: `qa-s16-qr-${Date.now()}`,
+          ttlock_lock_id: 'qa-s16-lock',
+          is_school_court: false,
+          school_days: 'NONE',
+          school_hours_start: '08:00',
+          school_hours_end: '17:00',
+        },
+      });
+
+      const passwordHash = await bcrypt.hash(TEST_PASSWORD, 10);
+      const ts = Date.now();
+      const user1 = await prisma.user.create({
+        data: {
+          email: `qa_s16_u1_${ts}@igraem.kz`,
+          full_name: 'QA S16 Racer 1',
+          phone_number: `+7706${String(ts).slice(-7)}`,
+          password_hash: passwordHash,
+          role: 'user',
+          roles: ['user'],
+        },
+      });
+      const user2 = await prisma.user.create({
+        data: {
+          email: `qa_s16_u2_${ts}@igraem.kz`,
+          full_name: 'QA S16 Racer 2',
+          phone_number: `+7705${String(ts).slice(-7)}`,
+          password_hash: passwordHash,
+          role: 'user',
+          roles: ['user'],
+        },
+      });
+
+      const tok1 = jwt.sign({ id: user1.id, role: 'user' }, ENV.JWT_SECRET, { expiresIn: '1h' });
+      const tok2 = jwt.sign({ id: user2.id, role: 'user' }, ENV.JWT_SECRET, { expiresIn: '1h' });
+      const futureDateStr = getLocalDateString(new Date(Date.now() + 8 * 86400000));
+
+      try {
+        const [res1, res2] = await Promise.all([
+          request(app)
+            .post('/api/v1/bookings')
+            .set('Authorization', `Bearer ${tok1}`)
+            .send({
+              ground_id: raceGround.id,
+              booking_date: futureDateStr,
+              start_time: '19:00',
+              end_time: '20:00',
+            }),
+          request(app)
+            .post('/api/v1/bookings')
+            .set('Authorization', `Bearer ${tok2}`)
+            .send({
+              ground_id: raceGround.id,
+              booking_date: futureDateStr,
+              start_time: '19:00',
+              end_time: '20:00',
+            }),
+        ]);
+
+        const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+        expect(statuses).toEqual([201, 409]);
+
+        const dbCount = await prisma.booking.count({
+          where: {
+            ground_id: raceGround.id,
+            booking_date: futureDateStr,
+            status: 'confirmed',
+          },
+        });
+        expect(dbCount).toBe(1);
+      } finally {
+        await prisma.lockLog.deleteMany({ where: { ground_id: raceGround.id } }).catch(() => {});
+        await prisma.venueDailyStats.deleteMany({ where: { ground_id: raceGround.id } }).catch(() => {});
+        await prisma.booking.deleteMany({ where: { ground_id: raceGround.id } }).catch(() => {});
+        await prisma.user.deleteMany({ where: { id: { in: [user1.id, user2.id] } } }).catch(() => {});
+        await prisma.ground.delete({ where: { id: raceGround.id } }).catch(() => {});
+      }
+    });
+
+    it('S17: H5 Гонка в сборе — параллельные вступления сверх targetPlayers не превышают лимит (3 APPROVED, остальные WAITLIST)', async () => {
+      const ts = Date.now();
+      const start = parseDateInLocalTime(getLocalDateString(new Date(Date.now() + 9 * 86400000)), '18:00');
+      const end = parseDateInLocalTime(getLocalDateString(new Date(Date.now() + 9 * 86400000)), '19:00');
+
+      const raceLobby = await prisma.pickupLobby.create({
+        data: {
+          creatorId: captainUser.id,
+          sportType: 'FOOTBALL',
+          title: `QA S17 Race Lobby ${ts}`,
+          customLat: 50.06,
+          customLng: 72.99,
+          customAddress: 'QA S17 двор',
+          startTime: start,
+          endTime: end,
+          targetPlayers: 3,
+          inviteCode: `S17RACE${String(ts).slice(-5)}`,
+          status: 'OPEN',
+        },
+      });
+      await prisma.lobbyParticipant.create({
+        data: {
+          lobbyId: raceLobby.id,
+          userId: captainUser.id,
+          status: 'APPROVED',
+          joinedVia: 'CREATOR',
+        },
+      });
+
+      const passwordHash = await bcrypt.hash(TEST_PASSWORD, 10);
+      const racers: any[] = [];
+      for (let i = 0; i < 4; i++) {
+        const u = await prisma.user.create({
+          data: {
+            email: `qa_s17_p${i}_${ts}@igraem.kz`,
+            full_name: `QA S17 Player ${i}`,
+            phone_number: `+770${i}${String(ts).slice(-7)}`,
+            password_hash: passwordHash,
+            role: 'user',
+            roles: ['user'],
+          },
+        });
+        racers.push({
+          user: u,
+          token: jwt.sign({ id: u.id, role: 'user' }, ENV.JWT_SECRET, { expiresIn: '1h' }),
+        });
+      }
+
+      try {
+        const responses = await Promise.all(
+          racers.map((r) =>
+            request(app)
+              .post(`/api/v1/lobbies/invite/${raceLobby.inviteCode}`)
+              .set('Authorization', `Bearer ${r.token}`)
+          )
+        );
+
+        responses.forEach((r) => expect(r.status).toBe(200));
+
+        const approvedCount = await prisma.lobbyParticipant.count({
+          where: { lobbyId: raceLobby.id, status: 'APPROVED' },
+        });
+        const waitlistCount = await prisma.lobbyParticipant.count({
+          where: { lobbyId: raceLobby.id, status: 'WAITLIST' },
+        });
+        const refreshedLobby = await prisma.pickupLobby.findUnique({ where: { id: raceLobby.id } });
+
+        expect(approvedCount).toBe(3);
+        expect(waitlistCount).toBe(2);
+        expect(refreshedLobby?.status).toBe('FULL');
+      } finally {
+        await prisma.inAppNotification.deleteMany({ where: { lobbyId: raceLobby.id } }).catch(() => {});
+        await prisma.lobbyParticipant.deleteMany({ where: { lobbyId: raceLobby.id } }).catch(() => {});
+        await prisma.pickupLobby.delete({ where: { id: raceLobby.id } }).catch(() => {});
+        await prisma.user.deleteMany({ where: { id: { in: racers.map((r) => r.user.id) } } }).catch(() => {});
+      }
+    });
+
+    it('S18: H6 Пагинация списков (?page=1&limit=5, потолок 100) и проверка индекса БД через EXPLAIN', async () => {
+      const [bookingsRes, lobbiesRes, tournamentsRes, teamsRes, issuesRes, lockLogsRes, capRes] = await Promise.all([
+        request(app).get('/api/v1/bookings?page=1&limit=5'),
+        request(app).get('/api/v1/lobbies?page=1&limit=5'),
+        request(app).get('/api/v1/tournaments?page=1&limit=5'),
+        request(app).get('/api/v1/teams?page=1&limit=5'),
+        request(app).get('/api/v1/admin/issues?page=1&limit=5').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/v1/admin/lock-logs?page=1&limit=5').set('Authorization', `Bearer ${adminToken}`),
+        request(app).get('/api/v1/bookings?page=1&limit=500'),
+      ]);
+
+      expect(bookingsRes.status).toBe(200);
+      expect(bookingsRes.body.limit).toBe(5);
+      expect(bookingsRes.body.data.length).toBeLessThanOrEqual(5);
+
+      expect(lobbiesRes.status).toBe(200);
+      expect(lobbiesRes.body.limit).toBe(5);
+      expect(lobbiesRes.body.data.length).toBeLessThanOrEqual(5);
+
+      expect(tournamentsRes.status).toBe(200);
+      expect(tournamentsRes.body.limit).toBe(5);
+      expect(tournamentsRes.body.data.length).toBeLessThanOrEqual(5);
+
+      expect(teamsRes.status).toBe(200);
+      expect(teamsRes.body.limit).toBe(5);
+      expect(teamsRes.body.data.length).toBeLessThanOrEqual(5);
+
+      expect(issuesRes.status).toBe(200);
+      expect(issuesRes.body.limit).toBe(5);
+      expect(issuesRes.body.data.length).toBeLessThanOrEqual(5);
+
+      expect(lockLogsRes.status).toBe(200);
+      expect(lockLogsRes.body.limit).toBe(5);
+      expect(lockLogsRes.body.data.length).toBeLessThanOrEqual(5);
+
+      expect(capRes.status).toBe(200);
+      expect(capRes.body.limit).toBe(100);
+
+      // Проверка через pg_indexes и PostgreSQL EXPLAIN, что композитные индексы на bookings существуют и используются планировщиком
+      const idxRows = await prisma.$queryRaw<Array<{ indexname: string }>>`
+        SELECT indexname FROM pg_indexes WHERE tablename = 'bookings'
+      `;
+      const idxNames = idxRows.map((r) => r.indexname);
+      expect(idxNames).toContain('bookings_ground_id_booking_date_status_idx');
+      expect(idxNames).toContain('bookings_booking_date_status_is_door_opened_idx');
+
+      const planText = await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+        const rows = await tx.$queryRawUnsafe<Array<{ 'QUERY PLAN': string }>>(
+          `EXPLAIN SELECT id FROM bookings WHERE ground_id = $1 AND booking_date = $2 AND status = 'confirmed'`,
+          testGround.id,
+          getLocalNow().dateStr
+        );
+        return rows.map((r) => r['QUERY PLAN']).join('\n');
+      });
+
+      expect(planText).toMatch(/Index (Only )?Scan/i);
+      expect(planText).toMatch(/bookings_(ground_id_booking_date_status|booking_date_status_is_door_opened)_idx/);
     });
   });
 });

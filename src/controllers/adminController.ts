@@ -1,7 +1,10 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { InAppNotificationService } from '../services/inAppNotificationService';
+import { parsePagination } from '../utils/pagination';
+import { normalizeBookingDate } from '../utils/dateUtils';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -78,18 +81,27 @@ export class AdminController {
    */
   public static async getLockLogs(req: Request, res: Response) {
     try {
-      const logs = await prisma.lockLog.findMany({
-        include: {
-          user: { select: { id: true, full_name: true, phone_number: true, iin: true } },
-          ground: { select: { id: true, name: true } },
-          booking: true,
-        },
-        orderBy: { created_at: 'desc' },
-        take: 50,
-      });
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
+
+      const [total, logs] = await Promise.all([
+        prisma.lockLog.count(),
+        prisma.lockLog.findMany({
+          include: {
+            user: { select: { id: true, full_name: true, phone_number: true, iin: true } },
+            ground: { select: { id: true, name: true } },
+            booking: true,
+          },
+          orderBy: { created_at: 'desc' },
+          skip,
+          take,
+        }),
+      ]);
 
       return res.json({
         success: true,
+        total,
+        page,
+        limit,
         data: logs,
       });
     } catch (error: any) {
@@ -133,49 +145,67 @@ export class AdminController {
    */
   public static async getAnalyticsOverview(req: Request, res: Response) {
     try {
-      const groundsCount = await prisma.ground.count();
-      const bookings = await prisma.booking.findMany({
-        where: { status: 'confirmed' },
-        include: {
-          host_user: { select: { iin: true, full_name: true } },
-          guests: { include: { user: { select: { iin: true, full_name: true } } } },
-          joinRequests: { where: { status: 'APPROVED' } },
-        },
-      });
+      const { from, to } = req.query as { from?: string; to?: string };
+      const bookingDateFilter: any = {};
+      if (from && typeof from === 'string' && from.trim()) {
+        bookingDateFilter.gte = normalizeBookingDate(from);
+      }
+      if (to && typeof to === 'string' && to.trim()) {
+        bookingDateFilter.lte = normalizeBookingDate(to);
+      }
 
-      const totalBookings = bookings.length;
+      const bookingWhere: any = {
+        status: 'confirmed',
+        ...(Object.keys(bookingDateFilter).length > 0 ? { booking_date: bookingDateFilter } : {}),
+      };
 
-      // Unique Players by IIN
-      const uniqueIins = new Set<string>();
-      let totalPlayersSum = 0;
-      const hourlyDistribution: Record<string, number> = {};
+      const [groundsCount, totalBookings, hourlyGroups, approvedGuestsCount, usersCount] = await Promise.all([
+        prisma.ground.count(),
+        prisma.booking.count({ where: bookingWhere }),
+        prisma.booking.groupBy({
+          by: ['start_time'],
+          where: bookingWhere,
+          _count: { id: true },
+        }),
+        prisma.bookingGuest.count({
+          where: {
+            status: 'approved',
+            booking: bookingWhere,
+          },
+        }),
+        prisma.user.count(),
+      ]);
 
-      bookings.forEach((b) => {
-        let bookingPlayers = 1; // Host
-        if (b.host_user?.iin) uniqueIins.add(b.host_user.iin);
+      const uniqueIinRows = await prisma.$queryRaw<Array<{ cnt: bigint }>>`
+        SELECT COUNT(DISTINCT u_iin)::bigint AS cnt FROM (
+          SELECT u.iin AS u_iin
+          FROM bookings b
+          JOIN users u ON u.id = b.host_user_id
+          WHERE b.status = 'confirmed' AND u.iin IS NOT NULL AND u.iin <> ''
+          UNION
+          SELECT u2.iin AS u_iin
+          FROM booking_guests bg
+          JOIN bookings b ON b.id = bg.booking_id
+          JOIN users u2 ON u2.id = bg.user_id
+          WHERE b.status = 'confirmed' AND u2.iin IS NOT NULL AND u2.iin <> ''
+          UNION
+          SELECT jr.user_iin AS u_iin
+          FROM join_requests jr
+          JOIN bookings b ON b.id = jr.booking_id
+          WHERE b.status = 'confirmed' AND jr.status = 'APPROVED' AND jr.user_iin IS NOT NULL AND jr.user_iin <> ''
+        ) distinct_iins
+      `;
 
-        if (b.guests) {
-          b.guests.forEach((g) => {
-            bookingPlayers++;
-            if (g.user?.iin) uniqueIins.add(g.user.iin);
-          });
-        }
-
-        if (b.joinRequests) {
-          b.joinRequests.forEach((r) => {
-            if (r.user_iin) uniqueIins.add(r.user_iin);
-          });
-        }
-
-        totalPlayersSum += bookingPlayers;
-
-        // Hour stats
-        const startHour = b.start_time ? b.start_time.split(':')[0] + ':00' : '18:00';
-        hourlyDistribution[startHour] = (hourlyDistribution[startHour] || 0) + 1;
-      });
-
-      const uniquePlayersCount = uniqueIins.size || (await prisma.user.count());
+      const uniqueIinsCount = Number(uniqueIinRows[0]?.cnt || 0);
+      const uniquePlayersCount = uniqueIinsCount || usersCount;
+      const totalPlayersSum = totalBookings + approvedGuestsCount;
       const averageTeamSize = totalBookings > 0 ? Math.round((totalPlayersSum / totalBookings) * 10) / 10 : 0;
+
+      const hourlyDistribution: Record<string, number> = {};
+      for (const grp of hourlyGroups) {
+        const startHour = grp.start_time ? grp.start_time.split(':')[0] + ':00' : '18:00';
+        hourlyDistribution[startHour] = (hourlyDistribution[startHour] || 0) + grp._count.id;
+      }
 
       // Find peak hour
       let mostPopularHour = '18:00 - 19:00';
@@ -188,8 +218,6 @@ export class AdminController {
         }
       });
 
-      // Calculate capacity / occupancy rate
-      // Assuming 15 available hourly slots per day (08:00 to 23:00) per ground
       const totalAvailableSlots = Math.max(1, groundsCount * 15);
       const occupancyPercentage = Math.min(100, Math.round((totalBookings / totalAvailableSlots) * 100 * 10) / 10);
 
@@ -217,6 +245,7 @@ export class AdminController {
   public static async getVenueHeatmap(req: Request, res: Response) {
     try {
       const { venueId } = req.params;
+      const { from, to } = req.query as { from?: string; to?: string };
 
       const ground = await prisma.ground.findUnique({
         where: { id: venueId },
@@ -226,10 +255,37 @@ export class AdminController {
         return res.status(404).json({ success: false, message: 'Площадка не найдена' });
       }
 
-      const bookings = await prisma.booking.findMany({
-        where: { ground_id: venueId, status: 'confirmed' },
-        include: { guests: true },
-      });
+      const normalizedFrom = from && typeof from === 'string' && from.trim() ? normalizeBookingDate(from) : null;
+      const normalizedTo = to && typeof to === 'string' && to.trim() ? normalizeBookingDate(to) : null;
+      const bookingDateFilter: any = {};
+      if (normalizedFrom) {
+        bookingDateFilter.gte = normalizedFrom;
+      }
+      if (normalizedTo) {
+        bookingDateFilter.lte = normalizedTo;
+      }
+      const bookingWhere: any = {
+        ground_id: venueId,
+        status: 'confirmed',
+        ...(Object.keys(bookingDateFilter).length > 0 ? { booking_date: bookingDateFilter } : {}),
+      };
+
+      const totalGroundBookings = await prisma.booking.count({ where: bookingWhere });
+
+      const fromClause = normalizedFrom ? Prisma.sql`AND b.booking_date >= ${normalizedFrom}` : Prisma.empty;
+      const toClause = normalizedTo ? Prisma.sql`AND b.booking_date <= ${normalizedTo}` : Prisma.empty;
+
+      const slotAggRows = await prisma.$queryRaw<Array<{ start_time: string; end_time: string; bookings_cnt: bigint; players_sum: bigint }>>`
+        SELECT
+          b.start_time,
+          b.end_time,
+          COUNT(DISTINCT b.id)::bigint AS bookings_cnt,
+          (COUNT(DISTINCT b.id) + COUNT(bg.id))::bigint AS players_sum
+        FROM bookings b
+        LEFT JOIN booking_guests bg ON bg.booking_id = b.id
+        WHERE b.ground_id = ${venueId} AND b.status = 'confirmed' ${fromClause} ${toClause}
+        GROUP BY b.start_time, b.end_time
+      `;
 
       // Build 08:00 - 23:00 hourly slot matrix
       const hourlyMap: Record<string, { count: number; players: number }> = {};
@@ -238,21 +294,22 @@ export class AdminController {
         hourlyMap[hourStr] = { count: 0, players: 0 };
       }
 
-      bookings.forEach((b) => {
-        const startH = parseInt(b.start_time.split(':')[0]);
-        const endH = parseInt(b.end_time.split(':')[0]);
-        const players = 1 + b.guests.length;
+      for (const row of slotAggRows) {
+        const startH = parseInt((row.start_time || '00:00').split(':')[0]);
+        const endH = parseInt((row.end_time || '00:00').split(':')[0]);
+        const bCnt = Number(row.bookings_cnt || 0);
+        const pSum = Number(row.players_sum || 0);
 
         for (let h = startH; h < endH; h++) {
           const hourStr = String(h).padStart(2, '0') + ':00';
           if (hourlyMap[hourStr]) {
-            hourlyMap[hourStr].count += 1;
-            hourlyMap[hourStr].players += players;
+            hourlyMap[hourStr].count += bCnt;
+            hourlyMap[hourStr].players += pSum;
           }
         }
-      });
+      }
 
-      const maxBookingsPerSlot = Math.max(1, bookings.length || 1);
+      const maxBookingsPerSlot = Math.max(1, totalGroundBookings || 1);
 
       const hourlyMatrix = Object.entries(hourlyMap).map(([hour, info]) => {
         const endH = String(parseInt(hour.split(':')[0]) + 1).padStart(2, '0') + ':00';
@@ -271,7 +328,6 @@ export class AdminController {
         };
       });
 
-      // Peak vs off-peak classification
       const peakHours = hourlyMatrix.filter((h) => h.level === 'peak').map((h) => h.timeSlot);
       const lowHours = hourlyMatrix.filter((h) => h.level === 'low').map((h) => h.timeSlot);
 
@@ -526,6 +582,8 @@ export class AdminController {
   public static async getVenuePlayersAnalytics(req: Request, res: Response) {
     try {
       const { venueId } = req.params;
+      const { from, to } = req.query as { from?: string; to?: string };
+      const { page, limit, skip } = parsePagination(req.query, 50, 100);
 
       const ground = await prisma.ground.findUnique({
         where: { id: venueId },
@@ -535,12 +593,36 @@ export class AdminController {
         return res.status(404).json({ success: false, message: 'Площадка не найдена' });
       }
 
+      const bookingDateFilter: any = {};
+      if (from && typeof from === 'string' && from.trim()) {
+        bookingDateFilter.gte = normalizeBookingDate(from);
+      }
+      if (to && typeof to === 'string' && to.trim()) {
+        bookingDateFilter.lte = normalizeBookingDate(to);
+      }
+
       const bookings = await prisma.booking.findMany({
-        where: { ground_id: venueId, status: 'confirmed' },
-        include: {
-          host_user: true,
-          guests: { include: { user: true } },
-          joinRequests: true,
+        where: {
+          ground_id: venueId,
+          status: 'confirmed',
+          ...(Object.keys(bookingDateFilter).length > 0 ? { booking_date: bookingDateFilter } : {}),
+        },
+        select: {
+          id: true,
+          host_user: {
+            select: { id: true, iin: true, full_name: true, phone_number: true, gender: true },
+          },
+          guests: {
+            select: {
+              user: {
+                select: { id: true, iin: true, full_name: true, phone_number: true, gender: true },
+              },
+            },
+          },
+          joinRequests: {
+            where: { status: 'APPROVED' },
+            select: { id: true, user_id: true, user_iin: true, user_name: true, user_phone: true, status: true },
+          },
         },
       });
 
@@ -578,16 +660,20 @@ export class AdminController {
         totalPlayersSum += slotPlayers;
       });
 
-      const uniquePlayersList = Array.from(playerMap.values());
-      const uniquePlayersCount = uniquePlayersList.length;
+      const allUniquePlayers = Array.from(playerMap.values());
+      const uniquePlayersCount = allUniquePlayers.length;
       const averageTeamSize = bookings.length > 0 ? Math.round((totalPlayersSum / bookings.length) * 10) / 10 : 0;
 
       // Gender breakdown
-      const maleCount = uniquePlayersList.filter((p) => p.gender === 'male').length;
-      const femaleCount = uniquePlayersList.filter((p) => p.gender === 'female').length;
+      const maleCount = allUniquePlayers.filter((p) => p.gender === 'male').length;
+      const femaleCount = allUniquePlayers.filter((p) => p.gender === 'female').length;
+      const paginatedPlayersList = allUniquePlayers.slice(skip, skip + limit);
 
       return res.json({
         success: true,
+        total: uniquePlayersCount,
+        page,
+        limit,
         data: {
           ground: { id: ground.id, name: ground.name, type: ground.type },
           uniquePlayersCount,
@@ -596,7 +682,7 @@ export class AdminController {
             maleCount,
             femaleCount,
           },
-          playersList: uniquePlayersList,
+          playersList: paginatedPlayersList,
         },
       });
     } catch (error: any) {
@@ -611,21 +697,28 @@ export class AdminController {
    */
   public static async getAkimatAnalytics(req: Request, res: Response) {
     try {
-      const usersCount = await prisma.user.count();
-      const grounds = await prisma.ground.findMany({ include: { bookings: true } });
-      const totalGrounds = grounds.length || 1;
-      const bookings = await prisma.booking.findMany({ where: { status: 'confirmed' } });
-      const totalBookings = bookings.length;
+      const [usersCount, rawGroundsCount, schoolGroundsCount, totalBookings, bookingTimeGroups, distinctEngagedRows] =
+        await Promise.all([
+          prisma.user.count(),
+          prisma.ground.count(),
+          prisma.ground.count({ where: { is_school_court: true } }),
+          prisma.booking.count({ where: { status: 'confirmed' } }),
+          prisma.booking.groupBy({
+            by: ['start_time', 'end_time'],
+            where: { status: 'confirmed' },
+            _count: { id: true },
+          }),
+          prisma.$queryRaw<Array<{ cnt: bigint }>>`
+            SELECT COUNT(DISTINCT uid)::bigint AS cnt FROM (
+              SELECT host_user_id AS uid FROM bookings WHERE status = 'confirmed'
+              UNION
+              SELECT user_id AS uid FROM booking_guests
+            ) engaged
+          `,
+        ]);
 
-      // Unique citizens engaged
-      const uniqueUsers = new Set<string>();
-      bookings.forEach((b) => {
-        if (b.host_user_id) uniqueUsers.add(b.host_user_id);
-      });
-      const uniqueGuests = await prisma.bookingGuest.findMany({ select: { user_id: true } });
-      uniqueGuests.forEach((g) => uniqueUsers.add(g.user_id));
-
-      const totalCitizensCount = Math.max(usersCount, uniqueUsers.size);
+      const totalGrounds = rawGroundsCount || 1;
+      const totalCitizensCount = Math.max(usersCount, Number(distinctEngagedRows[0]?.cnt || 0));
 
       // Hourly profile distribution from 08:00 to 23:00 (15 hourly slots)
       const hoursList = [
@@ -647,21 +740,21 @@ export class AdminController {
           };
         } else {
           // Citizen commercial/amateur hours (15:00 - 23:00)
-          const activeForHour = bookings.filter((b) => {
-            const bStartH = parseInt(b.start_time.split(':')[0]);
-            const bEndH = parseInt(b.end_time.split(':')[0]);
-            return hourNum >= bStartH && hourNum < bEndH;
-          });
+          const activeCount = bookingTimeGroups.reduce((sum, grp) => {
+            const bStartH = parseInt((grp.start_time || '00:00').split(':')[0]);
+            const bEndH = parseInt((grp.end_time || '00:00').split(':')[0]);
+            return hourNum >= bStartH && hourNum < bEndH ? sum + grp._count.id : sum;
+          }, 0);
 
-          const rawPercentage = Math.round((activeForHour.length / totalGrounds) * 100);
-          const simulatedPerc = activeForHour.length > 0 ? Math.min(100, rawPercentage + 45) : (hourNum >= 18 && hourNum <= 21 ? 85 : 40);
+          const rawPercentage = Math.round((activeCount / totalGrounds) * 100);
+          const simulatedPerc = activeCount > 0 ? Math.min(100, rawPercentage + 45) : (hourNum >= 18 && hourNum <= 21 ? 85 : 40);
 
           return {
             hour: hourStr,
             isSchoolHours: false,
             label: 'Любители',
             occupancyPercentage: simulatedPerc,
-            matchesCount: activeForHour.length,
+            matchesCount: activeCount,
           };
         }
       });
@@ -685,7 +778,7 @@ export class AdminController {
           hourlyProfile,
           groundsSummary: {
             totalGrounds,
-            schoolGroundsCount: grounds.filter((g) => g.is_school_court).length,
+            schoolGroundsCount,
           },
         },
       });
@@ -697,11 +790,12 @@ export class AdminController {
 
   /**
    * GET /api/v1/admin/bans
-   * Get list of user bans with optional courtId filtering
+   * Get list of user bans with optional courtId filtering and pagination
    */
   public static async getBansList(req: Request, res: Response) {
     try {
       const courtId = (req.query.courtId || req.query.groundId || req.query.ground_id) as string;
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
       const now = new Date();
 
       // Only query active, unresolved, non-expired bans
@@ -731,25 +825,20 @@ export class AdminController {
           user: { select: { id: true, full_name: true, phone_number: true, iin: true, email: true, is_banned: true, banned_until: true, role: true } },
           ground: { select: { id: true, name: true, type: true, address: true } },
         },
+        distinct: ['user_id'],
         orderBy: { created_at: 'desc' },
+        skip,
+        take,
       });
 
-      // Deduplicate strictly by user_id so each active banned user appears ONCE
-      const uniqueUserBansMap = new Map<string, typeof bans[0]>();
-      bans.forEach((b) => {
-        if (b.user_id && !uniqueUserBansMap.has(b.user_id)) {
-          uniqueUserBansMap.set(b.user_id, b);
-        }
-      });
-      const uniqueBans = Array.from(uniqueUserBansMap.values());
-
-      // Currently banned users matching active filter
-      const currentlyBannedUsers = uniqueBans.map((b) => b.user).filter(Boolean);
+      const currentlyBannedUsers = bans.map((b) => b.user).filter(Boolean);
 
       return res.json({
         success: true,
+        page,
+        limit,
         data: {
-          bansHistory: uniqueBans,
+          bansHistory: bans,
           currentlyBannedUsers,
         },
       });

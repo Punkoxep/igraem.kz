@@ -16,6 +16,8 @@ import {
   checkSchoolHoursConflict,
 } from '../utils/dateUtils';
 import { findOverlappingApprovedEvent } from '../utils/scheduleUtils';
+import { parsePagination } from '../utils/pagination';
+import { acquireAdvisoryLock, acquireAdvisoryLocks } from '../utils/dbLock';
 
 class LobbyValidationError extends Error {
   public readonly statusCode: number;
@@ -106,61 +108,8 @@ export class LobbiesController {
       const cleanDescription = descriptionValidation.sanitized || null;
       const cleanCustomAddress = addressValidation.sanitized || null;
 
-      // Check active lobbies limit (max 2)
-      const now = new Date();
-
-      // 1. Auto-complete past open/full lobbies of this user
-      await prisma.pickupLobby.updateMany({
-        where: {
-          creatorId: req.user.id,
-          status: { in: ['OPEN', 'FULL'] },
-          endTime: { lte: now },
-        },
-        data: {
-          status: 'COMPLETED',
-        },
-      });
-
-      // 2. Auto-cancel lobbies of this user where linked booking was cancelled
-      await prisma.pickupLobby.updateMany({
-        where: {
-          creatorId: req.user.id,
-          status: { in: ['OPEN', 'FULL', 'IN_PROGRESS'] },
-          booking: {
-            status: { in: ['cancelled', 'CANCELLED'] },
-          },
-        },
-        data: {
-          status: 'CANCELLED',
-        },
-      });
-
-      // 3. Count strictly active lobbies: creator is user, open/full, future endTime, and booking not cancelled
-      const activeCount = await prisma.pickupLobby.count({
-        where: {
-          creatorId: req.user.id,
-          status: { in: ['OPEN', 'FULL'] },
-          endTime: { gt: now },
-          OR: [
-            { bookingId: null },
-            {
-              booking: {
-                status: { notIn: ['cancelled', 'CANCELLED'] },
-              },
-            },
-          ],
-        },
-      });
-
-      if (activeCount >= 2) {
-        return res.status(400).json({
-          success: false,
-          message: 'Превышен лимит: у вас не может быть более 2 активных сборов одновременно',
-        });
-      }
-
       // Location validation
-      const hasGround = Boolean(groundId && groundId.trim());
+      const hasGround = Boolean(groundId && typeof groundId === 'string' && groundId.trim());
       const hasCustomCoords = customLat !== undefined && customLat !== null && customLng !== undefined && customLng !== null;
 
       // Enforce global / venue-specific ban BEFORE creating lobby or booking
@@ -216,9 +165,65 @@ export class LobbiesController {
 
       const parsedTargetPlayers = Math.max(2, Math.min(60, Number(targetPlayers) || 10));
       const inviteCode = crypto.randomBytes(4).toString('hex').toUpperCase();
+      const now = new Date();
 
-      // Transaction: booking + lobby creation + host participation
+      const lockKeys = [`lobby_creator:${req.user.id}`];
+      let targetBookingDate: string | null = null;
+      let targetStartStr: string | null = null;
+      let targetEndStr: string | null = null;
+      if (hasGround) {
+        const formatted = LobbiesController.formatDateAndTime(start);
+        targetBookingDate = formatted.dateStr;
+        targetStartStr = formatted.timeStr;
+        targetEndStr = LobbiesController.formatDateAndTime(end).timeStr;
+        lockKeys.push(`ground:${groundId}:${targetBookingDate}`);
+        lockKeys.push(`user:${req.user.id}:${targetBookingDate}`);
+      }
+
+      // Atomic transaction under advisory locks: expire cleanup + quota check + ground slot booking + lobby creation
       const result = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLocks(tx, lockKeys);
+
+        // 1. Auto-complete past open/full lobbies of this user
+        await tx.pickupLobby.updateMany({
+          where: {
+            creatorId: req.user!.id,
+            status: { in: ['OPEN', 'FULL'] },
+            endTime: { lte: now },
+          },
+          data: { status: 'COMPLETED' },
+        });
+
+        // 2. Auto-cancel lobbies of this user where linked booking was cancelled
+        await tx.pickupLobby.updateMany({
+          where: {
+            creatorId: req.user!.id,
+            status: { in: ['OPEN', 'FULL', 'IN_PROGRESS'] },
+            booking: { status: { in: ['cancelled', 'CANCELLED'] } },
+          },
+          data: { status: 'CANCELLED' },
+        });
+
+        // 3. Re-read strictly active lobbies count inside lock
+        const activeCount = await tx.pickupLobby.count({
+          where: {
+            creatorId: req.user!.id,
+            status: { in: ['OPEN', 'FULL'] },
+            endTime: { gt: now },
+            OR: [
+              { bookingId: null },
+              { booking: { status: { notIn: ['cancelled', 'CANCELLED'] } } },
+            ],
+          },
+        });
+
+        if (activeCount >= 2) {
+          throw new LobbyValidationError(
+            'Превышен лимит: у вас не может быть более 2 активных сборов одновременно',
+            400
+          );
+        }
+
         let bookingId: string | null = null;
 
         if (hasGround) {
@@ -227,8 +232,9 @@ export class LobbiesController {
             throw new LobbyValidationError('Указанная площадка не найдена', 404);
           }
 
-          const { dateStr: bookingDate, timeStr: startStr } = LobbiesController.formatDateAndTime(start);
-          const { timeStr: endStr } = LobbiesController.formatDateAndTime(end);
+          const bookingDate = targetBookingDate!;
+          const startStr = targetStartStr!;
+          const endStr = targetEndStr!;
 
           if (startStr >= endStr) {
             throw new LobbyValidationError('Слот сбора должен начинаться и заканчиваться в пределах одних суток', 400);
@@ -437,9 +443,8 @@ export class LobbiesController {
    */
   public static async getLobbies(req: Request, res: Response) {
     try {
-      await LobbiesController.processExpiredLobbies();
-
       const { sportType, skillLevel, onlyAvailable, date, groundId, status } = req.query;
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
 
       const whereClause: any = {};
 
@@ -473,33 +478,38 @@ export class LobbiesController {
         whereClause.startTime = { gte: startOfDay, lte: endOfDay };
       }
 
-      const lobbies = await prisma.pickupLobby.findMany({
-        where: whereClause,
-        include: {
-          creator: {
-            select: { id: true, full_name: true, avatar_url: true },
-          },
-          ground: {
-            select: {
-              id: true,
-              name: true,
-              address: true,
-              type: true,
-              latitude: true,
-              longitude: true,
-              cost_per_hour: true,
-              allowed_radius_meters: true,
-              ttlock_lock_id: true,
+      const [total, lobbies] = await Promise.all([
+        prisma.pickupLobby.count({ where: whereClause }),
+        prisma.pickupLobby.findMany({
+          where: whereClause,
+          include: {
+            creator: {
+              select: { id: true, full_name: true, avatar_url: true },
+            },
+            ground: {
+              select: {
+                id: true,
+                name: true,
+                address: true,
+                type: true,
+                latitude: true,
+                longitude: true,
+                cost_per_hour: true,
+                allowed_radius_meters: true,
+                ttlock_lock_id: true,
+              },
+            },
+            participants: {
+              include: {
+                user: { select: { id: true, full_name: true, avatar_url: true } },
+              },
             },
           },
-          participants: {
-            include: {
-              user: { select: { id: true, full_name: true, avatar_url: true } },
-            },
-          },
-        },
-        orderBy: { startTime: 'asc' },
-      });
+          orderBy: { startTime: 'asc' },
+          skip,
+          take,
+        }),
+      ]);
 
       const now = new Date();
 
@@ -536,6 +546,9 @@ export class LobbiesController {
         success: true,
         data: filtered,
         count: filtered.length,
+        total,
+        page,
+        limit,
       });
     } catch (err: any) {
       console.error('[LobbiesController.getLobbies]', err);
@@ -552,8 +565,6 @@ export class LobbiesController {
       if (!req.user) {
         return res.status(401).json({ success: false, message: 'Не авторизован' });
       }
-
-      await LobbiesController.processExpiredLobbies();
 
       const userId = req.user.id;
       const lobbies = await prisma.pickupLobby.findMany({
@@ -674,8 +685,6 @@ export class LobbiesController {
    */
   public static async getLobbyById(req: AuthenticatedRequest, res: Response) {
     try {
-      await LobbiesController.processExpiredLobbies();
-
       const { id } = req.params;
 
       const lobby = await prisma.pickupLobby.findUnique({
@@ -772,9 +781,20 @@ export class LobbiesController {
 
       const { inviteCode } = req.params;
 
+      const lobbyMeta = await prisma.pickupLobby.findUnique({
+        where: { inviteCode },
+        select: { id: true },
+      });
+
+      if (!lobbyMeta) {
+        return res.status(400).json({ success: false, message: 'Приглашение не найдено или ссылка недействительна' });
+      }
+
       const result = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLock(tx, `lobby:${lobbyMeta.id}`);
+
         const lobby = await tx.pickupLobby.findUnique({
-          where: { inviteCode },
+          where: { id: lobbyMeta.id },
           include: {
             creator: { select: { id: true, full_name: true } },
             participants: true,
@@ -794,20 +814,25 @@ export class LobbiesController {
         }
 
         const existing = lobby.participants.find((p) => p.userId === req.user!.id);
-        if (existing) {
-          if (existing.status === 'APPROVED') {
-            return {
+        if (existing && existing.status === 'APPROVED') {
+          return {
+            responsePayload: {
               status: 'APPROVED',
               message: 'Вы уже в основном составе сбора!',
               lobby,
-            };
-          }
+            },
+            notifyFullUsers: null as string[] | null,
+            notifyCreator: false,
+            lobbyTitle: lobby.title,
+            lobbyId: lobby.id,
+            targetPlayers: lobby.targetPlayers,
+            creatorId: lobby.creatorId,
+          };
         }
 
         const approvedCount = lobby.participants.filter((p) => p.status === 'APPROVED').length;
 
         if (approvedCount < lobby.targetPlayers) {
-          // Spot available -> Join as APPROVED
           const participant = await tx.lobbyParticipant.upsert({
             where: {
               lobbyId_userId: {
@@ -835,42 +860,33 @@ export class LobbiesController {
               where: { id: lobby.id },
               data: { status: 'FULL' },
             });
-
-            // Notify all approved participants
-            const allApprovedUserIds = [
-              ...lobby.participants.filter((p) => p.status === 'APPROVED').map((p) => p.userId),
-              req.user!.id,
-            ];
-
-            await InAppNotificationService.broadcastNotification({
-              userIds: allApprovedUserIds,
-              type: 'LOBBY_FULL',
-              title: 'Состав полностью укомплектован! 🏆',
-              message: `Все ${lobby.targetPlayers} игроков набраны на игру «${lobby.title}». Ждем вас на поле!`,
-              lobbyId: lobby.id,
-            });
           }
 
-          // Notify creator that a friend joined
-          if (lobby.creatorId !== req.user!.id) {
-            await InAppNotificationService.createNotification({
-              userId: lobby.creatorId,
-              type: 'INVITE_JOINED' as any,
-              title: 'Новый игрок по инвайту! 🤝',
-              message: `${req.user!.full_name} присоединился к вашему сбору «${lobby.title}» по инвайт-ссылке.`,
-              lobbyId: lobby.id,
-            });
-          }
+          const allApprovedUserIds = isNowFull
+            ? Array.from(
+                new Set([
+                  ...lobby.participants.filter((p) => p.status === 'APPROVED').map((p) => p.userId),
+                  req.user!.id,
+                ])
+              )
+            : null;
 
           return {
-            status: 'APPROVED',
-            message: 'Вы успешно присоединились к игре!',
-            participant,
-            isFull: isNowFull,
+            responsePayload: {
+              status: 'APPROVED',
+              message: 'Вы успешно присоединились к игре!',
+              participant,
+              isFull: isNowFull,
+              lobbyId: lobby.id,
+            },
+            notifyFullUsers: allApprovedUserIds,
+            notifyCreator: lobby.creatorId !== req.user!.id,
+            lobbyTitle: lobby.title,
             lobbyId: lobby.id,
+            targetPlayers: lobby.targetPlayers,
+            creatorId: lobby.creatorId,
           };
         } else {
-          // Lobby is full -> Add to WAITLIST
           const participant = await tx.lobbyParticipant.upsert({
             where: {
               lobbyId_userId: {
@@ -891,17 +907,45 @@ export class LobbiesController {
           });
 
           return {
-            status: 'WAITLIST',
-            message: 'Все места заняты. Вы добавлены в лист ожидания.',
-            participant,
+            responsePayload: {
+              status: 'WAITLIST',
+              message: 'Все места заняты. Вы добавлены в лист ожидания.',
+              participant,
+              lobbyId: lobby.id,
+            },
+            notifyFullUsers: null,
+            notifyCreator: false,
+            lobbyTitle: lobby.title,
             lobbyId: lobby.id,
+            targetPlayers: lobby.targetPlayers,
+            creatorId: lobby.creatorId,
           };
         }
       });
 
+      if (result.notifyFullUsers && result.notifyFullUsers.length > 0) {
+        await InAppNotificationService.broadcastNotification({
+          userIds: result.notifyFullUsers,
+          type: 'LOBBY_FULL',
+          title: 'Состав полностью укомплектован! 🏆',
+          message: `Все ${result.targetPlayers} игроков набраны на игру «${result.lobbyTitle}». Ждем вас на поле!`,
+          lobbyId: result.lobbyId,
+        }).catch(() => {});
+      }
+
+      if (result.notifyCreator) {
+        await InAppNotificationService.createNotification({
+          userId: result.creatorId,
+          type: 'INVITE_JOINED' as any,
+          title: 'Новый игрок по инвайту! 🤝',
+          message: `${req.user!.full_name} присоединился к вашему сбору «${result.lobbyTitle}» по инвайт-ссылке.`,
+          lobbyId: result.lobbyId,
+        }).catch(() => {});
+      }
+
       return res.json({
         success: true,
-        data: result,
+        data: result.responsePayload,
       });
     } catch (err: any) {
       console.error('[LobbiesController.joinByInviteCode]', err);
@@ -923,69 +967,76 @@ export class LobbiesController {
 
       const { id } = req.params;
 
-      const lobby = await prisma.pickupLobby.findUnique({
-        where: { id },
-        include: { participants: true },
-      });
+      const txResult = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLock(tx, `lobby:${id}`);
 
-      if (!lobby) {
-        return res.status(404).json({ success: false, message: 'Сбор не найден' });
-      }
+        const lobby = await tx.pickupLobby.findUnique({
+          where: { id },
+          include: { participants: true },
+        });
 
-      if ((lobby.status !== 'OPEN' && lobby.status !== 'FULL') || new Date(lobby.endTime) <= new Date()) {
-        return res.status(400).json({ success: false, message: 'Этот сбор уже завершен. Присоединиться или выйти из него больше нельзя.' });
-      }
-
-      if (lobby.creatorId === req.user.id) {
-        return res.status(400).json({ success: false, message: 'Вы являетесь организатором этого сбора' });
-      }
-
-      const existing = lobby.participants.find((p) => p.userId === req.user!.id);
-      if (existing) {
-        if (existing.status === 'APPROVED') {
-          return res.status(400).json({ success: false, message: 'Вы уже в основном составе этого сбора' });
+        if (!lobby) {
+          throw new LobbyValidationError('Сбор не найден', 404);
         }
-        if (existing.status === 'PENDING') {
-          return res.status(400).json({ success: false, message: 'Ваша заявка уже отправлена и ожидает одобрения' });
-        }
-      }
 
-      const participant = await prisma.lobbyParticipant.upsert({
-        where: {
-          lobbyId_userId: {
-            lobbyId: lobby.id,
-            userId: req.user.id,
+        if ((lobby.status !== 'OPEN' && lobby.status !== 'FULL') || new Date(lobby.endTime) <= new Date()) {
+          throw new LobbyValidationError('Этот сбор уже завершен. Присоединиться или выйти из него больше нельзя.', 400);
+        }
+
+        if (lobby.creatorId === req.user!.id) {
+          throw new LobbyValidationError('Вы являетесь организатором этого сбора', 400);
+        }
+
+        const existing = lobby.participants.find((p) => p.userId === req.user!.id);
+        if (existing) {
+          if (existing.status === 'APPROVED') {
+            throw new LobbyValidationError('Вы уже в основном составе этого сбора', 400);
+          }
+          if (existing.status === 'PENDING') {
+            throw new LobbyValidationError('Ваша заявка уже отправлена и ожидает одобрения', 400);
+          }
+        }
+
+        const participant = await tx.lobbyParticipant.upsert({
+          where: {
+            lobbyId_userId: {
+              lobbyId: lobby.id,
+              userId: req.user!.id,
+            },
           },
-        },
-        update: {
-          status: 'PENDING',
-          joinedVia: 'MAP',
-        },
-        create: {
-          lobbyId: lobby.id,
-          userId: req.user.id,
-          status: 'PENDING',
-          joinedVia: 'MAP',
-        },
+          update: {
+            status: 'PENDING',
+            joinedVia: 'MAP',
+          },
+          create: {
+            lobbyId: lobby.id,
+            userId: req.user!.id,
+            status: 'PENDING',
+            joinedVia: 'MAP',
+          },
+        });
+
+        return { participant, creatorId: lobby.creatorId, lobbyTitle: lobby.title, lobbyId: lobby.id };
       });
 
-      // Send in-app notification to creator
+      // Send in-app notification to creator after transaction commits
       await InAppNotificationService.createNotification({
-        userId: lobby.creatorId,
+        userId: txResult.creatorId,
         type: 'JOIN_REQUEST',
         title: 'Новая заявка на вступление ⚽',
-        message: `${req.user.full_name} хочет присоединиться к вашей игре «${lobby.title}».`,
-        lobbyId: lobby.id,
+        message: `${req.user.full_name} хочет присоединиться к вашей игре «${txResult.lobbyTitle}».`,
+        lobbyId: txResult.lobbyId,
       });
 
       return res.status(201).json({
         success: true,
         message: 'Заявка отправлена капитану сбора',
-        data: participant,
+        data: txResult.participant,
       });
     } catch (err: any) {
       console.error('[LobbiesController.requestJoin]', err);
-      return res.status(500).json({ success: false, message: err.message });
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+      return res.status(status).json({ success: false, message: err.message });
     }
   }
 
@@ -1011,30 +1062,32 @@ export class LobbiesController {
         return res.status(400).json({ success: false, message: 'Некорректный статус (APPROVED или REJECTED)' });
       }
 
-      const lobby = await prisma.pickupLobby.findUnique({
-        where: { id },
-        include: { participants: true },
-      });
+      const txResult = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLock(tx, `lobby:${id}`);
 
-      if (!lobby) {
-        return res.status(404).json({ success: false, message: 'Сбор не найден' });
-      }
+        const lobby = await tx.pickupLobby.findUnique({
+          where: { id },
+          include: { participants: true },
+        });
 
-      if (lobby.creatorId !== req.user.id) {
-        return res.status(403).json({ success: false, message: 'Только организатор может утверждать участников' });
-      }
+        if (!lobby) {
+          throw new LobbyValidationError('Сбор не найден', 404);
+        }
 
-      const target = lobby.participants.find((p) => p.userId === userId || p.id === userId);
-      if (!target) {
-        return res.status(404).json({ success: false, message: 'Заявка участника не найдена' });
-      }
+        if (lobby.creatorId !== req.user!.id) {
+          throw new LobbyValidationError('Только организатор может утверждать участников', 403);
+        }
 
-      const result = await prisma.$transaction(async (tx) => {
+        const target = lobby.participants.find((p) => p.userId === userId || p.id === userId);
+        if (!target) {
+          throw new LobbyValidationError('Заявка участника не найдена', 404);
+        }
+
         if (status === 'APPROVED') {
           const approvedCount = lobby.participants.filter((p) => p.status === 'APPROVED').length;
 
-          if (approvedCount >= lobby.targetPlayers) {
-            throw new Error('Все места в сборе уже заняты');
+          if (target.status !== 'APPROVED' && approvedCount >= lobby.targetPlayers) {
+            throw new LobbyValidationError('Все места в сборе уже заняты', 400);
           }
 
           const updatedParticipant = await tx.lobbyParticipant.update({
@@ -1043,7 +1096,7 @@ export class LobbiesController {
             include: { user: { select: { id: true, full_name: true, avatar_url: true } } },
           });
 
-          const newApprovedCount = approvedCount + 1;
+          const newApprovedCount = target.status === 'APPROVED' ? approvedCount : approvedCount + 1;
           const isNowFull = newApprovedCount >= lobby.targetPlayers;
 
           if (isNowFull) {
@@ -1051,59 +1104,79 @@ export class LobbiesController {
               where: { id: lobby.id },
               data: { status: 'FULL' },
             });
-
-            // Notify all approved participants
-            const allApprovedIds = [
-              ...lobby.participants.filter((p) => p.status === 'APPROVED').map((p) => p.userId),
-              userId,
-            ];
-
-            await InAppNotificationService.broadcastNotification({
-              userIds: allApprovedIds,
-              type: 'LOBBY_FULL',
-              title: 'Состав полностью укомплектован! 🏆',
-              message: `Все ${lobby.targetPlayers} игроков набраны на игру «${lobby.title}». Ждем вас на поле!`,
-              lobbyId: lobby.id,
-            });
           }
 
-          // Notify approved user
-          await InAppNotificationService.createNotification({
-            userId,
-            type: 'REQUEST_APPROVED',
-            title: 'Ваша заявка одобрена! ✅',
-            message: `Капитан одобрил вашу заявку на игру «${lobby.title}»! Вы в основном составе.`,
-            lobbyId: lobby.id,
-          });
+          const allApprovedIds = isNowFull
+            ? Array.from(
+                new Set([
+                  ...lobby.participants.filter((p) => p.status === 'APPROVED').map((p) => p.userId),
+                  userId,
+                ])
+              )
+            : null;
 
-          return { participant: updatedParticipant, isFull: isNowFull };
+          return {
+            participant: updatedParticipant,
+            isFull: isNowFull,
+            allApprovedIds,
+            targetPlayers: lobby.targetPlayers,
+            lobbyTitle: lobby.title,
+            lobbyId: lobby.id,
+          };
         } else {
-          // REJECTED
           const updatedParticipant = await tx.lobbyParticipant.update({
             where: { id: target.id },
             data: { status: 'REJECTED' },
           });
 
-          await InAppNotificationService.createNotification({
-            userId,
-            type: 'REQUEST_REJECTED',
-            title: 'Заявка отклонена',
-            message: `К сожалению, капитан отклонил заявку на игру «${lobby.title}».`,
+          return {
+            participant: updatedParticipant,
+            isFull: false,
+            allApprovedIds: null,
+            targetPlayers: lobby.targetPlayers,
+            lobbyTitle: lobby.title,
             lobbyId: lobby.id,
-          });
-
-          return { participant: updatedParticipant, isFull: false };
+          };
         }
       });
+
+      if (status === 'APPROVED') {
+        if (txResult.allApprovedIds && txResult.allApprovedIds.length > 0) {
+          await InAppNotificationService.broadcastNotification({
+            userIds: txResult.allApprovedIds,
+            type: 'LOBBY_FULL',
+            title: 'Состав полностью укомплектован! 🏆',
+            message: `Все ${txResult.targetPlayers} игроков набраны на игру «${txResult.lobbyTitle}». Ждем вас на поле!`,
+            lobbyId: txResult.lobbyId,
+          }).catch(() => {});
+        }
+
+        await InAppNotificationService.createNotification({
+          userId,
+          type: 'REQUEST_APPROVED',
+          title: 'Ваша заявка одобрена! ✅',
+          message: `Капитан одобрил вашу заявку на игру «${txResult.lobbyTitle}»! Вы в основном составе.`,
+          lobbyId: txResult.lobbyId,
+        }).catch(() => {});
+      } else {
+        await InAppNotificationService.createNotification({
+          userId,
+          type: 'REQUEST_REJECTED',
+          title: 'Заявка отклонена',
+          message: `К сожалению, капитан отклонил заявку на игру «${txResult.lobbyTitle}».`,
+          lobbyId: txResult.lobbyId,
+        }).catch(() => {});
+      }
 
       return res.json({
         success: true,
         message: status === 'APPROVED' ? 'Участник успешно добавлен в команду' : 'Заявка отклонена',
-        data: result,
+        data: { participant: txResult.participant, isFull: txResult.isFull },
       });
     } catch (err: any) {
       console.error('[LobbiesController.respondParticipant]', err);
-      return res.status(400).json({ success: false, message: err.message || 'Ошибка обработки заявки' });
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+      return res.status(status).json({ success: false, message: err.message || 'Ошибка обработки заявки' });
     }
   }
 

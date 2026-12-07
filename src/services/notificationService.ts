@@ -118,6 +118,83 @@ export function validatePushEndpoint(endpoint: unknown): {
 
 export class NotificationService {
   /**
+   * Extracts all Web Push subscriptions for a user (multi-device PushSubscription rows
+   * with legacy push_subscription string fallback if no rows exist), deduplicated by endpoint.
+   */
+  public static extractUserPushSubscriptions(user: {
+    pushSubscriptions?: Array<{ endpoint: string; p256dh: string; auth: string }>;
+    push_subscription?: string | null;
+  } | null | undefined): any[] {
+    if (!user) return [];
+    const result: any[] = [];
+    const seen = new Set<string>();
+
+    if (Array.isArray(user.pushSubscriptions) && user.pushSubscriptions.length > 0) {
+      for (const s of user.pushSubscriptions) {
+        if (s?.endpoint && !seen.has(s.endpoint)) {
+          seen.add(s.endpoint);
+          result.push({
+            endpoint: s.endpoint,
+            keys: { p256dh: s.p256dh, auth: s.auth },
+          });
+        }
+      }
+    }
+
+    if (result.length === 0 && user.push_subscription) {
+      try {
+        const parsed = JSON.parse(user.push_subscription);
+        if (parsed?.endpoint && !seen.has(parsed.endpoint)) {
+          seen.add(parsed.endpoint);
+          result.push(parsed);
+        }
+      } catch {
+        // ignore invalid legacy JSON
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Dispatches a Web Push payload to all pre-fetched devices of a user without extra DB queries.
+   */
+  public static async sendPushToUserSubscriptions(
+    user: {
+      pushSubscriptions?: Array<{ endpoint: string; p256dh: string; auth: string }>;
+      push_subscription?: string | null;
+    } | null | undefined,
+    payload: {
+      title: string;
+      body: string;
+      icon?: string;
+      badge?: string;
+      vibrate?: number[];
+      data?: any;
+      url?: string;
+    }
+  ) {
+    const subs = this.extractUserPushSubscriptions(user);
+    if (subs.length === 0) {
+      return { success: false, sentCount: 0 };
+    }
+
+    const fullPayload = {
+      title: payload.title,
+      body: payload.body,
+      icon: payload.icon || '/icons/icon-192x192.png',
+      badge: payload.badge || '/icons/badge-72x72.png',
+      vibrate: payload.vibrate || [200, 100, 200],
+      data: payload.data || (payload.url ? { url: payload.url } : {}),
+      ...(payload.url ? { url: payload.url } : {}),
+    };
+
+    const results = await Promise.allSettled(subs.map((sub) => this.sendPush(sub, fullPayload)));
+    const sentCount = results.filter((r) => r.status === 'fulfilled' && r.value?.success).length;
+    return { success: sentCount > 0, sentCount };
+  }
+
+  /**
    * Return the public VAPID key so frontend can subscribe
    */
   public static getVapidPublicKey(): string {
@@ -708,15 +785,31 @@ export class NotificationService {
         },
         include: {
           ground: true,
-          host_user: true,
+          host_user: {
+            include: {
+              pushSubscriptions: {
+                select: { endpoint: true, p256dh: true, auth: true },
+              },
+            },
+          },
           guests: {
             where: { status: 'approved' },
-            include: { user: true },
+            include: {
+              user: {
+                include: {
+                  pushSubscriptions: {
+                    select: { endpoint: true, p256dh: true, auth: true },
+                  },
+                },
+              },
+            },
           },
         },
       });
 
       if (bookings.length === 0) return;
+
+      const remindedBookingIds: string[] = [];
 
       for (const booking of bookings) {
         // Calculate milliseconds to booking start time
@@ -735,30 +828,33 @@ export class NotificationService {
             bookingId: booking.id,
           };
 
-          let anySent = false;
+          const tasks: Promise<any>[] = [];
 
-          // 1. Notify host
-          if (booking.host_user.notify_30min && booking.host_user.push_subscription) {
-            await this.sendPush(booking.host_user.push_subscription, notificationPayload);
-            anySent = true;
-            console.log(`[NotificationService] Sent 30-min reminder to Host ${booking.host_user.full_name} for booking ${booking.id}`);
+          // 1. Notify host across ALL subscribed devices
+          if (booking.host_user.notify_30min) {
+            tasks.push(this.sendPushToUserSubscriptions(booking.host_user, notificationPayload));
           }
 
-          // 2. Notify approved guests
+          // 2. Notify approved guests across ALL subscribed devices
           for (const guest of booking.guests) {
-            if (guest.user.notify_30min && guest.user.push_subscription) {
-              await this.sendPush(guest.user.push_subscription, notificationPayload);
-              anySent = true;
-              console.log(`[NotificationService] Sent 30-min reminder to Guest ${guest.user.full_name} for booking ${booking.id}`);
+            if (guest.user?.notify_30min) {
+              tasks.push(this.sendPushToUserSubscriptions(guest.user, notificationPayload));
             }
           }
 
-          // Mark reminder as sent in DB
-          await prisma.booking.update({
-            where: { id: booking.id },
-            data: { is_reminder_sent: true },
-          });
+          if (tasks.length > 0) {
+            await Promise.allSettled(tasks);
+          }
+
+          remindedBookingIds.push(booking.id);
         }
+      }
+
+      if (remindedBookingIds.length > 0) {
+        await prisma.booking.updateMany({
+          where: { id: { in: remindedBookingIds } },
+          data: { is_reminder_sent: true },
+        });
       }
     } catch (error: any) {
       console.error('[NotificationService.process30MinBookingReminders] Error:', error.message);

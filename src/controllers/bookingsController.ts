@@ -22,6 +22,19 @@ import { NotificationService } from '../services/notificationService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
 import { TTLockService } from '../services/ttlockService';
 import { sanitizePublicGround } from '../utils/dtoSanitizer';
+import { parsePagination } from '../utils/pagination';
+import { acquireAdvisoryLock, acquireAdvisoryLocks } from '../utils/dbLock';
+
+class BookingHttpError extends Error {
+  public readonly statusCode: number;
+  public readonly payload?: Record<string, any>;
+
+  constructor(statusCode: number, message: string, payload?: Record<string, any>) {
+    super(message);
+    this.statusCode = statusCode;
+    this.payload = payload;
+  }
+}
 
 export class BookingsController {
   /**
@@ -63,9 +76,10 @@ export class BookingsController {
     bookingDate: string,
     startTime: string,
     endTime: string,
-    excludeBookingId?: string
+    excludeBookingId?: string,
+    dbClient: any = prisma
   ): Promise<boolean> {
-    const activeBookings = await prisma.booking.findMany({
+    const activeBookings = await dbClient.booking.findMany({
       where: {
         booking_date: bookingDate,
         status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] },
@@ -78,7 +92,7 @@ export class BookingsController {
     });
 
     const overlap = activeBookings.find(
-      (b) => startTime < b.end_time && endTime > b.start_time
+      (b: any) => startTime < b.end_time && endTime > b.start_time
     );
 
     return !!overlap;
@@ -199,125 +213,122 @@ export class BookingsController {
         });
       }
 
-      // Check daily limit of 3 hours per user on the same calendar date
-      const existingUserDayBookings = await prisma.booking.findMany({
-        where: {
-          host_user_id: req.user.id,
-          booking_date: normalizedBookingDate,
-          status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] },
-        },
-      });
-
-      const totalExistingMinutes = existingUserDayBookings.reduce((sum, b) => {
-        const dur = parseTimeToMinutes(b.end_time) - parseTimeToMinutes(b.start_time);
-        return sum + (dur > 0 ? dur : 0);
-      }, 0);
-
-      const totalExistingHours = totalExistingMinutes / 60;
-
-      if (totalExistingHours + newDurationHours > 3) {
-        return res.status(400).json({
-          success: false,
-          message: `Превышен суточный лимит бронирований (максимум 3 часа в сутки на пользователя). У вас уже забронировано ${totalExistingHours} ч на ${normalizedBookingDate}. Доступно для бронирования: ${Math.max(0, 3 - totalExistingHours)} ч.`,
-        });
-      }
-
-      // Check for overlapping bookings on the target ground
-      const existingOverlap = await prisma.booking.findFirst({
-        where: {
-          ground_id: actualGroundId,
-          booking_date: normalizedBookingDate,
-          status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] },
-          OR: [
-            {
-              start_time: { lte: start_time },
-              end_time: { gt: start_time },
-            },
-            {
-              start_time: { lt: end_time },
-              end_time: { gte: end_time },
-            },
-            {
-              start_time: { gte: start_time },
-              end_time: { lte: end_time },
-            },
-          ],
-        },
-      });
-
-      if (existingOverlap) {
-        return res.status(409).json({
-          success: false,
-          error: 'Этот временной слот уже забронирован другим пользователем',
-          message: 'Этот временной слот уже забронирован другим пользователем',
-        });
-      }
-
-      // Check for user's own overlapping bookings across any court/ground on the same date
-      const userActiveBookings = await prisma.booking.findMany({
-        where: {
-          booking_date: normalizedBookingDate,
-          status: 'confirmed',
-          OR: [
-            { host_user_id: req.user.id },
-            { guests: { some: { user_id: req.user.id } } },
-          ],
-        },
-        include: { ground: true },
-      });
-
-      const userOverlap = userActiveBookings.find((b) => {
-        // Formula: (NewStartTime < ExistingEndTime) AND (NewEndTime > ExistingStartTime)
-        return start_time < b.end_time && end_time > b.start_time;
-      });
-
-      if (userOverlap) {
-        const groundName = userOverlap.ground ? userOverlap.ground.name : 'другое поле';
-        const timeWindow = `${userOverlap.start_time}-${userOverlap.end_time}`;
-        return res.status(400).json({
-          success: false,
-          message: `Вы не можете забронировать эту площадку, так как у вас уже есть активная бронь на другое поле в это же время (${groundName}, ${timeWindow}).`,
-        });
-      }
-
-      // Check for approved Events on this ground, date, and time window
-      const conflictingEvent = await findOverlappingApprovedEvent(
-        actualGroundId,
-        normalizedBookingDate,
-        start_time,
-        end_time
-      );
-      if (conflictingEvent) {
-        return res.status(409).json({
-          success: false,
-          message: `Данное время занято одобренным мероприятием «${conflictingEvent.title}» (${conflictingEvent.start_time} - ${conflictingEvent.end_time})`,
-        });
-      }
-
       // Server-side price calculation (never trust client total_price)
       const serverCalculatedPrice =
         Math.round((Number(ground.cost_per_hour) || 0) * newDurationHours * 100) / 100;
 
       const invite_token = uuidv4();
 
-      const booking = await prisma.booking.create({
-        data: {
-          ground_id: actualGroundId,
-          host_user_id: req.user.id,
-          booking_date: normalizedBookingDate,
+      // Transactional re-check & insert under advisory locks (prevents double-booking & 3h limit races)
+      const booking = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLocks(tx, [
+          `ground:${actualGroundId}:${normalizedBookingDate}`,
+          `user:${req.user!.id}:${normalizedBookingDate}`,
+        ]);
+
+        // 1. Re-check daily 3-hour limit for user
+        const existingUserDayBookings = await tx.booking.findMany({
+          where: {
+            host_user_id: req.user!.id,
+            booking_date: normalizedBookingDate,
+            status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] },
+          },
+        });
+
+        const totalExistingMinutes = existingUserDayBookings.reduce((sum, b) => {
+          const dur = parseTimeToMinutes(b.end_time) - parseTimeToMinutes(b.start_time);
+          return sum + (dur > 0 ? dur : 0);
+        }, 0);
+
+        const totalExistingHours = totalExistingMinutes / 60;
+
+        if (totalExistingHours + newDurationHours > 3) {
+          throw new BookingHttpError(
+            400,
+            `Превышен суточный лимит бронирований (максимум 3 часа в сутки на пользователя). У вас уже забронировано ${totalExistingHours} ч на ${normalizedBookingDate}. Доступно для бронирования: ${Math.max(0, 3 - totalExistingHours)} ч.`
+          );
+        }
+
+        // 2. Re-check overlapping bookings on the target ground
+        const existingOverlap = await tx.booking.findFirst({
+          where: {
+            ground_id: actualGroundId,
+            booking_date: normalizedBookingDate,
+            status: { in: ['confirmed', 'active', 'upcoming', 'CONFIRMED', 'ACTIVE', 'UPCOMING', 'pending', 'PENDING'] },
+            OR: [
+              { start_time: { lte: start_time }, end_time: { gt: start_time } },
+              { start_time: { lt: end_time }, end_time: { gte: end_time } },
+              { start_time: { gte: start_time }, end_time: { lte: end_time } },
+            ],
+          },
+        });
+
+        if (existingOverlap) {
+          throw new BookingHttpError(409, 'Этот временной слот уже забронирован другим пользователем', {
+            error: 'Этот временной слот уже забронирован другим пользователем',
+          });
+        }
+
+        // 3. Re-check user's own overlapping bookings across any ground
+        const userActiveBookings = await tx.booking.findMany({
+          where: {
+            booking_date: normalizedBookingDate,
+            status: 'confirmed',
+            OR: [
+              { host_user_id: req.user!.id },
+              { guests: { some: { user_id: req.user!.id } } },
+            ],
+          },
+          include: { ground: true },
+        });
+
+        const userOverlap = userActiveBookings.find(
+          (b) => start_time < b.end_time && end_time > b.start_time
+        );
+
+        if (userOverlap) {
+          const groundName = userOverlap.ground ? userOverlap.ground.name : 'другое поле';
+          const timeWindow = `${userOverlap.start_time}-${userOverlap.end_time}`;
+          throw new BookingHttpError(
+            400,
+            `Вы не можете забронировать эту площадку, так как у вас уже есть активная бронь на другое поле в это же время (${groundName}, ${timeWindow}).`
+          );
+        }
+
+        // 4. Re-check approved Events on this ground, date, and time window
+        const conflictingEvent = await findOverlappingApprovedEvent(
+          actualGroundId,
+          normalizedBookingDate,
           start_time,
           end_time,
-          total_price: serverCalculatedPrice,
-          status: 'confirmed',
-          payment_status: 'paid',
-          invite_token,
-        },
-        include: {
-          ground: true,
-          host_user: {
-            select: { id: true, full_name: true, phone_number: true, iin: true },
+          tx
+        );
+        if (conflictingEvent) {
+          throw new BookingHttpError(
+            409,
+            `Данное время занято одобренным мероприятием «${conflictingEvent.title}» (${conflictingEvent.start_time} - ${conflictingEvent.end_time})`
+          );
+        }
+
+        return tx.booking.create({
+          data: {
+            ground_id: actualGroundId,
+            host_user_id: req.user!.id,
+            booking_date: normalizedBookingDate,
+            start_time,
+            end_time,
+            total_price: serverCalculatedPrice,
+            status: 'confirmed',
+            payment_status: 'paid',
+            invite_token,
           },
-        },
+          include: {
+            ground: true,
+            host_user: {
+              select: { id: true, full_name: true, phone_number: true, iin: true },
+            },
+          },
+        });
       });
 
       return res.status(201).json({
@@ -326,6 +337,13 @@ export class BookingsController {
         data: booking,
       });
     } catch (error: any) {
+      if (error instanceof BookingHttpError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          ...(error.payload || {}),
+          message: error.message,
+        });
+      }
       console.error('[BookingsController.createBooking]', error);
       return res.status(500).json({ success: false, message: getPublicErrorMessage(error) });
     }
@@ -352,6 +370,7 @@ export class BookingsController {
       const currentUserId = req.user.id;
       const userPhone = req.user.phone_number;
       const userIin = req.user.iin;
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
 
       // 1. Hosted bookings
       const hostedBookings = await prisma.booking.findMany({
@@ -371,6 +390,8 @@ export class BookingsController {
           },
         },
         orderBy: { booking_date: 'desc' },
+        skip,
+        take,
       });
 
       // 2. Joined as guest in bookingGuest strictly by user_id
@@ -479,9 +500,11 @@ export class BookingsController {
 
       return res.json({
         success: true,
+        page,
+        limit,
         data: {
           hosted: hostedFormatted,
-          joined: joinedFormatted,
+          joined: joinedFormatted.slice(skip, skip + take),
         },
       });
     } catch (error: any) {
@@ -976,31 +999,23 @@ export class BookingsController {
 
       const { id } = req.params;
 
-      const booking = await prisma.booking.findUnique({
+      const metaBooking = await prisma.booking.findUnique({
         where: { id },
-        include: { ground: true },
+        select: { id: true, ground_id: true, booking_date: true, host_user_id: true },
       });
 
-      if (!booking) {
+      if (!metaBooking) {
         return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
       }
 
-      // Check ownership (creator / host only)
-      if (booking.host_user_id !== req.user.id && !isAdmin(req.user)) {
+      if (metaBooking.host_user_id !== req.user.id && !isAdmin(req.user)) {
         return res.status(403).json({
           success: false,
           message: 'Только организатор (создатель) бронирования может продлевать сеанс',
         });
       }
 
-      if (booking.status === 'cancelled' || booking.status === 'CANCELLED' || booking.status === 'completed') {
-        return res.status(400).json({
-          success: false,
-          message: 'Нельзя продлить отмененное или уже завершенное бронирование',
-        });
-      }
-
-      const extendBanState = await checkUserActiveBan(req.user.id, booking.ground_id);
+      const extendBanState = await checkUserActiveBan(req.user.id, metaBooking.ground_id);
       if (extendBanState.isBanned) {
         return res.status(403).json({
           success: false,
@@ -1011,113 +1026,119 @@ export class BookingsController {
         });
       }
 
-      const currentEndMinutes = parseTimeToMinutes(booking.end_time);
-      const nextEndMinutes = currentEndMinutes + 60; // +1 hour
-
-      // 3) Check Operating Hours (e.g. max 23:00)
-      const maxOperatingMinutes = parseTimeToMinutes('23:00');
-      if (nextEndMinutes > maxOperatingMinutes) {
-        return res.status(400).json({
-          success: false,
-          message: 'Площадка закрывается в 23:00',
-        });
-      }
-
       const formatMinutesToTime = (minutes: number) => {
         const h = Math.floor(minutes / 60);
         const m = minutes % 60;
         return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
       };
 
-      const nextStartTime = booking.end_time;
-      const nextEndTime = formatMinutesToTime(nextEndMinutes);
+      const updatedBooking = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLocks(tx, [
+          `ground:${metaBooking.ground_id}:${metaBooking.booking_date}`,
+          `user:${req.user!.id}:${metaBooking.booking_date}`,
+        ]);
 
-      // Check School Hours for extended interval
-      if (booking.ground && checkSchoolHoursConflict(booking.ground, booking.booking_date, nextStartTime, nextEndTime)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Следующий час зарезервирован для школьных занятий',
+        const booking = await tx.booking.findUnique({
+          where: { id },
+          include: { ground: true },
         });
-      }
 
-      // 1) Check Daily Limit: total booked hours on this calendar date
-      const userDayBookings = await prisma.booking.findMany({
-        where: {
-          host_user_id: req.user.id,
-          booking_date: booking.booking_date,
-          status: { in: ['confirmed', 'active', 'upcoming', 'ACTIVE', 'CONFIRMED'] },
-        },
-      });
+        if (!booking) {
+          throw new BookingHttpError(404, 'Бронирование не найдено');
+        }
 
-      const totalExistingMinutes = userDayBookings.reduce((sum, b) => {
-        const dur = parseTimeToMinutes(b.end_time) - parseTimeToMinutes(b.start_time);
-        return sum + (dur > 0 ? dur : 0);
-      }, 0);
+        if (booking.host_user_id !== req.user!.id && !isAdmin(req.user)) {
+          throw new BookingHttpError(403, 'Только организатор (создатель) бронирования может продлевать сеанс');
+        }
 
-      // +60 minutes for the proposed extension
-      if (totalExistingMinutes + 60 > 180) { // > 3 hours
-        return res.status(400).json({
-          success: false,
-          message: 'Превышен суточный лимит бронирования (максимум 3 часа в день)',
-        });
-      }
+        if (booking.status === 'cancelled' || booking.status === 'CANCELLED' || booking.status === 'completed') {
+          throw new BookingHttpError(400, 'Нельзя продлить отмененное или уже завершенное бронирование');
+        }
 
-      // 2) Check next hour slot availability on this ground
-      const overlappingBookings = await prisma.booking.findMany({
-        where: {
-          ground_id: booking.ground_id,
-          booking_date: booking.booking_date,
-          status: { in: ['confirmed', 'active', 'upcoming', 'ACTIVE', 'CONFIRMED'] },
-          id: { not: booking.id },
-        },
-      });
+        const currentEndMinutes = parseTimeToMinutes(booking.end_time);
+        const nextEndMinutes = currentEndMinutes + 60; // +1 hour
 
-      const isNextHourOccupied = overlappingBookings.some((b) => {
-        return nextStartTime < b.end_time && nextEndTime > b.start_time;
-      });
+        // Check Operating Hours (max 23:00)
+        if (nextEndMinutes > parseTimeToMinutes('23:00')) {
+          throw new BookingHttpError(400, 'Площадка закрывается в 23:00');
+        }
 
-      if (isNextHourOccupied) {
-        return res.status(409).json({
-          success: false,
-          message: 'Следующий час уже забронирован другим игроком',
-        });
-      }
+        const nextStartTime = booking.end_time;
+        const nextEndTime = formatMinutesToTime(nextEndMinutes);
 
-      // Check overlapping approved Events for next hour
-      const overlappingEvent = await findOverlappingApprovedEvent(
-        booking.ground_id,
-        booking.booking_date,
-        nextStartTime,
-        nextEndTime
-      );
-      if (overlappingEvent) {
-        return res.status(409).json({
-          success: false,
-          message: `Следующий час занят одобренным мероприятием «${overlappingEvent.title}»`,
-        });
-      }
+        // Check School Hours for extended interval
+        if (booking.ground && checkSchoolHoursConflict(booking.ground, booking.booking_date, nextStartTime, nextEndTime)) {
+          throw new BookingHttpError(400, 'Следующий час зарезервирован для школьных занятий');
+        }
 
-      // Recompute total price strictly server-side from ground rate and total duration
-      const startMinutes = parseTimeToMinutes(booking.start_time);
-      const totalDurationHours = Math.max(0, (nextEndMinutes - startMinutes) / 60);
-      const updatedTotalPrice =
-        Math.round((Number(booking.ground?.cost_per_hour) || 0) * totalDurationHours * 100) / 100;
-
-      const updatedBooking = await prisma.booking.update({
-        where: { id: booking.id },
-        data: {
-          end_time: nextEndTime,
-          total_price: updatedTotalPrice,
-        },
-        include: {
-          ground: true,
-          host_user: {
-            select: { id: true, full_name: true, phone_number: true, iin: true },
+        // Check Daily Limit (<= 3h)
+        const userDayBookings = await tx.booking.findMany({
+          where: {
+            host_user_id: req.user!.id,
+            booking_date: booking.booking_date,
+            status: { in: ['confirmed', 'active', 'upcoming', 'ACTIVE', 'CONFIRMED'] },
           },
-          guests: {
-            include: { user: { select: { id: true, full_name: true, phone_number: true } } },
+        });
+
+        const totalExistingMinutes = userDayBookings.reduce((sum, b) => {
+          const dur = parseTimeToMinutes(b.end_time) - parseTimeToMinutes(b.start_time);
+          return sum + (dur > 0 ? dur : 0);
+        }, 0);
+
+        if (totalExistingMinutes + 60 > 180) {
+          throw new BookingHttpError(400, 'Превышен суточный лимит бронирования (максимум 3 часа в день)');
+        }
+
+        // Check next hour slot availability on this ground
+        const overlappingBookings = await tx.booking.findMany({
+          where: {
+            ground_id: booking.ground_id,
+            booking_date: booking.booking_date,
+            status: { in: ['confirmed', 'active', 'upcoming', 'ACTIVE', 'CONFIRMED'] },
+            id: { not: booking.id },
           },
-        },
+        });
+
+        const isNextHourOccupied = overlappingBookings.some(
+          (b) => nextStartTime < b.end_time && nextEndTime > b.start_time
+        );
+        if (isNextHourOccupied) {
+          throw new BookingHttpError(409, 'Следующий час уже забронирован другим игроком');
+        }
+
+        // Check overlapping approved Events for next hour
+        const overlappingEvent = await findOverlappingApprovedEvent(
+          booking.ground_id,
+          booking.booking_date,
+          nextStartTime,
+          nextEndTime,
+          tx
+        );
+        if (overlappingEvent) {
+          throw new BookingHttpError(409, `Следующий час занят одобренным мероприятием «${overlappingEvent.title}»`);
+        }
+
+        const startMinutes = parseTimeToMinutes(booking.start_time);
+        const totalDurationHours = Math.max(0, (nextEndMinutes - startMinutes) / 60);
+        const updatedTotalPrice =
+          Math.round((Number(booking.ground?.cost_per_hour) || 0) * totalDurationHours * 100) / 100;
+
+        return tx.booking.update({
+          where: { id: booking.id },
+          data: {
+            end_time: nextEndTime,
+            total_price: updatedTotalPrice,
+          },
+          include: {
+            ground: true,
+            host_user: {
+              select: { id: true, full_name: true, phone_number: true, iin: true },
+            },
+            guests: {
+              include: { user: { select: { id: true, full_name: true, phone_number: true } } },
+            },
+          },
+        });
       });
 
       return res.json({
@@ -1126,6 +1147,13 @@ export class BookingsController {
         data: updatedBooking,
       });
     } catch (error: any) {
+      if (error instanceof BookingHttpError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          ...(error.payload || {}),
+          message: error.message,
+        });
+      }
       console.error('[BookingsController.extendBooking]', error);
       return res.status(500).json({ success: false, message: getPublicErrorMessage(error) });
     }
@@ -1511,18 +1539,25 @@ export class BookingsController {
         whereClause.booking_date = normalizedDate;
       }
 
-      const bookings = await prisma.booking.findMany({
-        where: whereClause,
-        include: {
-          ground: true,
-          host_user: { select: { id: true, full_name: true, phone_number: true, iin: true } },
-          guests: {
-            include: { user: { select: { id: true, full_name: true, phone_number: true, iin: true } } },
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
+
+      const [total, bookings] = await Promise.all([
+        prisma.booking.count({ where: whereClause }),
+        prisma.booking.findMany({
+          where: whereClause,
+          include: {
+            ground: true,
+            host_user: { select: { id: true, full_name: true, phone_number: true, iin: true } },
+            guests: {
+              include: { user: { select: { id: true, full_name: true, phone_number: true, iin: true } } },
+            },
+            joinRequests: true,
           },
-          joinRequests: true,
-        },
-        orderBy: [{ booking_date: 'asc' }, { start_time: 'asc' }],
-      });
+          orderBy: [{ booking_date: 'asc' }, { start_time: 'asc' }],
+          skip,
+          take,
+        }),
+      ]);
 
       const formatted = bookings.map((b) => ({
         id: b.id,
@@ -1541,6 +1576,9 @@ export class BookingsController {
 
       return res.json({
         success: true,
+        total,
+        page,
+        limit,
         data: formatted,
       });
     } catch (error: any) {
@@ -1822,210 +1860,211 @@ export class BookingsController {
         return res.status(400).json({ success: false, message: 'Укажите ID бронирования (booking_id)' });
       }
 
-      const booking = await prisma.booking.findUnique({
-        where: { id: targetBookingId },
-        include: { ground: true, guests: true, joinRequests: true },
-      });
+      const txResult = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLocks(tx, [`booking:${targetBookingId}`, `user:${req.user!.id}`]);
 
-      if (!booking) {
-        return res.status(404).json({ success: false, message: 'Бронирование не найдено' });
-      }
+        const booking = await tx.booking.findUnique({
+          where: { id: targetBookingId },
+          include: { ground: true, guests: true, joinRequests: true },
+        });
 
-      if (booking.host_user_id === req.user.id) {
-        return res.status(400).json({ success: false, message: 'Вы являетесь хозяином этого слота' });
-      }
+        if (!booking) {
+          throw new BookingHttpError(404, 'Бронирование не найдено');
+        }
 
-      const applicantIin = user_iin || req.user?.iin || null;
-      let applicantName = user_name || req.user?.full_name || '';
-      const applicantPhone = user_phone || req.user?.phone_number || null;
+        if (booking.host_user_id === req.user!.id) {
+          throw new BookingHttpError(400, 'Вы являетесь хозяином этого слота');
+        }
 
-      // Ensure valid name: if missing or containing '?', look up authentic User record
-      if (!applicantName || applicantName.includes('?')) {
-        const userOrConditions: any[] = [];
-        if (req.user?.id) userOrConditions.push({ id: req.user.id });
-        if (applicantIin) userOrConditions.push({ iin: applicantIin });
-        if (applicantPhone) userOrConditions.push({ phone_number: applicantPhone });
+        const applicantIin = user_iin || req.user?.iin || null;
+        let applicantName = user_name || req.user?.full_name || '';
+        const applicantPhone = user_phone || req.user?.phone_number || null;
 
-        if (userOrConditions.length > 0) {
-          const foundUser = await prisma.user.findFirst({
-            where: {
-              OR: userOrConditions,
-            },
-          });
-          if (foundUser && foundUser.full_name) {
-            applicantName = foundUser.full_name;
+        if (!applicantName || applicantName.includes('?')) {
+          const userOrConditions: any[] = [];
+          if (req.user?.id) userOrConditions.push({ id: req.user.id });
+          if (applicantIin) userOrConditions.push({ iin: applicantIin });
+          if (applicantPhone) userOrConditions.push({ phone_number: applicantPhone });
+
+          if (userOrConditions.length > 0) {
+            const foundUser = await tx.user.findFirst({ where: { OR: userOrConditions } });
+            if (foundUser?.full_name) {
+              applicantName = foundUser.full_name;
+            }
           }
         }
-      }
 
-      if (!applicantName || applicantName.includes('?')) {
-        applicantName = req.user?.full_name || req.user?.email || 'Участник';
-      }
-
-      // Check capacity limit (1 Host + up to 14 guests = 15 total)
-      const currentParticipants = 1 + booking.guests.filter((g) => g.status === 'approved').length;
-      if (currentParticipants >= 15) {
-        return res.status(400).json({
-          success: false,
-          message: 'Все места заняты (15/15)',
-        });
-      }
-
-      // Check if user is already an active guest
-      const isAlreadyGuest = booking.guests.some((g) => g.user_id === req.user?.id && g.status === 'approved');
-      if (isAlreadyGuest) {
-        return res.status(400).json({ success: false, message: 'Вы уже являетесь участником этой игры' });
-      }
-
-      // Check existing join requests for this user on this booking (by user_id first, then iin/phone)
-      const orConditions: any[] = [{ user_id: req.user.id }];
-      if (applicantIin) {
-        orConditions.push({ user_iin: applicantIin });
-      }
-      if (applicantPhone) {
-        orConditions.push({ user_phone: applicantPhone });
-      }
-
-      const existingRequests = await prisma.joinRequest.findMany({
-        where: {
-          booking_id: booking.id,
-          OR: orConditions,
-        },
-        orderBy: { created_at: 'desc' },
-      });
-
-      const existingRequest = existingRequests[0];
-      if (existingRequest) {
-        const s = (existingRequest.status || '').toUpperCase();
-        if (s === 'PENDING') {
-          return res.status(400).json({
-            success: false,
-            message: 'Запрос уже отправлен на рассмотрение',
-          });
+        if (!applicantName || applicantName.includes('?')) {
+          applicantName = req.user?.full_name || req.user?.email || 'Участник';
         }
-        if (s === 'APPROVED' && isAlreadyGuest) {
-          return res.status(400).json({
-            success: false,
-            message: 'Вы уже являетесь участником этой игры',
-          });
+
+        // Check capacity limit (1 Host + up to 14 guests = 15 total)
+        const currentParticipants = 1 + booking.guests.filter((g) => g.status === 'approved').length;
+        if (currentParticipants >= 15) {
+          throw new BookingHttpError(400, 'Все места заняты (15/15)');
         }
-      }
 
-      // Check if user has an overlapping active booking or team game
-      const hasOverlap = await BookingsController.checkUserHasOverlap(
-        req.user.id,
-        booking.booking_date,
-        booking.start_time,
-        booking.end_time,
-        booking.id
-      );
-      if (hasOverlap) {
-        return res.status(400).json({
-          success: false,
-          message: 'Вы не можете подать заявку: у вас уже есть активная бронь или игра в другой команде в это время',
-        });
-      }
-
-      // Auto-approval logic if Matchmaking is active & autoApprovePlayers === true
-      const isAutoApprove = booking.is_looking_for_players && booking.auto_approve_players && booking.needed_players_count > 0;
-      const initialStatus = isAutoApprove ? 'APPROVED' : 'PENDING';
-
-      let joinRequest;
-      if (existingRequest) {
-        if (existingRequests.length > 1) {
-          await prisma.joinRequest.deleteMany({
-            where: { id: { in: existingRequests.slice(1).map((r) => r.id) } },
-          });
+        // Check if user is already an active guest
+        const isAlreadyGuest = booking.guests.some((g) => g.user_id === req.user?.id && g.status === 'approved');
+        if (isAlreadyGuest) {
+          throw new BookingHttpError(400, 'Вы уже являетесь участником этой игры');
         }
-        joinRequest = await prisma.joinRequest.update({
-          where: { id: existingRequest.id },
-          data: {
-            user_id: req.user.id,
-            status: initialStatus,
-            user_name: applicantName,
-            user_phone: applicantPhone,
-            user_iin: applicantIin,
-            created_at: new Date(),
-          },
-        });
-      } else {
-        joinRequest = await prisma.joinRequest.create({
-          data: {
-            booking_id: booking.id,
-            user_id: req.user.id,
-            user_iin: applicantIin,
-            user_name: applicantName,
-            user_phone: applicantPhone,
-            status: initialStatus,
-          },
-        });
-      }
 
-      if (isAutoApprove) {
-        // Add applicant as an approved guest to BookingGuest granting door access
-        const existingGuest = await prisma.bookingGuest.findUnique({
+        // Check existing join requests inside lock
+        const orConditions: any[] = [{ user_id: req.user!.id }];
+        if (applicantIin) orConditions.push({ user_iin: applicantIin });
+        if (applicantPhone) orConditions.push({ user_phone: applicantPhone });
+
+        const existingRequests = await tx.joinRequest.findMany({
           where: {
-            booking_id_user_id: {
-              booking_id: booking.id,
-              user_id: req.user.id,
-            },
+            booking_id: booking.id,
+            OR: orConditions,
           },
+          orderBy: { created_at: 'desc' },
         });
 
-        if (existingGuest) {
-          await prisma.bookingGuest.update({
-            where: { id: existingGuest.id },
-            data: { status: 'approved', checked_in_at: new Date() },
+        const existingRequest = existingRequests[0];
+        if (existingRequest) {
+          const s = (existingRequest.status || '').toUpperCase();
+          if (s === 'PENDING') {
+            throw new BookingHttpError(400, 'Запрос уже отправлен на рассмотрение');
+          }
+          if (s === 'APPROVED' && isAlreadyGuest) {
+            throw new BookingHttpError(400, 'Вы уже являетесь участником этой игры');
+          }
+        }
+
+        // Check overlap inside tx
+        const hasOverlap = await BookingsController.checkUserHasOverlap(
+          req.user!.id,
+          booking.booking_date,
+          booking.start_time,
+          booking.end_time,
+          booking.id,
+          tx
+        );
+        if (hasOverlap) {
+          throw new BookingHttpError(
+            400,
+            'Вы не можете подать заявку: у вас уже есть активная бронь или игра в другой команде в это время'
+          );
+        }
+
+        const isAutoApprove = booking.is_looking_for_players && booking.auto_approve_players && booking.needed_players_count > 0;
+        const initialStatus = isAutoApprove ? 'APPROVED' : 'PENDING';
+
+        let joinRequest;
+        if (existingRequest) {
+          if (existingRequests.length > 1) {
+            await tx.joinRequest.deleteMany({
+              where: { id: { in: existingRequests.slice(1).map((r) => r.id) } },
+            });
+          }
+          joinRequest = await tx.joinRequest.update({
+            where: { id: existingRequest.id },
+            data: {
+              user_id: req.user!.id,
+              status: initialStatus,
+              user_name: applicantName,
+              user_phone: applicantPhone,
+              user_iin: applicantIin,
+              created_at: new Date(),
+            },
           });
         } else {
-          await prisma.bookingGuest.create({
+          joinRequest = await tx.joinRequest.create({
             data: {
               booking_id: booking.id,
-              user_id: req.user.id,
-              type: 'invited',
-              status: 'approved',
-              checked_in_at: new Date(),
+              user_id: req.user!.id,
+              user_iin: applicantIin,
+              user_name: applicantName,
+              user_phone: applicantPhone,
+              status: initialStatus,
             },
           });
         }
 
-        // Decrement needed_players_count by 1
-        const newNeededCount = Math.max(0, booking.needed_players_count - 1);
-        const disableSearch = newNeededCount === 0;
+        if (isAutoApprove) {
+          const existingGuest = await tx.bookingGuest.findUnique({
+            where: {
+              booking_id_user_id: {
+                booking_id: booking.id,
+                user_id: req.user!.id,
+              },
+            },
+          });
 
-        await prisma.booking.update({
-          where: { id: booking.id },
-          data: {
-            needed_players_count: newNeededCount,
-            is_looking_for_players: disableSearch ? false : booking.is_looking_for_players,
-          },
-        });
+          if (existingGuest) {
+            await tx.bookingGuest.update({
+              where: { id: existingGuest.id },
+              data: { status: 'approved', checked_in_at: new Date() },
+            });
+          } else {
+            await tx.bookingGuest.create({
+              data: {
+                booking_id: booking.id,
+                user_id: req.user!.id,
+                type: 'invited',
+                status: 'approved',
+                checked_in_at: new Date(),
+              },
+            });
+          }
 
+          const newNeededCount = Math.max(0, booking.needed_players_count - 1);
+          const disableSearch = newNeededCount === 0;
+
+          await tx.booking.update({
+            where: { id: booking.id },
+            data: {
+              needed_players_count: newNeededCount,
+              is_looking_for_players: disableSearch ? false : booking.is_looking_for_players,
+            },
+          });
+        }
+
+        return {
+          joinRequest,
+          isAutoApprove,
+          hostUserId: booking.host_user_id,
+          groundName: (booking.ground as any)?.name || 'площадке',
+          bookingId: booking.id,
+          applicantName,
+        };
+      });
+
+      if (txResult.isAutoApprove) {
         return res.status(201).json({
           success: true,
           message: 'Заявка автоматически одобрена! Вы успешно присоединились к игре и получили доступ к замку.',
-          data: joinRequest,
+          data: txResult.joinRequest,
           autoApproved: true,
         });
       }
 
-      // Send Web Push notification to Organizer (Host)
-      const groundName = (booking.ground as any)?.name || 'площадке';
+      // Send Web Push notification to Organizer (Host) AFTER commit
       NotificationService.sendJoinRequestPushToHost(
-        booking.host_user_id,
-        applicantName,
-        groundName,
-        booking.id
+        txResult.hostUserId,
+        txResult.applicantName,
+        txResult.groundName,
+        txResult.bookingId
       ).catch((err) => console.warn('[BookingsController.requestJoinSlot] Push notification error:', err));
 
       return res.status(201).json({
         success: true,
         message: 'Заявка на присоединение к слоту успешно отправлена!',
-        data: joinRequest,
+        data: txResult.joinRequest,
       });
     } catch (error: any) {
+      if (error instanceof BookingHttpError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          ...(error.payload || {}),
+          message: error.message,
+        });
+      }
       console.error('[BookingsController.requestJoinSlot]', error);
-      return res.status(500).json({ success: false, message: error.message });
+      return res.status(500).json({ success: false, message: getPublicErrorMessage(error) });
     }
   }
 
@@ -2084,29 +2123,37 @@ export class BookingsController {
    */
   public static async getOpenMatchmakingBookings(req: Request, res: Response) {
     try {
-      const openBookings = await prisma.booking.findMany({
-        where: {
-          status: 'confirmed',
-          is_looking_for_players: true,
-          needed_players_count: { gt: 0 },
-        },
-        include: {
-          ground: true,
-          host_user: { select: { id: true, full_name: true, avatar_url: true } },
-          guests: { include: { user: { select: { id: true, full_name: true } } } },
-          joinRequests: {
-            select: {
-              id: true,
-              booking_id: true,
-              user_id: true,
-              user_name: true,
-              status: true,
-              created_at: true,
+      const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
+      const whereClause = {
+        status: 'confirmed',
+        is_looking_for_players: true,
+        needed_players_count: { gt: 0 },
+      };
+
+      const [total, openBookings] = await Promise.all([
+        prisma.booking.count({ where: whereClause }),
+        prisma.booking.findMany({
+          where: whereClause,
+          include: {
+            ground: true,
+            host_user: { select: { id: true, full_name: true, avatar_url: true } },
+            guests: { include: { user: { select: { id: true, full_name: true } } } },
+            joinRequests: {
+              select: {
+                id: true,
+                booking_id: true,
+                user_id: true,
+                user_name: true,
+                status: true,
+                created_at: true,
+              },
             },
           },
-        },
-        orderBy: [{ booking_date: 'asc' }, { start_time: 'asc' }],
-      });
+          orderBy: [{ booking_date: 'asc' }, { start_time: 'asc' }],
+          skip,
+          take,
+        }),
+      ]);
 
       const sanitized = openBookings.map((b) => {
         const { invite_token: _omitInvite, ground, ...rest } = b;
@@ -2118,6 +2165,9 @@ export class BookingsController {
 
       return res.json({
         success: true,
+        total,
+        page,
+        limit,
         data: sanitized,
       });
     } catch (error: any) {
@@ -2557,147 +2607,153 @@ export class BookingsController {
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
       const { requestId } = req.params;
-      const { status } = req.body; // 'APPROVED' | 'REJECTED'
+      const rawStatus = req.body?.status;
 
-      if (!['APPROVED', 'REJECTED', 'approved', 'rejected'].includes(status)) {
+      if (!['APPROVED', 'REJECTED', 'approved', 'rejected'].includes(rawStatus)) {
         return res.status(400).json({ success: false, message: 'Некорректный статус ответа' });
       }
+      const status = String(rawStatus).toUpperCase() as 'APPROVED' | 'REJECTED';
 
-      const joinRequest = await prisma.joinRequest.findUnique({
+      const reqMeta = await prisma.joinRequest.findUnique({
         where: { id: requestId },
-        include: {
-          booking: {
-            include: { guests: true, ground: true },
-          },
-        },
+        select: { id: true, booking_id: true },
       });
 
-      if (!joinRequest) {
+      if (!reqMeta) {
         return res.status(404).json({ success: false, isOutdated: true, message: 'Заявка более не актуальна' });
       }
 
-      // STRICT VALIDATION: Request must be in PENDING status
-      const currentStatus = (joinRequest.status || '').toUpperCase();
-      if (currentStatus !== 'PENDING') {
-        return res.status(409).json({
-          success: false,
-          isOutdated: true,
-          message: 'Заявка более не актуальна',
-        });
-      }
+      const txResult = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLock(tx, `booking:${reqMeta.booking_id}`);
 
-      if (joinRequest.booking.host_user_id !== req.user.id && !isAdmin(req.user)) {
-        return res.status(403).json({ success: false, message: 'Только хозяин слота может принимать или отклонять заявки' });
-      }
-
-      // Check 15-person limit on approval (1 Host + up to 14 guests = 15 total)
-      if (status === 'APPROVED') {
-        const approvedCount = 1 + (joinRequest.booking.guests?.filter((g: any) => g.status === 'approved').length || 0);
-        if (approvedCount >= 15) {
-          return res.status(400).json({
-            success: false,
-            message: 'Все места заняты (максимум 15 человек)',
-          });
-        }
-        const candidateOrConditions: any[] = [];
-        if (joinRequest.user_id) candidateOrConditions.push({ id: joinRequest.user_id });
-        if (joinRequest.user_iin) candidateOrConditions.push({ iin: joinRequest.user_iin });
-        if (joinRequest.user_phone) candidateOrConditions.push({ phone_number: joinRequest.user_phone });
-
-        const candidateUser = candidateOrConditions.length > 0 ? await prisma.user.findFirst({
-          where: {
-            OR: candidateOrConditions,
+        const joinRequest = await tx.joinRequest.findUnique({
+          where: { id: requestId },
+          include: {
+            booking: {
+              include: { guests: true, ground: true },
+            },
           },
-        }) : null;
+        });
 
-        if (candidateUser) {
-          const hasOverlap = await BookingsController.checkUserHasOverlap(
-            candidateUser.id,
-            joinRequest.booking.booking_date,
-            joinRequest.booking.start_time,
-            joinRequest.booking.end_time,
-            joinRequest.booking_id
-          );
+        if (!joinRequest) {
+          throw new BookingHttpError(404, 'Заявка более не актуальна', { isOutdated: true });
+        }
 
-          if (hasOverlap) {
-            return res.status(400).json({
-              success: false,
-              message: 'Нельзя принять пользователя: у него уже есть активная бронь или игра в другой команде в это время',
+        const currentStatus = (joinRequest.status || '').toUpperCase();
+        if (currentStatus !== 'PENDING') {
+          throw new BookingHttpError(409, 'Заявка более не актуальна', { isOutdated: true });
+        }
+
+        if (joinRequest.booking.host_user_id !== req.user!.id && !isAdmin(req.user)) {
+          throw new BookingHttpError(403, 'Только хозяин слота может принимать или отклонять заявки');
+        }
+
+        const applicantOrConditions: any[] = [];
+        if (joinRequest.user_id) applicantOrConditions.push({ id: joinRequest.user_id });
+        if (joinRequest.user_iin) applicantOrConditions.push({ iin: joinRequest.user_iin });
+        if (joinRequest.user_phone) applicantOrConditions.push({ phone_number: joinRequest.user_phone });
+
+        const applicantUser =
+          applicantOrConditions.length > 0
+            ? await tx.user.findFirst({ where: { OR: applicantOrConditions } })
+            : null;
+        const applicantUserId = applicantUser ? applicantUser.id : joinRequest.user_id;
+
+        if (status === 'APPROVED') {
+          const approvedCount =
+            1 + (joinRequest.booking.guests?.filter((g: any) => g.status === 'approved').length || 0);
+          if (approvedCount >= 15) {
+            throw new BookingHttpError(400, 'Все места заняты (максимум 15 человек)');
+          }
+
+          if (applicantUser) {
+            const hasOverlap = await BookingsController.checkUserHasOverlap(
+              applicantUser.id,
+              joinRequest.booking.booking_date,
+              joinRequest.booking.start_time,
+              joinRequest.booking.end_time,
+              joinRequest.booking_id,
+              tx
+            );
+
+            if (hasOverlap) {
+              throw new BookingHttpError(
+                400,
+                'Нельзя принять пользователя: у него уже есть активная бронь или игра в другой команде в это время'
+              );
+            }
+          }
+        }
+
+        const updatedRequest = await tx.joinRequest.update({
+          where: { id: requestId },
+          data: { status },
+        });
+
+        if (status === 'APPROVED' && applicantUserId) {
+          const existingGuest = await tx.bookingGuest.findUnique({
+            where: {
+              booking_id_user_id: {
+                booking_id: joinRequest.booking_id,
+                user_id: applicantUserId,
+              },
+            },
+          });
+
+          if (existingGuest) {
+            await tx.bookingGuest.update({
+              where: { id: existingGuest.id },
+              data: {
+                status: 'approved',
+                checked_in_at: new Date(),
+              },
+            });
+          } else {
+            await tx.bookingGuest.create({
+              data: {
+                booking_id: joinRequest.booking_id,
+                user_id: applicantUserId,
+                type: 'invited',
+                status: 'approved',
+                checked_in_at: new Date(),
+              },
             });
           }
         }
-      }
 
-      const updatedRequest = await prisma.joinRequest.update({
-        where: { id: requestId },
-        data: { status },
+        return {
+          updatedRequest,
+          applicantUserId: applicantUser?.id || null,
+          groundName: (joinRequest.booking as any)?.ground?.name || 'площадке',
+          bookingId: joinRequest.booking_id,
+        };
       });
 
-      // Find applicant user (by user_id first, then iin/phone)
-      const applicantOrConditions: any[] = [];
-      if (joinRequest.user_id) applicantOrConditions.push({ id: joinRequest.user_id });
-      if (joinRequest.user_iin) applicantOrConditions.push({ iin: joinRequest.user_iin });
-      if (joinRequest.user_phone) applicantOrConditions.push({ phone_number: joinRequest.user_phone });
-
-      const applicantUser = applicantOrConditions.length > 0 ? await prisma.user.findFirst({
-        where: {
-          OR: applicantOrConditions,
-        },
-      }) : null;
-
-      const applicantUserId = applicantUser ? applicantUser.id : joinRequest.user_id;
-
-      // If approved, automatically add or reactivate applicant as an approved guest in BookingGuest
-      if (status === 'APPROVED' && applicantUserId) {
-        const existingGuest = await prisma.bookingGuest.findUnique({
-          where: {
-            booking_id_user_id: {
-              booking_id: joinRequest.booking_id,
-              user_id: applicantUserId,
-            },
-          },
-        });
-
-        if (existingGuest) {
-          await prisma.bookingGuest.update({
-            where: { id: existingGuest.id },
-            data: {
-              status: 'approved',
-              checked_in_at: new Date(),
-            },
-          });
-        } else {
-          await prisma.bookingGuest.create({
-            data: {
-              booking_id: joinRequest.booking_id,
-              user_id: applicantUserId,
-              type: 'invited',
-              status: 'approved',
-              checked_in_at: new Date(),
-            },
-          });
-        }
-      }
-
-      // Send Web Push notification to Applicant about Approval or Rejection
-      if (applicantUser) {
-        const groundName = (joinRequest.booking as any)?.ground?.name || 'площадке';
+      // Send Web Push notification to Applicant AFTER commit
+      if (txResult.applicantUserId) {
         NotificationService.sendJoinRequestStatusPushToApplicant(
-          applicantUser.id,
-          status as 'APPROVED' | 'REJECTED',
-          groundName,
-          joinRequest.booking_id
+          txResult.applicantUserId,
+          status,
+          txResult.groundName,
+          txResult.bookingId
         ).catch((err) => console.warn('[BookingsController.respondJoinRequest] Push error:', err.message));
       }
 
       return res.json({
         success: true,
         message: status === 'APPROVED' ? 'Заявка успешно одобрена. Игрок добавлен к сеансу.' : 'Заявка отклонена',
-        data: updatedRequest,
+        data: txResult.updatedRequest,
       });
     } catch (error: any) {
+      if (error instanceof BookingHttpError) {
+        return res.status(error.statusCode).json({
+          success: false,
+          ...(error.payload || {}),
+          message: error.message,
+        });
+      }
       console.error('[BookingsController.respondJoinRequest]', error);
-      return res.status(500).json({ success: false, message: error.message });
+      return res.status(500).json({ success: false, message: getPublicErrorMessage(error) });
     }
   }
 

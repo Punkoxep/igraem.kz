@@ -1,0 +1,10 @@
+﻿node_modules/
+client/node_modules/
+dist/
+build/
+client/dist/
+.git/
+*.log
+logs/
+public/uploads/
+prisma/migrations/

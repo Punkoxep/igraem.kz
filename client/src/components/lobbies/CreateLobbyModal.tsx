@@ -1,26 +1,31 @@
 /**
  * @file CreateLobbyModal.tsx
- * @description Модальное окно создания сбора игроков (PickupLobby): компактная адаптивная верстка,
- * геокодинг адреса на карте, санитария ввода (SQLi & XSS защита) и фиксация шапки/футера.
+ * @description Модальное окно создания предложения поиграть строго 1:1 по Figma (#4026:25130 & #4107:8106):
+ *   - 6 видов спорта (Футбол, Баскетбол, Хоккей, Настольный теннис, Волейбол, Другое)
+ *   - Название, Дата, Начало/Конец, Место проведения («Указать место» / «Изменить место»), Максимум участников, Комментарий
+ *   - Сохранение санитайзера SQLi/XSS, api.createLobby и экрана инвайт-ссылки
  */
 
 import React, { useState, useEffect } from 'react';
 import {
   X,
   MapPin,
-  Clock,
-  Calendar,
-  Users,
   Copy,
   Check,
   AlertCircle,
   Loader2,
-  Navigation,
 } from 'lucide-react';
-import { Venue, PickupLobby, SkillLevel } from '../../types';
+import { Venue, PickupLobby } from '../../types';
+import { Language, translations } from '../../i18n/translations';
 import { api } from '../../services/api';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
 import { isGenericAddress } from '../../utils/geo';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Toggle } from '@/components/ui/toggle';
 
 interface CreateLobbyModalProps {
   isOpen: boolean;
@@ -32,90 +37,105 @@ interface CreateLobbyModalProps {
   customPoint?: { lat: number; lng: number; address?: string } | null;
   onPickOnMap?: () => void;
   onSuccess: (lobby: PickupLobby, inviteLink: string) => void;
+  currentLang?: Language;
 }
 
 const SPORT_OPTIONS = [
   { id: 'football', label: 'Футбол', emoji: '⚽' },
   { id: 'basketball', label: 'Баскетбол', emoji: '🏀' },
+  { id: 'hockey', label: 'Хоккей', emoji: '🏒' },
+  { id: 'table_tennis', label: 'Настольный теннис', emoji: '🏓' },
   { id: 'volleyball', label: 'Волейбол', emoji: '🏐' },
-  { id: 'tennis', label: 'Теннис', emoji: '🎾' },
-  { id: 'other', label: 'Другое', emoji: '🏆' },
-];
-
-const SKILL_LEVELS: { id: SkillLevel; label: string; desc: string }[] = [
-  { id: 'ANY', label: 'Любой', desc: 'Рады всем' },
-  { id: 'BEGINNER', label: 'Новички', desc: 'Без давления' },
-  { id: 'AMATEUR', label: 'Любители', desc: 'Базовый пас' },
-  { id: 'PRO', label: 'Профи', desc: 'Высокий темп' },
+  { id: 'other', label: 'Другое', emoji: '' },
 ];
 
 export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   isOpen,
   isPickingOnMap = false,
   onClose,
-  venues,
   selectedVenue,
   defaultDateStr,
   customPoint,
   onPickOnMap,
   onSuccess,
+  currentLang = 'ru',
 }) => {
-  if (!isOpen) return null;
-
+  const t = translations[currentLang];
   const todayStr = new Date().toISOString().split('T')[0];
 
-  const [locationMode, setLocationMode] = useState<'VENUE' | 'CUSTOM'>(
-    customPoint ? 'CUSTOM' : (selectedVenue ? 'VENUE' : 'VENUE')
-  );
-
-  const [groundId, setGroundId] = useState<string>(selectedVenue?.id || venues[0]?.id || '');
-  const [customAddress, setCustomAddress] = useState<string>('');
-  const [customLat, setCustomLat] = useState<number | null>(customPoint?.lat || null);
-  const [customLng, setCustomLng] = useState<number | null>(customPoint?.lng || null);
-
-  const [sportType, setSportType] = useState<string>(
-    selectedVenue?.sport === 'basketball' ? 'basketball' : 'football'
-  );
+  const [sportType, setSportType] = useState<string>(selectedVenue?.sport || 'football');
   const [customSportName, setCustomSportName] = useState<string>('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [skillLevel, setSkillLevel] = useState<SkillLevel>('ANY');
   const [date, setDate] = useState(defaultDateStr || todayStr);
   const [startTime, setStartTime] = useState('19:00');
   const [endTime, setEndTime] = useState('21:00');
-  const [targetPlayers, setTargetPlayers] = useState<number>(10);
+  const [targetPlayers, setTargetPlayers] = useState<string>('12');
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Validation feedback
   const [titleTouched, setTitleTouched] = useState(false);
-  const [addressTouched, setAddressTouched] = useState(false);
   const [descTouched, setDescTouched] = useState(false);
 
-  // Success view state
+  // Success screen state
   const [createdLobby, setCreatedLobby] = useState<PickupLobby | null>(null);
   const [inviteLink, setInviteLink] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    if (selectedVenue?.sport) {
+      setSportType(selectedVenue.sport);
+    }
+  }, [selectedVenue]);
+
+  useEffect(() => {
+    if (
+      isOpen &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'default'
+    ) {
+      Notification.requestPermission().catch(() => {});
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const hasCustomPoint = Boolean(customPoint && customPoint.lat && customPoint.lng);
+  const hasSelectedVenue = Boolean(selectedVenue);
+  const hasLocation = hasSelectedVenue || hasCustomPoint;
+
+  const selectedLocationText = hasSelectedVenue
+    ? `${selectedVenue!.title}, ${selectedVenue!.address}`
+    : hasCustomPoint
+    ? customPoint!.address ||
+      `Координаты: ${customPoint!.lat.toFixed(5)}, ${customPoint!.lng.toFixed(5)}`
+    : null;
+
+  const titleValidation = sanitizeAndValidateInput(title, {
+    fieldName: 'Название сбора',
+    required: true,
+    minLength: 3,
+    maxLength: 80,
+  });
+
+  const descValidation = sanitizeAndValidateInput(description, {
+    fieldName: 'Комментарий',
+    required: false,
+    maxLength: 300,
+  });
+
   const resetForm = () => {
-    setLocationMode(selectedVenue ? 'VENUE' : 'VENUE');
-    setGroundId(selectedVenue?.id || venues[0]?.id || '');
-    setCustomAddress('');
-    setCustomLat(null);
-    setCustomLng(null);
-    setSportType(selectedVenue?.sport === 'basketball' ? 'basketball' : 'football');
+    setSportType('football');
     setCustomSportName('');
     setTitle('');
     setDescription('');
-    setSkillLevel('ANY');
     setDate(defaultDateStr || todayStr);
     setStartTime('19:00');
     setEndTime('21:00');
-    setTargetPlayers(10);
+    setTargetPlayers('12');
     setError(null);
     setTitleTouched(false);
-    setAddressTouched(false);
     setDescTouched(false);
     setCreatedLobby(null);
     setInviteLink('');
@@ -126,60 +146,6 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     resetForm();
     onClose();
   };
-
-  useEffect(() => {
-    if (selectedVenue) {
-      setGroundId(selectedVenue.id);
-      setLocationMode('VENUE');
-      if (selectedVenue.sport) setSportType(selectedVenue.sport);
-    } else if (!customPoint) {
-      setGroundId(venues[0]?.id || '');
-    }
-  }, [selectedVenue, venues, customPoint]);
-
-  useEffect(() => {
-    if (customPoint) {
-      setCustomLat(customPoint.lat);
-      setCustomLng(customPoint.lng);
-      setLocationMode('CUSTOM');
-      if (customPoint.address) {
-        setCustomAddress(customPoint.address);
-      }
-    } else {
-      setCustomLat(null);
-      setCustomLng(null);
-      setCustomAddress('');
-      if (!selectedVenue) {
-        setLocationMode('VENUE');
-      }
-    }
-  }, [customPoint, selectedVenue]);
-
-  useEffect(() => {
-    if (isOpen && typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission().catch(() => {});
-    }
-  }, [isOpen]);
-
-  // Real-time validations
-  const titleValidation = sanitizeAndValidateInput(title, {
-    fieldName: 'Название сбора',
-    required: true,
-    minLength: 3,
-    maxLength: 80,
-  });
-
-  const addressValidation = sanitizeAndValidateInput(customAddress, {
-    fieldName: 'Ориентир',
-    required: false,
-    maxLength: 120,
-  });
-
-  const descValidation = sanitizeAndValidateInput(description, {
-    fieldName: 'Правила / комментарий',
-    required: false,
-    maxLength: 300,
-  });
 
   const handleCopyLink = async () => {
     if (!inviteLink) return;
@@ -197,7 +163,6 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     e.preventDefault();
     setError(null);
     setTitleTouched(true);
-    setAddressTouched(true);
     setDescTouched(true);
 
     if (!titleValidation.isValid) {
@@ -210,20 +175,15 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
       return;
     }
 
-    if (locationMode === 'VENUE' && !groundId) {
-      setError('Выберите площадку из списка');
+    if (!hasLocation) {
+      setError('Укажите место проведения игры');
       return;
     }
 
-    if (locationMode === 'CUSTOM') {
-      if (!customLat || !customLng) {
-        setError('Укажите точку площадки на карте кликом по кнопке «На карте»');
-        return;
-      }
-      if (!addressValidation.isValid) {
-        setError(addressValidation.error || 'Проверьте поле ориентира');
-        return;
-      }
+    const parsedPlayers = Number(targetPlayers);
+    if (!Number.isFinite(parsedPlayers) || parsedPlayers < 2 || parsedPlayers > 30) {
+      setError('Укажите количество участников от 2 до 30');
+      return;
     }
 
     if (!descValidation.isValid) {
@@ -239,35 +199,31 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     const startDateTime = new Date(`${date}T${startTime}:00`);
     const endDateTime = new Date(`${date}T${endTime}:00`);
 
-    setIsLoading(true);
-
     let computedCustomAddress: string | null = null;
-    if (locationMode === 'CUSTOM') {
-      const userInput = addressValidation.sanitized?.trim() || '';
-      if (userInput && !isGenericAddress(userInput)) {
-        // Сохраняем именно тот текст, который утвердил пользователь в поле адреса/ориентира
-        computedCustomAddress = userInput;
-      } else if (customPoint?.address && !isGenericAddress(customPoint.address)) {
-        computedCustomAddress = customPoint.address;
-      } else if (customLat && customLng) {
-        computedCustomAddress = `Координаты: ${customLat.toFixed(5)}, ${customLng.toFixed(5)}`;
+    if (!hasSelectedVenue && hasCustomPoint && customPoint) {
+      const addr = (customPoint.address || '').trim();
+      if (addr && !isGenericAddress(addr)) {
+        computedCustomAddress = addr;
+      } else {
+        computedCustomAddress = `Координаты: ${customPoint.lat.toFixed(5)}, ${customPoint.lng.toFixed(5)}`;
       }
     }
 
+    setIsLoading(true);
     try {
       const res = await api.createLobby({
         sportType,
         customSportName: sportType === 'other' ? customSportName.trim() : null,
         title: titleValidation.sanitized,
         description: descValidation.sanitized || undefined,
-        skillLevel,
-        groundId: locationMode === 'VENUE' ? groundId : null,
-        customLat: locationMode === 'CUSTOM' ? customLat : null,
-        customLng: locationMode === 'CUSTOM' ? customLng : null,
+        skillLevel: 'ANY',
+        groundId: hasSelectedVenue ? selectedVenue!.id : null,
+        customLat: !hasSelectedVenue && hasCustomPoint ? customPoint!.lat : null,
+        customLng: !hasSelectedVenue && hasCustomPoint ? customPoint!.lng : null,
         customAddress: computedCustomAddress,
         startTime: startDateTime.toISOString(),
         endTime: endDateTime.toISOString(),
-        targetPlayers: Number(targetPlayers),
+        targetPlayers: parsedPlayers,
       });
 
       if (!res.success || !res.data) {
@@ -291,49 +247,49 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   // SUCCESS SCREEN
   if (createdLobby) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-        <div className="w-[95vw] max-w-lg max-h-[85dvh] bg-white rounded-2xl p-5 shadow-2xl border border-slate-100 flex flex-col items-center text-center overflow-y-auto">
-          <div className="w-14 h-14 rounded-2xl bg-[#E8F8F0] border-2 border-[#00B050] flex items-center justify-center text-2xl mb-3 shrink-0">
-            🎉
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[1px] animate-fade-in">
+        <div className="relative w-[95vw] max-w-[402px] max-h-[85dvh] bg-background rounded-[14px] border border-border p-5 shadow-xl flex flex-col items-center text-center overflow-y-auto gap-3">
+          <div className="w-12 h-12 rounded-full bg-mint-surface text-primary flex items-center justify-center text-xl">
+            <Check className="w-6 h-6" />
           </div>
 
-          <h3 className="text-lg font-bold text-slate-900 mb-1">Сбор успешно создан!</h3>
-          <p className="text-xs text-slate-500 mb-4">
-            «{createdLobby.title}» • {createdLobby.targetPlayers} участников
-          </p>
-
-          <div className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 mb-4 text-left">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
-              Инвайт-ссылка для друзей:
-            </span>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                readOnly
-                value={inviteLink}
-                className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-700 outline-hidden select-all"
-              />
-              <button
-                type="button"
-                onClick={handleCopyLink}
-                className="shrink-0 px-3 py-1.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-semibold rounded-lg flex items-center gap-1 transition-all shadow-xs active:scale-95 cursor-pointer"
-              >
-                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? 'Скопировано' : 'Копировать'}
-              </button>
-            </div>
-            <p className="text-[10px] text-slate-400 mt-1.5">
-              Друзья по этой ссылке вступают сразу в команду без модерации!
+          <div>
+            <h3 className="text-base font-bold text-foreground">Предложение создано!</h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              «{createdLobby.title}» • {createdLobby.targetPlayers} участников
             </p>
           </div>
 
-          <button
+          <div className="w-full bg-secondary border border-border rounded-[10px] p-3 text-left space-y-1.5">
+            <span className="text-xs font-medium text-muted-foreground block">
+              Инвайт-ссылка для друзей
+            </span>
+            <div className="flex items-center gap-2">
+              <Input
+                type="text"
+                readOnly
+                value={inviteLink}
+                className="h-8 text-xs font-mono bg-background"
+              />
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleCopyLink}
+                className="h-8 px-3 rounded-[8px] bg-primary hover:bg-primary/90 text-primary-foreground gap-1 shrink-0"
+              >
+                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copied ? 'Скопировано' : 'Копировать'}</span>
+              </Button>
+            </div>
+          </div>
+
+          <Button
             type="button"
             onClick={handleClose}
-            className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-xs sm:text-sm transition-all cursor-pointer"
+            className="w-full h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium"
           >
-            Готово, перейти к игре
-          </button>
+            Готово
+          </Button>
         </div>
       </div>
     );
@@ -341,343 +297,234 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-xs animate-fade-in ${
+      className={`fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/50 backdrop-blur-[1px] animate-fade-in ${
         isPickingOnMap ? 'hidden pointer-events-none' : ''
       }`}
     >
-      <div className="relative w-[95vw] max-w-lg max-h-[85dvh] bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden my-auto flex flex-col">
-        {/* Fixed Header */}
-        <div className="shrink-0 px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-white">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-[#E8F8F0] border border-[#00B050]/20 flex items-center justify-center text-base">
-              👥
-            </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 leading-tight">Собрать игру / команду</h2>
-              <p className="text-[11px] text-slate-500">Поиск игроков на матч или тренировку</p>
-            </div>
-          </div>
+      <div className="relative w-[95vw] max-w-[402px] max-h-[88dvh] bg-background rounded-[14px] border border-border shadow-xl overflow-hidden my-auto flex flex-col">
+        {/* Dialog Header (#4026:25131) */}
+        <div className="shrink-0 px-4 pt-4 pb-3 border-b border-border flex items-center justify-between gap-2 bg-background">
+          <h2 className="text-base font-bold text-foreground leading-6">
+            {hasLocation ? 'Ваше предложение' : t.play.createTitle}
+          </h2>
           <button
             type="button"
             onClick={handleClose}
-            aria-label="Закрыть"
-            title="Закрыть"
-            className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+            aria-label={t.close}
+            title={t.close}
+            className="w-7 h-7 rounded-[8px] bg-secondary hover:bg-secondary/80 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Scrollable Form Body */}
-        <form id="create-lobby-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0 text-sm">
+        <form
+          id="create-lobby-form"
+          onSubmit={handleSubmit}
+          className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0"
+        >
           {error && (
-            <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2 text-xs text-red-700 animate-fade-in">
-              <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
-              <span>{error}</span>
-            </div>
+            <Alert variant="destructive" role="alert" className="rounded-[10px]">
+              <AlertCircle className="w-4 h-4" />
+              <AlertDescription className="text-xs">{error}</AlertDescription>
+            </Alert>
           )}
 
-          {/* Sport Selection Pills */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Вид спорта</label>
-            <div className="grid grid-cols-5 gap-1.5">
+          {/* Вид спорта */}
+          <div className="space-y-2">
+            <Label className="text-sm font-medium text-foreground">
+              {t.play.sportLabel} <span className="text-destructive">*</span>
+            </Label>
+            <div className="flex flex-wrap gap-2">
               {SPORT_OPTIONS.map((sport) => {
-                const isSelected = sportType === sport.id;
+                const active = sportType === sport.id;
                 return (
-                  <button
+                  <Toggle
                     key={sport.id}
                     type="button"
-                    onClick={() => setSportType(sport.id)}
-                    className={`py-1.5 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition-all text-center cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050] font-bold shadow-2xs'
-                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600 font-medium'
+                    variant="outline"
+                    pressed={active}
+                    onPressedChange={() => setSportType(sport.id)}
+                    className={`h-9 px-3 rounded-[10px] text-sm font-medium gap-1.5 border ${
+                      active
+                        ? 'bg-emerald-tint border-primary text-brand-dark data-[state=on]:bg-emerald-tint data-[state=on]:text-brand-dark'
+                        : 'bg-background border-border text-foreground hover:bg-secondary/60'
                     }`}
                   >
-                    <span className="text-base leading-none">{sport.emoji}</span>
-                    <span className="text-[10px] leading-tight truncate w-full">{sport.label}</span>
-                  </button>
+                    {sport.emoji && <span>{sport.emoji}</span>}
+                    <span>{sport.label}</span>
+                  </Toggle>
                 );
               })}
             </div>
 
-            {/* Custom Sport Input when "Другое" is selected */}
             {sportType === 'other' && (
-              <div className="mt-2.5 animate-fade-in bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Название вида спорта или активности <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={customSportName}
-                  onChange={(e) => setCustomSportName(e.target.value)}
-                  placeholder="Например: Дрифт, Воркаут, Настольный теннис, Бег"
-                  maxLength={50}
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#00B050] bg-white transition-all font-medium"
-                />
-              </div>
+              <Input
+                type="text"
+                value={customSportName}
+                onChange={(e) => setCustomSportName(e.target.value)}
+                placeholder="Укажите вид спорта или активности"
+                maxLength={50}
+                className="h-9 rounded-[10px] text-sm"
+              />
             )}
           </div>
 
-          {/* Title */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-semibold text-slate-700">
-                Название сбора <span className="text-red-500">*</span>
-              </label>
-              <span className={`text-[10px] ${title.length > 80 ? 'text-red-500 font-bold' : 'text-slate-400'}`}>
-                {title.length}/80
-              </span>
-            </div>
-            <input
+          {/* Название */}
+          <div className="space-y-1">
+            <Label className="text-sm font-medium text-foreground">
+              {t.play.titleLabel}
+            </Label>
+            <Input
               type="text"
+              data-testid="lobby-title-input"
               required
               maxLength={90}
-              placeholder="Например: Дворовая заруба 5х5 или Ищем +2 в футзал"
+              placeholder={t.play.titlePlaceholder}
               value={title}
               onBlur={() => setTitleTouched(true)}
               onChange={(e) => {
                 setTitle(e.target.value);
                 if (error) setError(null);
               }}
-              className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-hidden transition-all ${
-                titleTouched && !titleValidation.isValid
-                  ? 'border-red-400 bg-red-50/20 focus:border-red-500 ring-1 ring-red-400/30'
-                  : 'border-slate-200 focus:bg-white focus:border-[#00B050] focus:ring-1 focus:ring-[#00B050]/20'
+              className={`h-9 rounded-[10px] text-sm ${
+                titleTouched && !titleValidation.isValid ? 'border-destructive' : ''
               }`}
             />
             {titleTouched && !titleValidation.isValid && (
-              <p className="text-[11px] text-red-600 mt-1">{titleValidation.error}</p>
+              <p className="text-xs text-destructive">{titleValidation.error}</p>
             )}
           </div>
 
-          {/* Location Mode Toggle */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Место проведения
-            </label>
-            <div className="grid grid-cols-2 gap-1.5 mb-2">
-              <button
-                type="button"
-                onClick={() => setLocationMode('VENUE')}
-                className={`py-1.5 px-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                  locationMode === 'VENUE'
-                    ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050]'
-                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <MapPin className="w-3.5 h-3.5" />
-                Стационарный корт
-              </button>
-              <button
-                type="button"
-                onClick={() => setLocationMode('CUSTOM')}
-                className={`py-1.5 px-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                  locationMode === 'CUSTOM'
-                    ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050]'
-                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                <Navigation className="w-3.5 h-3.5" />
-                Своя локация / двор
-              </button>
-            </div>
-
-            {locationMode === 'VENUE' ? (
-              <div>
-                <select
-                  value={groundId}
-                  onChange={(e) => setGroundId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:bg-white focus:border-[#00B050] focus:ring-1 focus:ring-[#00B050]/20 outline-hidden transition-all"
-                >
-                  {venues.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.title} ({v.address})
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[10px] text-slate-400 mt-1">
-                  💡 На стационарном корте одобренные участники смогут дистанционно открыть замок TTLock.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    maxLength={130}
-                    placeholder="Ориентир (например: Двор ЖК Батыс, ул. Мира 12)"
-                    value={customAddress}
-                    onBlur={() => setAddressTouched(true)}
-                    onChange={(e) => {
-                      setCustomAddress(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    className={`flex-1 px-3 py-2 bg-slate-50 border rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-hidden transition-all ${
-                      addressTouched && !addressValidation.isValid
-                        ? 'border-red-400 bg-red-50/20 focus:border-red-500 ring-1 ring-red-400/30'
-                        : 'border-slate-200 focus:bg-white focus:border-[#00B050] focus:ring-1 focus:ring-[#00B050]/20'
-                    }`}
-                  />
-                  {onPickOnMap && (
-                    <button
-                      type="button"
-                      onClick={() => onPickOnMap()}
-                      className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
-                      title="Выбрать точку на карте"
-                    >
-                      <MapPin className="w-3.5 h-3.5 text-[#00B050]" />
-                      <span>На карте</span>
-                    </button>
-                  )}
-                </div>
-                {addressTouched && !addressValidation.isValid && (
-                  <p className="text-[11px] text-red-600">{addressValidation.error}</p>
-                )}
-                {customLat && customLng ? (
-                  <p className="text-[11px] text-[#00B050] flex items-center gap-1 font-medium">
-                    ✓ Выбрана точка: {customAddress || `${customLat.toFixed(5)}, ${customLng.toFixed(5)}`}
-                  </p>
-                ) : (
-                  <p className="text-[10px] text-amber-600">
-                    ⚠️ Кликните «На карте», чтобы выбрать точное место дворовой площадки
-                  </p>
-                )}
-              </div>
-            )}
+          {/* Дата */}
+          <div className="space-y-1">
+            <Label className="text-sm font-medium text-foreground">
+              {t.play.dateLabel} <span className="text-destructive">*</span>
+            </Label>
+            <Input
+              type="date"
+              min={todayStr}
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="h-9 rounded-[10px] text-sm"
+            />
           </div>
 
-          {/* Date & Time Grid (Compact 3 Columns) */}
-          <div className="grid grid-cols-3 gap-2">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Дата</label>
-              <input
-                type="date"
-                min={todayStr}
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Начало</label>
-              <input
+          {/* Начало / Конец */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label className="text-sm font-medium text-foreground">
+                {t.play.startLabel} <span className="text-destructive">*</span>
+              </Label>
+              <Input
                 type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
+                className="h-9 rounded-[10px] text-sm"
               />
             </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Окончание</label>
-              <input
+            <div className="space-y-1">
+              <Label className="text-sm font-medium text-foreground">
+                {t.play.endLabel}
+              </Label>
+              <Input
                 type="time"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
+                className="h-9 rounded-[10px] text-sm"
               />
             </div>
           </div>
 
-          {/* Players count slider / input */}
-          <div>
-            <div className="flex items-center justify-between mb-0.5">
-              <label className="text-xs font-semibold text-slate-700">Количество участников</label>
-              <span className="text-xs font-bold text-[#00B050] bg-[#E8F8F0] px-2 py-0.5 rounded-lg border border-[#00B050]/20">
-                {targetPlayers} игроков
-              </span>
-            </div>
-            <input
-              type="range"
+          {/* Место проведения (#4026:25462 & #4107:8132) */}
+          <div className="space-y-1.5">
+            <Label className="text-sm font-medium text-foreground">
+              {t.play.placeLabel} <span className="text-destructive">*</span>
+            </Label>
+
+            {selectedLocationText && (
+              <div
+                data-testid="lobby-selected-place"
+                className="text-sm font-semibold text-foreground leading-snug break-words"
+              >
+                {selectedLocationText}
+              </div>
+            )}
+
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="lobby-pick-place-btn"
+              onClick={() => onPickOnMap?.()}
+              className="w-full h-8 rounded-[10px] bg-secondary hover:bg-secondary/80 text-foreground text-sm font-medium gap-1.5 shadow-none"
+            >
+              <MapPin className="w-4 h-4 shrink-0" />
+              <span>{hasLocation ? t.play.changePlace : t.play.pickPlace}</span>
+            </Button>
+          </div>
+
+          {/* Максимум участников */}
+          <div className="space-y-1">
+            <Label className="text-sm font-medium text-foreground">
+              {t.play.maxPlayersLabel} <span className="text-destructive">*</span>
+            </Label>
+            <Input
+              type="number"
+              data-testid="lobby-players-input"
               min={2}
               max={30}
-              step={1}
               value={targetPlayers}
-              onChange={(e) => setTargetPlayers(Number(e.target.value))}
-              className="w-full accent-[#00B050] cursor-pointer"
+              onChange={(e) => setTargetPlayers(e.target.value)}
+              placeholder={t.play.maxPlayersPlaceholder}
+              className="h-9 rounded-[10px] text-sm font-medium"
             />
-            <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
-              <span>2 (1x1)</span>
-              <span>10 (5x5)</span>
-              <span>22 (11x11)</span>
-              <span>30</span>
-            </div>
           </div>
 
-          {/* Skill level */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Уровень игры</label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              {SKILL_LEVELS.map((lvl) => {
-                const isSelected = skillLevel === lvl.id;
-                return (
-                  <button
-                    key={lvl.id}
-                    type="button"
-                    onClick={() => setSkillLevel(lvl.id)}
-                    className={`p-1.5 rounded-xl border text-left transition-all cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050] shadow-2xs'
-                        : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-bold leading-tight">{lvl.label}</div>
-                    <div className="text-[10px] text-slate-400 truncate">{lvl.desc}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Description */}
-          <div>
-            <div className="flex items-center justify-between mb-0.5">
-              <label className="text-xs font-semibold text-slate-700">
-                Комментарий / правила <span className="text-slate-400 font-normal">(опционально)</span>
-              </label>
-              <span className={`text-[10px] ${description.length > 300 ? 'text-red-500 font-bold' : 'text-slate-400'}`}>
-                {description.length}/300
-              </span>
-            </div>
-            <textarea
+          {/* Комментарий */}
+          <div className="space-y-1">
+            <Label className="text-sm font-medium text-foreground">
+              {t.play.commentLabel}
+            </Label>
+            <Textarea
               rows={2}
-              maxLength={320}
-              placeholder="Возьмите с собой темную и светлую футболку, играем с заменами..."
+              maxLength={300}
+              placeholder={t.play.commentPlaceholder}
               value={description}
               onBlur={() => setDescTouched(true)}
               onChange={(e) => {
                 setDescription(e.target.value);
                 if (error) setError(null);
               }}
-              className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-hidden transition-all resize-none ${
-                descTouched && !descValidation.isValid
-                  ? 'border-red-400 bg-red-50/20 focus:border-red-500 ring-1 ring-red-400/30'
-                  : 'border-slate-200 focus:bg-white focus:border-[#00B050] focus:ring-1 focus:ring-[#00B050]/20'
-              }`}
+              className="min-h-[64px] rounded-[10px] text-sm"
             />
             {descTouched && !descValidation.isValid && (
-              <p className="text-[11px] text-red-600 mt-0.5">{descValidation.error}</p>
+              <p className="text-xs text-destructive">{descValidation.error}</p>
             )}
           </div>
         </form>
 
-        {/* Fixed Footer */}
-        <div className="shrink-0 p-3 sm:p-4 border-t border-slate-100 bg-white">
-          <button
+        {/* DialogFooter (#4026:25510) */}
+        <div className="shrink-0 bg-secondary border-t border-border p-4 flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="create-lobby-cancel-btn"
+            onClick={handleClose}
+            className="flex-1 h-9 rounded-[10px] bg-background hover:bg-secondary/80 border-border text-foreground text-sm font-medium shadow-none"
+          >
+            {t.cancel}
+          </Button>
+          <Button
             type="submit"
             form="create-lobby-form"
-            disabled={isLoading || !titleValidation.isValid || (locationMode === 'CUSTOM' && !addressValidation.isValid) || !descValidation.isValid}
-            className="w-full py-2.5 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm transition-all shadow-md active:scale-98 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            data-testid="create-lobby-submit-btn"
+            disabled={isLoading}
+            className="flex-1 h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium shadow-none gap-1.5"
           >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Создание сбора...</span>
-              </>
-            ) : (
-              <span>Создать сбор и получить инвайт-ссылку</span>
-            )}
-          </button>
+            {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>{t.play.create}</span>
+          </Button>
         </div>
       </div>
     </div>

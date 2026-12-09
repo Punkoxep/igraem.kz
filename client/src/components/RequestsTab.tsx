@@ -1,368 +1,605 @@
-import React, { useState } from 'react';
-import { ChevronLeft, Check, X, Users, Clock } from 'lucide-react';
-import { MyRequestItem, VenueIncomingRequests } from '../types';
+/**
+ * @file RequestsTab.tsx
+ * @description Вкладка «Сыграем» строго 1:1 по секции Figma #4106:6581:
+ *   - «Сыграем / Карта» (#4024:24163): 5-спорт FilterBar + зелёные пины сборов + кнопка «Список»
+ *   - «Сыграем / Список / Все предложения» (#4024:24227): счётчик, сортировка DropdownMenu, спорт-чипы, карточки, «Карта»
+ *   - «Сыграем / Список / Мои / Актуальные и Архивные» (#4036:7226, #4196:16082): с бейджем «Запросы: N»
+ */
+
+import React, { useMemo, useState } from 'react';
+import {
+  List,
+  Map as MapIcon,
+  ChevronDown,
+  Check,
+  Star,
+  Calendar,
+} from 'lucide-react';
+import {
+  CityName,
+  PickupLobby,
+  SportType,
+  Venue,
+  MyRequestItem,
+  VenueIncomingRequests,
+} from '../types';
 import { Language, translations } from '../i18n/translations';
-import { formatDateDDMMYYYY } from '../utils/date';
+import { getSportConfig, getSportIcon, getSportLabel } from '../config/sports';
+import { calculateDistanceMeters } from '../utils/geo';
+import { MapView } from './MapView';
+import { FilterBar } from './FilterBar';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+
+export type PlaySortOption = 'relevance' | 'distance' | 'players';
 
 interface RequestsTabProps {
-  myRequests: MyRequestItem[];
-  incomingVenueRequests: VenueIncomingRequests[];
-  onAcceptIncomingRequest: (venueId: string, requestId: string) => void;
-  onDeclineIncomingRequest: (venueId: string, requestId: string) => void;
+  lobbies: PickupLobby[];
+  myLobbies: PickupLobby[];
+  venues?: Venue[];
+  currentCity: CityName;
+  userCoords?: { lat: number; lng: number } | null;
+  onUpdateUserCoords?: (coords: { lat: number; lng: number }) => void;
   currentLang: Language;
+  currentUserId?: string;
+  playScope: 'all' | 'my';
+  playViewMode: 'map' | 'list';
+  onPlayViewModeChange: (mode: 'map' | 'list') => void;
+  onSwitchToMapScope: () => void;
+  selectedSport: SportType;
+  onSelectSport: (sport: SportType) => void;
+  filterDate?: string;
+  filterTimeFrom?: string;
+  filterTimeTo?: string;
+  onlyAvailable?: boolean;
+  onSelectLobby: (lobby: PickupLobby) => void;
+  // Optional legacy request props preserved for compatibility
+  myRequests?: MyRequestItem[];
+  incomingVenueRequests?: VenueIncomingRequests[];
+  onAcceptIncomingRequest?: (venueId: string, requestId: string) => void;
+  onDeclineIncomingRequest?: (venueId: string, requestId: string) => void;
   initialSubTab?: 'my' | 'incoming';
 }
 
+const LIST_SPORT_CHIPS: { id: SportType; label: string }[] = [
+  { id: 'football', label: 'Футбол' },
+  { id: 'basketball', label: 'Баскетбол' },
+  { id: 'volleyball', label: 'Волейбол' },
+  { id: 'hockey', label: 'Хоккей' },
+  { id: 'table_tennis', label: 'Настольный теннис' },
+];
+
+const SKILL_LABELS: Record<string, string> = {
+  ANY: 'Любой уровень',
+  BEGINNER: 'Новички',
+  AMATEUR: 'Любители',
+  PRO: 'Профи',
+};
+
+function getInitials(name?: string | null): string {
+  if (!name) return 'И';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return parts[0]?.slice(0, 2).toUpperCase() || 'И';
+}
+
+function formatLobbyDateTime(startIso: string, endIso: string, lang: Language): string {
+  const s = new Date(startIso);
+  const e = new Date(endIso);
+  if (isNaN(s.getTime())) return '';
+  const locale = lang === 'en' ? 'en-US' : lang === 'kk' ? 'kk-KZ' : 'ru-RU';
+  const datePart = s.toLocaleDateString(locale, { day: 'numeric', month: 'long' });
+  const startTime = s.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+  const endTime = !isNaN(e.getTime())
+    ? e.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+    : '';
+  return endTime ? `${datePart}, ${startTime} – ${endTime}` : `${datePart}, ${startTime}`;
+}
+
+function formatCompactDistance(meters: number | null): string | null {
+  if (meters === null) return null;
+  if (meters >= 1000) return `${(meters / 1000).toFixed(1)} км`;
+  return `${meters} м`;
+}
+
+function getLobbyCoords(lobby: PickupLobby): { lat: number; lng: number } | null {
+  const lat = Number(lobby.customLat ?? (lobby as any).ground?.lat ?? (lobby as any).ground?.latitude);
+  const lng = Number(lobby.customLng ?? (lobby as any).ground?.lng ?? (lobby as any).ground?.longitude);
+  if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return null;
+  return { lat, lng };
+}
+
+function getLobbyAddress(lobby: PickupLobby): string {
+  if (lobby.ground) {
+    return lobby.ground.address || lobby.ground.name;
+  }
+  return lobby.customAddress || lobby.title || 'Точка на карте';
+}
+
 export const RequestsTab: React.FC<RequestsTabProps> = ({
-  myRequests,
-  incomingVenueRequests,
-  onAcceptIncomingRequest,
-  onDeclineIncomingRequest,
+  lobbies,
+  myLobbies,
+  currentCity,
+  userCoords,
+  onUpdateUserCoords,
   currentLang,
-  initialSubTab,
+  currentUserId,
+  playScope,
+  playViewMode,
+  onPlayViewModeChange,
+  onSwitchToMapScope,
+  selectedSport,
+  onSelectSport,
+  filterDate = '',
+  filterTimeFrom = '',
+  filterTimeTo = '',
+  onlyAvailable = false,
+  onSelectLobby,
 }) => {
-  const getInitialSubTab = (): 'my' | 'incoming' => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const tab = params.get('tab');
-      const filter = params.get('filter');
-      if (tab === 'incoming' || filter === 'incoming') return 'incoming';
-      if (tab === 'my' || filter === 'my') return 'my';
-    }
-    return initialSubTab || 'my';
+  const t = translations[currentLang];
+  const [sortBy, setSortBy] = useState<PlaySortOption>('relevance');
+  const [mySubTab, setMySubTab] = useState<'active' | 'archived'>('active');
+
+  const sortLabels: Record<PlaySortOption, string> = {
+    relevance: t.play.sortRelevance,
+    distance: t.play.sortDistance,
+    players: t.play.sortPlayers,
   };
 
-  const [activeSubTab, setActiveSubTab] = useState<'my' | 'incoming'>(getInitialSubTab);
-  const [selectedVenueForRequests, setSelectedVenueForRequests] = useState<VenueIncomingRequests | null>(null);
-  const [processingRequestIds, setProcessingRequestIds] = useState<Set<string>>(new Set());
-  const [dismissedRequestIds, setDismissedRequestIds] = useState<Set<string>>(new Set());
+  // Filter all active lobbies for Map & List ("Все")
+  const filteredLobbies = useMemo(() => {
+    return (lobbies || []).filter((lobby) => {
+      if (lobby.status !== 'OPEN' && lobby.status !== 'FULL') return false;
 
-  const handleSubTabClick = (tab: 'my' | 'incoming') => {
-    setActiveSubTab(tab);
-    if (typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/requests')) {
-      const targetUrl = tab === 'incoming' ? '/requests?tab=incoming' : '/requests';
-      window.history.replaceState({ tab: 'requests', subTab: tab }, '', targetUrl);
-    }
-  };
+      if (selectedSport && selectedSport !== 'all') {
+        if ((lobby.sportType || '').toLowerCase() !== selectedSport.toLowerCase()) {
+          return false;
+        }
+      }
 
-  const handleAccept = async (venueId: string, reqId: string) => {
-    if (processingRequestIds.has(reqId)) return;
-    setProcessingRequestIds((prev) => new Set(prev).add(reqId));
-    setDismissedRequestIds((prev) => new Set(prev).add(reqId));
-    try {
-      await onAcceptIncomingRequest(venueId, reqId);
-    } finally {
-      setProcessingRequestIds((prev) => {
-        const next = new Set(prev);
-        next.delete(reqId);
-        return next;
-      });
-    }
-  };
+      if (onlyAvailable) {
+        const approvedCount =
+          lobby.approvedCount ??
+          lobby.participants?.filter((p) => p.status === 'APPROVED').length ??
+          0;
+        const left = lobby.spotsLeft ?? Math.max(0, lobby.targetPlayers - approvedCount);
+        if (left <= 0 || lobby.status === 'FULL') return false;
+      }
 
-  const handleDecline = async (venueId: string, reqId: string) => {
-    if (processingRequestIds.has(reqId)) return;
-    setProcessingRequestIds((prev) => new Set(prev).add(reqId));
-    setDismissedRequestIds((prev) => new Set(prev).add(reqId));
-    try {
-      await onDeclineIncomingRequest(venueId, reqId);
-    } finally {
-      setProcessingRequestIds((prev) => {
-        const next = new Set(prev);
-        next.delete(reqId);
-        return next;
-      });
-    }
-  };
+      if (filterDate) {
+        const d = new Date(lobby.startTime);
+        if (!isNaN(d.getTime())) {
+          const localDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+            d.getDate()
+          ).padStart(2, '0')}`;
+          if (localDate !== filterDate) return false;
+        }
+      }
 
-  React.useEffect(() => {
-    if (initialSubTab) {
-      setActiveSubTab(initialSubTab);
-    } else if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const tab = params.get('tab');
-      const filter = params.get('filter');
-      if (tab === 'incoming' || filter === 'incoming') {
-        setActiveSubTab('incoming');
-      } else if (tab === 'my' || filter === 'my') {
-        setActiveSubTab('my');
+      if (filterTimeFrom || filterTimeTo) {
+        const d = new Date(lobby.startTime);
+        if (!isNaN(d.getTime())) {
+          const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          if (filterTimeFrom && hhmm < filterTimeFrom) return false;
+          if (filterTimeTo && hhmm > filterTimeTo) return false;
+        }
+      }
+
+      return true;
+    });
+  }, [lobbies, selectedSport, onlyAvailable, filterDate, filterTimeFrom, filterTimeTo]);
+
+  // Sort for "Все -> Список"
+  const sortedLobbies = useMemo(() => {
+    const withMeta = filteredLobbies.map((lobby) => {
+      const coords = getLobbyCoords(lobby);
+      const distanceMeters =
+        userCoords && coords
+          ? calculateDistanceMeters(userCoords.lat, userCoords.lng, coords.lat, coords.lng)
+          : null;
+      const approvedCount =
+        lobby.approvedCount ??
+        lobby.participants?.filter((p) => p.status === 'APPROVED').length ??
+        0;
+      return { lobby, distanceMeters, approvedCount };
+    });
+
+    withMeta.sort((a, b) => {
+      if (sortBy === 'distance') {
+        if (a.distanceMeters !== null && b.distanceMeters !== null) {
+          return a.distanceMeters - b.distanceMeters;
+        }
+        if (a.distanceMeters !== null) return -1;
+        if (b.distanceMeters !== null) return 1;
+        return 0;
+      }
+      if (sortBy === 'players') {
+        return b.approvedCount - a.approvedCount;
+      }
+      // Relevance: soonest upcoming startTime first
+      return new Date(a.lobby.startTime).getTime() - new Date(b.lobby.startTime).getTime();
+    });
+
+    return withMeta;
+  }, [filteredLobbies, userCoords, sortBy]);
+
+  // Partition "Мои" into Актуальные / Архивные
+  const { activeMyLobbies, archivedMyLobbies } = useMemo(() => {
+    const now = Date.now();
+    const active: PickupLobby[] = [];
+    const archived: PickupLobby[] = [];
+
+    const appliesToFilter = (lobby: PickupLobby) => {
+      if (selectedSport && selectedSport !== 'all') {
+        if ((lobby.sportType || '').toLowerCase() !== selectedSport.toLowerCase()) return false;
+      }
+      if (filterDate) {
+        const d = new Date(lobby.startTime);
+        if (!isNaN(d.getTime())) {
+          const localDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+            d.getDate()
+          ).padStart(2, '0')}`;
+          if (localDate !== filterDate) return false;
+        }
+      }
+      return true;
+    };
+
+    for (const lobby of myLobbies || []) {
+      if (!appliesToFilter(lobby)) continue;
+      const isPast = new Date(lobby.endTime).getTime() <= now;
+      if (lobby.status === 'COMPLETED' || lobby.status === 'CANCELLED' || isPast) {
+        archived.push(lobby);
+      } else {
+        active.push(lobby);
       }
     }
-  }, [initialSubTab]);
 
-  const t = translations[currentLang];
+    active.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
+    archived.sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
 
-  // Only show venues that have at least 1 pending request sent to them, with highest count at top
-  const filteredIncomingVenueRequests = React.useMemo(() => {
-    const list = incomingVenueRequests
-      .map((v) => ({
-        ...v,
-        requests: (v.requests || []).filter((r) => !dismissedRequestIds.has(r.id) && r.status === 'pending'),
-      }))
-      .filter((v) => v.requests.length > 0);
+    return { activeMyLobbies: active, archivedMyLobbies: archived };
+  }, [myLobbies, selectedSport, filterDate]);
 
-    return [...list].sort((a, b) => b.requests.length - a.requests.length);
-  }, [incomingVenueRequests, dismissedRequestIds]);
-
-  // Helper for sport icon emoji
-  const getSportEmoji = (sport: string) => (sport === 'basketball' ? '🏀' : '⚽');
-
-  // Render detail view for specific venue's incoming requests (Screen 3)
-  if (selectedVenueForRequests) {
-    const foundVenue = incomingVenueRequests.find((v) => v.id === selectedVenueForRequests.id);
-    const currentVenueData = foundVenue
-      ? {
-          ...foundVenue,
-          requests: (foundVenue.requests || []).filter(
-            (r) => !dismissedRequestIds.has(r.id) && r.status === 'pending'
-          ),
-        }
-      : {
-          ...selectedVenueForRequests,
-          requests: (selectedVenueForRequests.requests || []).filter(
-            (r) => !dismissedRequestIds.has(r.id) && r.status === 'pending'
-          ),
-        };
-
-    const activeRequests = currentVenueData.requests;
-
+  // VIEW 1: "Сыграем / Карта" (#4024:24163)
+  if (playScope === 'all' && playViewMode === 'map') {
     return (
-      <div className="flex-1 flex flex-col min-h-0 bg-slate-50 text-slate-900 w-full animate-fade-in">
-        {/* Top Sticky Header */}
-        <div className="shrink-0 bg-white px-4 pt-3 pb-3 border-b border-slate-200/80 sticky top-0 z-10 w-full flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => setSelectedVenueForRequests(null)}
-            className="flex items-center gap-1 bg-[#E8F8F0] text-[#00B050] px-3.5 py-1.5 rounded-full font-bold text-xs border border-[#00B050]/20 hover:bg-[#d5f5e3] active:scale-95 transition-all cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
-            <span>Назад</span>
-          </button>
-          <h2 className="text-base font-bold text-slate-900 tracking-tight pr-6">Запросы</h2>
-          <div className="w-12" /> {/* Spacer */}
+      <div className="relative w-full h-full flex-1 flex flex-col overflow-hidden min-h-0">
+        <MapView
+          lobbiesOnlyMode={true}
+          currentCity={currentCity}
+          venues={[]}
+          selectedVenue={null}
+          onSelectVenue={() => {}}
+          onOpenVenue={() => {}}
+          userCoords={userCoords}
+          onUpdateUserCoords={onUpdateUserCoords}
+          lobbies={filteredLobbies}
+          onSelectLobby={onSelectLobby}
+          selectedSport={selectedSport}
+        />
+
+        {/* Top Floating 5-Sport Segmented Bar */}
+        <div className="absolute top-3 left-3 right-3 z-20 pointer-events-none">
+          <FilterBar
+            selectedSport={selectedSport}
+            onSelectSport={onSelectSport}
+            currentLang={currentLang}
+          />
         </div>
 
-        {/* Content list with 16px side padding */}
-        <div className="flex-1 overflow-y-auto px-4 pt-4 pb-24 space-y-3.5 w-full">
-          {/* Venue Info Header summary */}
-          <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs space-y-1 w-full">
-            <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-              {currentVenueData.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
-            </span>
-            <h3 className="text-base font-bold text-slate-900 leading-snug">
-              {currentVenueData.venueTitle}
-            </h3>
-            <p className="text-xs text-slate-400 font-medium">{currentVenueData.address}</p>
-            <p className="text-xs text-slate-500 font-medium">{formatDateDDMMYYYY(currentVenueData.date)}, {currentVenueData.timeSlot}</p>
-          </div>
-
-          {/* List of Incoming User Requests for this venue */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs divide-y divide-slate-100 overflow-hidden w-full">
-            {activeRequests.length === 0 ? (
-              <div className="p-8 text-center text-slate-500 text-xs font-medium space-y-2">
-                <div className="w-12 h-12 mx-auto rounded-full bg-[#E8F8F0] text-[#00B050] flex items-center justify-center">
-                  <Check className="w-6 h-6 stroke-[2.5]" />
-                </div>
-                <p className="font-bold text-slate-800 text-sm">Вам пока не присылали запросов</p>
-                <p className="text-slate-400 text-xs">
-                  Все входящие заявки по данной брони обработаны.
-                </p>
-              </div>
-            ) : (
-              activeRequests.map((req) => (
-                <div key={req.id} className="p-4 flex flex-col gap-2.5 w-full">
-                  {/* User Name and Phone on top row */}
-                  <div className="w-full">
-                    <span className="text-sm font-bold text-slate-900 leading-snug break-words block">
-                      {req.userName}
-                    </span>
-                    {req.userPhone && (
-                      <span className="text-xs text-slate-400 font-medium block">
-                        {req.userPhone}
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Actions / Status on bottom row */}
-                  <div className="flex items-center justify-end gap-3 w-full">
-                    <button
-                      type="button"
-                      disabled={processingRequestIds.has(req.id)}
-                      onClick={() => handleDecline(currentVenueData.id, req.id)}
-                      className="text-red-500 hover:text-red-600 font-bold text-xs px-2.5 py-1.5 rounded-lg transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {processingRequestIds.has(req.id) ? '...' : 'Отклонить'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={processingRequestIds.has(req.id)}
-                      onClick={() => handleAccept(currentVenueData.id, req.id)}
-                      className="text-[#00B050] hover:text-[#009040] font-bold text-xs px-2.5 py-1.5 rounded-lg transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {processingRequestIds.has(req.id) ? '...' : 'Принять'}
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+        {/* Bottom Centered Floating "Список" Button (#4036:4105) */}
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="play-view-list-btn"
+            onClick={() => onPlayViewModeChange('list')}
+            className="pointer-events-auto h-9 w-[96px] px-2.5 rounded-[10px] bg-background hover:bg-secondary border-border shadow-sm text-sm font-medium text-foreground gap-1"
+          >
+            <List className="w-4 h-4 shrink-0" />
+            <span>{t.listView}</span>
+          </Button>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="flex-1 flex flex-col min-h-0 bg-slate-50 text-slate-900 w-full animate-fade-in">
-      {/* Top Segmented Control Switcher (Exact style from BookingsTab) */}
-      <div className="shrink-0 bg-white px-4 pt-3 pb-3 border-b border-slate-200/80 sticky top-0 z-10 w-full">
-        <div className="relative bg-[#F8FAFC] border border-slate-200/80 p-1 rounded-2xl flex items-center h-11">
-          {/* Animated Sliding Pill Indicator */}
-          <div
-            className={`absolute top-1 bottom-1 w-[calc(50%-4px)] bg-white rounded-xl shadow-xs border border-slate-200/60 transition-all duration-300 ease-out ${
-              activeSubTab === 'my' ? 'left-1' : 'left-[calc(50%+2px)]'
-            }`}
-          />
+  // VIEW 2: "Сыграем / Список / Мои" (#4036:7226 & #4196:16082)
+  if (playScope === 'my') {
+    const displayed = mySubTab === 'active' ? activeMyLobbies : archivedMyLobbies;
 
-          <button
-            type="button"
-            onClick={() => handleSubTabClick('my')}
-            className={`relative z-10 flex-1 h-9 px-2 text-xs text-center flex items-center justify-center transition-colors duration-200 ${
-              activeSubTab === 'my'
-                ? 'text-[#00B050] font-semibold'
-                : 'text-slate-500 font-semibold hover:text-slate-900'
-            }`}
-          >
-            Мои запросы
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSubTabClick('incoming')}
-            className={`relative z-10 flex-1 h-9 px-2 text-xs text-center flex items-center justify-center transition-colors duration-200 ${
-              activeSubTab === 'incoming'
-                ? 'text-[#00B050] font-semibold'
-                : 'text-slate-500 font-semibold hover:text-slate-900'
-            }`}
-          >
-            Запросы мне
-          </button>
+    return (
+      <div className="relative flex-1 flex flex-col min-h-0 bg-background w-full overflow-hidden">
+        {/* Top Segmented Toggle: Актуальные | Архивные */}
+        <div className="shrink-0 bg-background border-b border-border px-4 py-2">
+          <div className="grid grid-cols-2 h-9 rounded-[10px] border border-border overflow-hidden divide-x divide-border bg-background">
+            <button
+              type="button"
+              data-testid="play-my-active"
+              onClick={() => setMySubTab('active')}
+              className={`h-full px-2.5 flex items-center justify-center text-sm font-medium transition-colors cursor-pointer ${
+                mySubTab === 'active'
+                  ? 'bg-emerald-tint text-brand-dark'
+                  : 'bg-background text-foreground hover:bg-secondary/60'
+              }`}
+              aria-pressed={mySubTab === 'active'}
+            >
+              {t.play.active}
+            </button>
+            <button
+              type="button"
+              data-testid="play-my-archived"
+              onClick={() => setMySubTab('archived')}
+              className={`h-full px-2.5 flex items-center justify-center text-sm font-medium transition-colors cursor-pointer ${
+                mySubTab === 'archived'
+                  ? 'bg-emerald-tint text-brand-dark'
+                  : 'bg-background text-foreground hover:bg-secondary/60'
+              }`}
+              aria-pressed={mySubTab === 'archived'}
+            >
+              {t.play.archived}
+            </button>
+          </div>
         </div>
-      </div>
 
-      {/* Main Content List with 16px side padding */}
-      <div className="flex-1 overflow-y-auto px-4 pt-4 pb-24 space-y-3.5 w-full">
-        {/* SUB-TAB 1: "Мои запросы" */}
-        {activeSubTab === 'my' && (
-          <>
-            {myRequests.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2 shadow-xs w-full">
-                <Clock className="w-10 h-10 text-slate-300 mx-auto stroke-1.5" />
-                <p className="text-slate-800 font-bold text-sm">У вас нет отправленных запросов</p>
-                <p className="text-slate-500 text-xs">
-                  Когда вы выбираете занятый слот на площадке и нажимаете «Присоединиться», ваши запросы появляются здесь.
+        {/* Scrollable List */}
+        <div className="flex-1 overflow-y-auto divide-y divide-border bg-background pb-20">
+          {displayed.length === 0 ? (
+            <div className="p-4">
+              <div className="bg-secondary/50 rounded-xl border border-border p-8 text-center space-y-2">
+                <Calendar className="w-10 h-10 text-muted-foreground/50 mx-auto stroke-[1.5]" />
+                <p className="text-sm font-semibold text-foreground">
+                  {mySubTab === 'active' ? t.play.emptyMyActive : t.play.emptyMyArchived}
                 </p>
               </div>
-            ) : (
-              myRequests.map((item) => (
-                <div
-                  key={item.id}
-                  className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-2.5 shadow-xs hover:shadow-sm transition-all w-full"
+            </div>
+          ) : (
+            displayed.map((lobby) => {
+              const sportCfg = getSportConfig(lobby.sportType, lobby.customSportName);
+              const approvedCount =
+                lobby.approvedCount ??
+                lobby.participants?.filter((p) => p.status === 'APPROVED').length ??
+                0;
+              const pendingCount =
+                lobby.participants?.filter((p) => p.status === 'PENDING').length ?? 0;
+              const isCreator = currentUserId ? lobby.creatorId === currentUserId : false;
+
+              return (
+                <button
+                  key={lobby.id}
+                  type="button"
+                  data-testid="play-my-card"
+                  onClick={() => onSelectLobby(lobby)}
+                  className="w-full text-left bg-background hover:bg-secondary/40 px-4 py-2.5 flex flex-col gap-2 transition-colors cursor-pointer"
                 >
-                  <div className="space-y-1">
-                    <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-                      {item.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
-                    </span>
-                    <h3 className="text-base font-bold text-slate-900 leading-snug">
-                      {item.venueTitle}
-                    </h3>
-                    <p className="text-xs text-slate-400 font-medium">{item.address}</p>
-                    <p className="text-xs text-slate-500 font-medium">
-                      {formatDateDDMMYYYY(item.date)}, {item.timeSlot}
-                    </p>
-                  </div>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <Badge
+                      variant="secondary"
+                      className="rounded-full px-2 py-0.5 text-xs font-medium border-0 gap-1"
+                    >
+                      <span>{sportCfg.icon}</span>
+                      <span>{sportCfg.label}</span>
+                    </Badge>
 
-                  <div className="pt-1">
-                    {item.status === 'pending' && (
-                      <span className="bg-slate-100 text-slate-600 text-xs font-semibold px-3 py-1 rounded-full border border-slate-200/80 inline-flex items-center gap-1">
-                        В ожидании
-                      </span>
-                    )}
-                    {item.status === 'confirmed' && (
-                      <span className="bg-[#E8F8F0] text-[#00B050] text-xs font-bold px-3 py-1 rounded-full border border-[#00B050]/20 inline-flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5 stroke-[3]" />
-                        Подтверждено
-                      </span>
-                    )}
-                    {item.status === 'declined' && (
-                      <span className="bg-red-50 text-red-500 text-xs font-semibold px-3 py-1 rounded-full border border-red-200/60 inline-flex items-center gap-1">
-                        <X className="w-3 h-3 stroke-[2.5]" />
-                        Отклонено
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </>
-        )}
-
-        {/* SUB-TAB 2: "Запросы мне" */}
-        {activeSubTab === 'incoming' && (
-          <>
-            {filteredIncomingVenueRequests.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2 shadow-xs w-full">
-                <Users className="w-10 h-10 text-slate-300 mx-auto stroke-1.5" />
-                <p className="text-slate-800 font-bold text-sm">Вам пока не присылали запросов</p>
-                <p className="text-slate-500 text-xs">
-                  Когда другие игроки захотят присоединиться к вашей брони на площадке, их запросы отобразятся здесь.
-                </p>
-              </div>
-            ) : (
-              filteredIncomingVenueRequests.map((venueReq) => {
-                const pendingCount = venueReq.requests.filter((r) => r.status === 'pending').length;
-                const acceptedCount =
-                  venueReq.joinedCount !== undefined
-                    ? venueReq.joinedCount
-                    : venueReq.requests.filter((r) => r.status === 'accepted').length;
-
-                const getJoinedText = (count: number) => {
-                  if (count === 1) return `Присоединился: ${count} человек`;
-                  if (count >= 2 && count <= 4) return `Присоединились: ${count} человека`;
-                  return `Присоединились: ${count} человек`;
-                };
-
-                return (
-                  <div
-                    key={venueReq.id}
-                    onClick={() => setSelectedVenueForRequests(venueReq)}
-                    className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs hover:border-slate-300 active:scale-[0.99] transition-all flex items-center justify-between cursor-pointer w-full"
-                  >
-                    <div className="space-y-1 pr-3 min-w-0 flex-1">
-                      <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-                        {venueReq.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
-                      </span>
-                      <h3 className="text-base font-bold text-slate-900 leading-snug truncate">
-                        {venueReq.venueTitle}
-                      </h3>
-                      <p className="text-xs text-slate-400 font-medium truncate">{venueReq.address}</p>
-                      <p className="text-xs text-slate-500 font-medium truncate">
-                        {formatDateDDMMYYYY(venueReq.date)}, {venueReq.timeSlot}
-                      </p>
-                      <p className="text-xs text-[#00B050] font-semibold truncate pt-0.5">
-                        {getJoinedText(acceptedCount)}
-                      </p>
-                    </div>
-
-                    {pendingCount > 0 && (
-                      <div className="w-7 h-7 rounded-full bg-[#00B050] text-white font-bold text-xs flex items-center justify-center shadow-xs shrink-0">
-                        {pendingCount}
+                    {mySubTab === 'active' && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge className="rounded-full px-2 py-0.5 text-xs font-medium bg-mint-surface text-[#166534] border-0">
+                          {t.play.playersOf} {approvedCount} {t.play.of} {lobby.targetPlayers}
+                        </Badge>
+                        {isCreator && pendingCount > 0 && (
+                          <Badge className="rounded-full px-2 py-0.5 text-xs font-medium bg-[#FEF2F2] text-[#B91C1C] border-0">
+                            {t.play.requestsBadge}: {pendingCount}
+                          </Badge>
+                        )}
                       </div>
                     )}
                   </div>
-                );
-              })
-            )}
-          </>
+
+                  <div className="space-y-0.5">
+                    <div className="text-base font-semibold text-foreground leading-6">
+                      {formatLobbyDateTime(lobby.startTime, lobby.endTime, currentLang)}
+                    </div>
+                    <div className="text-sm text-foreground/90 leading-5 truncate">
+                      {getLobbyAddress(lobby)}
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* Bottom Centered Floating "Карта" Button (#4036:7307) */}
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="play-my-map-btn"
+            onClick={onSwitchToMapScope}
+            className="pointer-events-auto h-9 w-[96px] px-2.5 rounded-[10px] bg-background hover:bg-secondary border-border shadow-sm text-sm font-medium text-foreground gap-1"
+          >
+            <MapIcon className="w-4 h-4 shrink-0" />
+            <span>{t.mapView}</span>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  // VIEW 3: "Сыграем / Список / Все предложения" (#4024:24227)
+  return (
+    <div className="relative flex-1 flex flex-col min-h-0 bg-background w-full overflow-hidden">
+      {/* Header Row: Предложений: N + Sort Dropdown (#4024:24468 & #4194:15748) */}
+      <div className="shrink-0 bg-background border-b border-border p-4 flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold text-foreground leading-7">
+          {t.play.offersCount}: {sortedLobbies.length}
+        </h2>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="play-sort-trigger"
+              className="h-7 px-2.5 rounded-[6px] text-xs font-medium flex items-center gap-1 border-border bg-background shadow-none"
+            >
+              <span>{sortLabels[sortBy]}</span>
+              <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            sideOffset={6}
+            collisionPadding={8}
+            data-testid="play-sort-menu"
+            className="w-[240px] rounded-[10px] border border-border bg-popover p-1 shadow-md z-[60]"
+          >
+            {(['relevance', 'distance', 'players'] as PlaySortOption[]).map((opt) => (
+              <DropdownMenuItem
+                key={opt}
+                onSelect={() => setSortBy(opt)}
+                className="flex items-center justify-between px-2 py-1.5 rounded-[6px] text-sm font-normal text-foreground cursor-pointer"
+              >
+                <span>{sortLabels[opt]}</span>
+                {sortBy === opt && <Check className="w-4 h-4 text-foreground shrink-0" />}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {/* Horizontal Sport Chips Strip (#4106:6467) */}
+      <div className="shrink-0 bg-background border-b border-border shadow-sm px-3 py-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        {LIST_SPORT_CHIPS.map((chip) => {
+          const isActive = selectedSport === chip.id;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              data-testid={`play-chip-${chip.id}`}
+              onClick={() => onSelectSport(isActive ? 'all' : chip.id)}
+              className={`h-9 px-3 rounded-[10px] border text-sm font-medium shrink-0 transition-colors cursor-pointer ${
+                isActive
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-background text-foreground border-border hover:bg-secondary/60'
+              }`}
+              aria-pressed={isActive}
+            >
+              {chip.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Scrollable Offers List (#4024:24471) */}
+      <div className="flex-1 overflow-y-auto divide-y divide-border bg-background pb-20">
+        {sortedLobbies.length === 0 ? (
+          <div className="p-4">
+            <div className="bg-secondary/50 rounded-xl border border-border p-8 text-center space-y-2">
+              <Calendar className="w-10 h-10 text-muted-foreground/50 mx-auto stroke-[1.5]" />
+              <p className="text-sm font-semibold text-foreground">{t.play.emptyOffers}</p>
+            </div>
+          </div>
+        ) : (
+          sortedLobbies.map(({ lobby, distanceMeters, approvedCount }) => {
+            const sportLabel = getSportLabel(lobby.sportType, lobby.customSportName);
+            const sportIcon = getSportIcon(lobby.sportType);
+            const skillLabel = SKILL_LABELS[lobby.skillLevel] || lobby.skillLevel;
+            const distText = formatCompactDistance(distanceMeters);
+            const addressLine = distText
+              ? `${getLobbyAddress(lobby)} • ${distText}`
+              : getLobbyAddress(lobby);
+
+            return (
+              <button
+                key={lobby.id}
+                type="button"
+                data-testid="play-offer-card"
+                onClick={() => onSelectLobby(lobby)}
+                className="w-full text-left bg-background hover:bg-secondary/40 px-3 py-2.5 flex flex-col gap-2 transition-colors cursor-pointer"
+              >
+                {/* Badges Row */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <Badge
+                      variant="secondary"
+                      className="rounded-full px-2 py-0.5 text-xs font-medium border-0 gap-1"
+                    >
+                      <span>{sportIcon}</span>
+                      <span>{sportLabel}</span>
+                    </Badge>
+                    <Badge
+                      variant="secondary"
+                      className="rounded-full px-2 py-0.5 text-xs font-medium border-0"
+                    >
+                      {skillLabel}
+                    </Badge>
+                  </div>
+
+                  <Badge className="rounded-full px-2 py-0.5 text-xs font-medium bg-mint-surface text-[#166534] border-0">
+                    {t.play.playersOf} {approvedCount} {t.play.of} {lobby.targetPlayers}
+                  </Badge>
+                </div>
+
+                {/* Date, Time, Address & Title */}
+                <div className="space-y-0.5">
+                  <div className="text-base font-semibold text-foreground leading-6">
+                    {formatLobbyDateTime(lobby.startTime, lobby.endTime, currentLang)}
+                  </div>
+                  <div className="text-sm text-foreground/90 leading-5 truncate">
+                    {addressLine}
+                  </div>
+                  {lobby.title && (
+                    <div className="text-sm text-muted-foreground leading-5 truncate">
+                      {lobby.title}
+                    </div>
+                  )}
+                </div>
+
+                {/* Organizer Footer */}
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <Avatar className="w-8 h-8 rounded-full shrink-0">
+                    <AvatarFallback className="bg-mint-surface text-brand-dark text-xs font-semibold">
+                      {getInitials(lobby.creator?.full_name)}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-foreground truncate">
+                      {lobby.creator?.full_name || 'Организатор'}
+                    </div>
+                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                      <span>5.0</span>
+                    </div>
+                  </div>
+                </div>
+              </button>
+            );
+          })
         )}
+      </div>
+
+      {/* Bottom Centered Floating "Карта" Button (#4036:4113) */}
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="play-view-map-btn"
+          onClick={() => onPlayViewModeChange('map')}
+          className="pointer-events-auto h-9 w-[96px] px-2.5 rounded-[10px] bg-background hover:bg-secondary border-border shadow-sm text-sm font-medium text-foreground gap-1"
+        >
+          <MapIcon className="w-4 h-4 shrink-0" />
+          <span>{t.mapView}</span>
+        </Button>
       </div>
     </div>
   );

@@ -35,6 +35,9 @@ import { AdminEventsModal } from './components/events/AdminEventsModal';
 import { CreateLobbyModal } from './components/lobbies/CreateLobbyModal';
 import { LobbyDetailModal } from './components/lobbies/LobbyDetailModal';
 import { GameInviteModal } from './components/lobbies/GameInviteModal';
+import { PlayBottomPanel } from './components/play/PlayBottomPanel';
+import { PlayFilterModal } from './components/play/PlayFilterModal';
+import { PlacePickerOverlay } from './components/play/PlacePickerOverlay';
 import { TournamentsModal } from './components/tournaments/TournamentsModal';
 import { TeamJoinModal } from './components/tournaments/TeamJoinModal';
 import { IssueReplyModal, UnreadReply } from './components/IssueReplyModal';
@@ -162,6 +165,16 @@ export const App: React.FC = () => {
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
   const [mapTargetCenter, setMapTargetCenter] = useState<{ lat: number; lng: number; zoom?: number } | null>(null);
 
+  // "Сыграем" (Play / Pickup Lobbies) UI state
+  const [playScope, setPlayScope] = useState<'all' | 'my'>('all');
+  const [playViewMode, setPlayViewMode] = useState<'map' | 'list'>('map');
+  const [playSport, setPlaySport] = useState<SportType>('all');
+  const [playFilterDate, setPlayFilterDate] = useState<string>('');
+  const [playTimeFrom, setPlayTimeFrom] = useState<string>('');
+  const [playTimeTo, setPlayTimeTo] = useState<string>('');
+  const [playOnlyAvailable, setPlayOnlyAvailable] = useState<boolean>(false);
+  const [isPlayFilterOpen, setIsPlayFilterOpen] = useState<boolean>(false);
+
   // Selected Venue for Slot Modal
   const [selectedVenue, setSelectedVenue] = useState<Venue | null>(null);
 
@@ -283,9 +296,11 @@ export const App: React.FC = () => {
 
   const fetchLobbies = useCallback(async () => {
     try {
+      const sportFilter = activeTab === 'requests' ? playSport : selectedSport;
+      const dateFilter = activeTab === 'requests' ? (playFilterDate || undefined) : selectedDateStr;
       const res = await api.getLobbies({
-        sportType: selectedSport === 'all' ? undefined : selectedSport,
-        date: selectedDateStr,
+        sportType: sportFilter === 'all' ? undefined : sportFilter,
+        date: dateFilter,
       });
       if (res.success && Array.isArray(res.data)) {
         setLobbies(res.data);
@@ -296,7 +311,7 @@ export const App: React.FC = () => {
       console.warn('[App] Error fetching lobbies:', err);
       setLobbies([]);
     }
-  }, [selectedSport, selectedDateStr]);
+  }, [activeTab, playSport, playFilterDate, selectedSport, selectedDateStr]);
 
   useEffect(() => {
     fetchLobbies();
@@ -1597,19 +1612,43 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-container">
-      <Header
-        currentCity={currentCity}
-        onSelectCity={setCurrentCity}
-        currentLang={currentLang}
-        onOpenLobby={(id) => {
-          setSelectedLobbyId(id);
-          setIsLobbyDetailModalOpen(true);
-        }}
-        onOpenTournaments={() => setIsTournamentsModalOpen(true)}
-      />
+      {!(isPickingMapPoint && pickingTarget === 'LOBBY') && (
+        <Header
+          currentCity={currentCity}
+          onSelectCity={setCurrentCity}
+          currentLang={currentLang}
+          onOpenLobby={(id) => {
+            setSelectedLobbyId(id);
+            setIsLobbyDetailModalOpen(true);
+          }}
+          onOpenTournaments={() => setIsTournamentsModalOpen(true)}
+        />
+      )}
 
       <main className="flex-1 relative flex flex-col min-h-0 overflow-hidden w-full">
-        {activeTab === 'map' && (
+        {isPickingMapPoint && pickingTarget === 'LOBBY' ? (
+          <PlacePickerOverlay
+            currentCity={currentCity}
+            venues={venues}
+            initialVenue={createLobbyVenue}
+            initialCustomPoint={customPickedPoint}
+            userCoords={userCoords}
+            currentLang={currentLang}
+            onBack={() => setIsPickingMapPoint(false)}
+            onConfirmVenue={(venue) => {
+              setCreateLobbyVenue(venue);
+              setCustomPickedPoint(null);
+              setIsPickingMapPoint(false);
+            }}
+            onConfirmCustomPoint={(coords) => {
+              setCreateLobbyVenue(null);
+              setCustomPickedPoint(coords);
+              setIsPickingMapPoint(false);
+            }}
+          />
+        ) : (
+          <>
+            {activeTab === 'map' && (
           <div key="tab-map" className="relative w-full h-full flex-1 flex flex-col overflow-hidden min-h-0 animate-tab-view">
             {groundsViewMode === 'map' ? (
               <>
@@ -1715,11 +1754,35 @@ export const App: React.FC = () => {
         {activeTab === 'requests' && (
           <div key="tab-requests" className="flex-1 flex flex-col min-h-0 overflow-hidden animate-tab-view">
             <RequestsTab
+              lobbies={lobbies}
+              myLobbies={myLobbies}
+              venues={venues}
+              currentCity={currentCity}
+              userCoords={userCoords}
+              onUpdateUserCoords={setUserCoords}
+              currentLang={currentLang}
+              currentUserId={userProfile?.id}
+              playScope={playScope}
+              playViewMode={playViewMode}
+              onPlayViewModeChange={setPlayViewMode}
+              onSwitchToMapScope={() => {
+                setPlayScope('all');
+                setPlayViewMode('map');
+              }}
+              selectedSport={playSport}
+              onSelectSport={setPlaySport}
+              filterDate={playFilterDate}
+              filterTimeFrom={playTimeFrom}
+              filterTimeTo={playTimeTo}
+              onlyAvailable={playOnlyAvailable}
+              onSelectLobby={(l) => {
+                setSelectedLobbyId(l.id);
+                setIsLobbyDetailModalOpen(true);
+              }}
               myRequests={myRequests}
               incomingVenueRequests={incomingVenueRequests}
               onAcceptIncomingRequest={handleAcceptIncomingRequest}
               onDeclineIncomingRequest={handleDeclineIncomingRequest}
-              currentLang={currentLang}
               initialSubTab={requestsSubTab}
             />
           </div>
@@ -1759,6 +1822,8 @@ export const App: React.FC = () => {
               }}
             />
           </div>
+        )}
+          </>
         )}
       </main>
 
@@ -1844,13 +1909,15 @@ export const App: React.FC = () => {
         selectedVenue={createLobbyVenue}
         defaultDateStr={selectedDateStr}
         customPoint={customPickedPoint}
+        currentLang={currentLang}
         onPickOnMap={() => {
           setPickingTarget('LOBBY');
           setIsPickingMapPoint(true);
         }}
         onSuccess={async (newLob) => {
           setSelectedSport('all');
-          await fetchLobbies();
+          setPlaySport('all');
+          await Promise.all([fetchLobbies(), fetchMyBookings()]);
           setIsCreateLobbyModalOpen(false);
           resetCreateLobbyForm();
           const lat = Number(newLob.customLat ?? (newLob as any).ground?.lat ?? (newLob as any).ground?.latitude);
@@ -1863,6 +1930,25 @@ export const App: React.FC = () => {
           }
           setSelectedLobbyId(newLob.id);
           setIsLobbyDetailModalOpen(true);
+        }}
+      />
+
+      {/* Play Filter Modal (#4106:6582) */}
+      <PlayFilterModal
+        isOpen={isPlayFilterOpen}
+        onClose={() => setIsPlayFilterOpen(false)}
+        selectedSport={playSport}
+        selectedDate={playFilterDate}
+        timeFrom={playTimeFrom}
+        timeTo={playTimeTo}
+        onlyAvailable={playOnlyAvailable}
+        currentLang={currentLang}
+        onApply={({ sport, date, timeFrom, timeTo, onlyAvailable }) => {
+          setPlaySport(sport);
+          setPlayFilterDate(date);
+          setPlayTimeFrom(timeFrom);
+          setPlayTimeTo(timeTo);
+          setPlayOnlyAvailable(onlyAvailable);
         }}
       />
 
@@ -1879,7 +1965,11 @@ export const App: React.FC = () => {
         lobbyId={selectedLobbyId}
         currentUser={userProfile}
         userCoords={userCoords}
-        onLobbyUpdated={() => fetchLobbies()}
+        currentLang={currentLang}
+        onLobbyUpdated={() => {
+          fetchLobbies();
+          fetchMyBookings();
+        }}
       />
 
       {/* Game Invite 1-Click Modal */}
@@ -2086,6 +2176,30 @@ export const App: React.FC = () => {
           onSearchChange={setSearchQuery}
           onOpenFilters={() => setIsDateModalOpen(true)}
           hasActiveFilters={hasActiveFilters}
+          currentLang={currentLang}
+        />
+      )}
+
+      {/* Нижняя панель раздела «Сыграем» (Все | Мои + Фильтр + Создать) */}
+      {!isPickingMapPoint && activeTab === 'requests' && (
+        <PlayBottomPanel
+          playScope={playScope}
+          onSelectScope={(scope) => {
+            setPlayScope(scope);
+          }}
+          onOpenFilter={() => setIsPlayFilterOpen(true)}
+          onCreateLobby={() => {
+            if (!isAuthenticated) {
+              openAuthModal();
+              return;
+            }
+            requestNotificationPermission();
+            resetCreateLobbyForm();
+            setIsCreateLobbyModalOpen(true);
+          }}
+          hasActiveFilters={Boolean(
+            playSport !== 'all' || playFilterDate || playTimeFrom || playTimeTo || playOnlyAvailable
+          )}
           currentLang={currentLang}
         />
       )}

@@ -28,6 +28,9 @@ interface MapViewProps {
   onCancelPickMapPoint?: () => void;
   tournaments?: Tournament[];
   onSelectTournament?: (tournament: Tournament) => void;
+  lobbiesOnlyMode?: boolean;
+  hideDefaultPickerOverlay?: boolean;
+  onPendingPointChange?: (pt: { lat: number; lng: number; address: string; isGeocoding: boolean } | null) => void;
 }
 
 export const MapView: React.FC<MapViewProps> = ({
@@ -50,6 +53,9 @@ export const MapView: React.FC<MapViewProps> = ({
   onCancelPickMapPoint,
   tournaments,
   onSelectTournament,
+  lobbiesOnlyMode = false,
+  hideDefaultPickerOverlay = false,
+  onPendingPointChange,
 }) => {
   const mapRef = useRef<L.Map | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -184,6 +190,23 @@ export const MapView: React.FC<MapViewProps> = ({
     }
   }, [isPickingMapPoint]);
 
+  // Notify parent when pending picked point or geocoding status updates
+  useEffect(() => {
+    if (!onPendingPointChange) return;
+    if (!isPickingMapPoint || !pendingPickedPoint) {
+      onPendingPointChange(null);
+    } else {
+      onPendingPointChange({
+        lat: pendingPickedPoint.lat,
+        lng: pendingPickedPoint.lng,
+        address:
+          pendingPickedPoint.address ||
+          `Координаты: ${pendingPickedPoint.lat.toFixed(5)}, ${pendingPickedPoint.lng.toFixed(5)}`,
+        isGeocoding,
+      });
+    }
+  }, [isPickingMapPoint, pendingPickedPoint, isGeocoding, onPendingPointChange]);
+
   // Handle map click for custom point selection (Reverse Geocoding + Visual Pin)
   useEffect(() => {
     if (!mapRef.current) return;
@@ -264,7 +287,8 @@ export const MapView: React.FC<MapViewProps> = ({
     Object.values(lobbyMarkersRef.current).forEach((marker) => marker.remove());
     lobbyMarkersRef.current = {};
 
-    venues.forEach((venue, index) => {
+    if (!lobbiesOnlyMode) {
+      venues.forEach((venue, index) => {
       const isSelected = selectedVenue?.id === venue.id;
       const pinSize = isSelected ? 42 : 36;
       const fontSize = isSelected ? 25 : 21;
@@ -402,8 +426,9 @@ export const MapView: React.FC<MapViewProps> = ({
 
       markersRef.current[venue.id] = marker;
     });
+    }
 
-    // Custom Lobbies (at ad-hoc lat/lng coordinates)
+    // Lobbies markers: in lobbiesOnlyMode render ALL active lobbies; otherwise only custom yard lobbies
     const customLobbies = (lobbies || []).filter((l) => {
       if (l.status !== 'OPEN' && l.status !== 'FULL') return false;
 
@@ -419,6 +444,8 @@ export const MapView: React.FC<MapViewProps> = ({
 
       if (isNaN(lat) || isNaN(lng) || lat === 0 || lng === 0) return false;
 
+      if (lobbiesOnlyMode) return true;
+
       // Custom yard lobby without stationary groundId or with explicit custom coordinates
       return !l.groundId || (l.customLat != null && l.customLng != null);
     });
@@ -431,7 +458,33 @@ export const MapView: React.FC<MapViewProps> = ({
       const sportEmoji = getSportIcon(lobby.sportType);
       const spots = lobby.spotsLeft ?? Math.max(0, lobby.targetPlayers - (lobby.participants?.filter(p => p.status === 'APPROVED').length || 0));
 
-      const customLobbyPinHtml = `
+      const customLobbyPinHtml = lobbiesOnlyMode
+        ? `
+        <div class="custom-map-pin-hitbox" style="
+          width: 44px;
+          height: 44px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+        ">
+          <div style="
+            width: 24px;
+            height: 24px;
+            background: #00A859;
+            border-radius: 50%;
+            border: 2px solid #FFFFFF;
+            box-shadow: 0 2px 8px rgba(0, 168, 89, 0.35), 0 1px 3px rgba(0, 0, 0, 0.2);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #FFFFFF;
+            font-size: 12px;
+            line-height: 1;
+          ">${sportEmoji}</div>
+        </div>
+      `
+        : `
         <div class="custom-map-pin-hitbox" style="
           width: 54px;
           height: 54px;
@@ -493,7 +546,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
       lobbyMarkersRef.current[lobby.id] = marker;
     });
-  }, [venues, selectedVenue, onSelectVenue, tournamentVenueIds, lobbies, onSelectLobby, selectedSport, isPickingMapPoint]);
+  }, [venues, selectedVenue, onSelectVenue, tournamentVenueIds, lobbies, onSelectLobby, selectedSport, isPickingMapPoint, lobbiesOnlyMode]);
 
   // Render Tournament pins on map (gold/amber badge with trophy 🏆 and sport emoji)
   useEffect(() => {
@@ -690,7 +743,7 @@ export const MapView: React.FC<MapViewProps> = ({
       />
 
       {/* Picking Point Mode Banner */}
-      {isPickingMapPoint && (
+      {!hideDefaultPickerOverlay && isPickingMapPoint && (
         <div className="absolute top-4 left-0 right-0 mx-auto w-[calc(100%-2rem)] max-w-[420px] z-40 flex items-center justify-between bg-slate-900/95 text-white px-4 py-3 rounded-2xl shadow-2xl animate-fade-in border border-slate-700 backdrop-blur-xs">
           <div className="flex items-center gap-2.5 text-xs font-semibold">
             <MapPin className="w-4 h-4 text-[#00B050] animate-bounce shrink-0" />
@@ -717,7 +770,7 @@ export const MapView: React.FC<MapViewProps> = ({
       )}
 
       {/* Bottom Point Confirmation Card */}
-      {isPickingMapPoint && pendingPickedPoint && (
+      {!hideDefaultPickerOverlay && isPickingMapPoint && pendingPickedPoint && (
         <div className="absolute bottom-24 sm:bottom-28 left-0 right-0 mx-auto w-[calc(100%-2rem)] max-w-[420px] z-[10000] bg-slate-900 text-white rounded-2xl p-4 shadow-2xl border border-slate-700/80 backdrop-blur-md animate-fade-in pointer-events-auto flex flex-col">
           {/* Header & Reset Button */}
           <div className="flex items-center justify-between mb-2">

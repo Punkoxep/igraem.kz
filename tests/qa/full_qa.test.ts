@@ -530,51 +530,69 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
   // БЛОК Б. Новые модули (Сборы / Matchmaking)
   // =========================================================================
   describe('БЛОК Б. Новые модули (Сборы / Matchmaking)', () => {
-    // TODO(figma-play): re-enable once Figma «Сыграем» section adds a UI trigger for CreateLobbyModal
-    it.skip('B5: Форма «Собрать игру»: выбор дворовой точки на карте сохраняет введенное название', async () => {
+    it('B5: Форма «Собрать игру»: выбор дворовой точки на карте сохраняет введенное название', async () => {
       const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
       try {
         await context.addInitScript((tok) => {
           localStorage.setItem('token', tok);
         }, captainToken);
 
-        await page.goto('http://localhost:3000/', { waitUntil: 'networkidle' });
+        await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
 
-        // Открываем модальное окно «Собрать игру»
-        const openBtn = page.locator('button:has-text("Собрать игру"), span:has-text("Собрать игру")').first();
+        // Переходим во вкладку «Сыграем» и открываем модальное окно создания предложения
+        const playNavBtn = page.locator('nav button:has-text("Сыграем")').first();
+        await playNavBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await playNavBtn.click();
+
+        const openBtn = page.locator('[data-testid="play-create-btn"]').first();
         await openBtn.waitFor({ state: 'visible', timeout: 8000 });
         await openBtn.click();
 
         // Вводим название сбора
         const testTitle = 'Ревизор: Дворовая игра 5х5';
-        const titleInput = page.locator('input[placeholder*="Дворовая заруба"]').first();
+        const titleInput = page.locator('[data-testid="lobby-title-input"]').first();
         await titleInput.waitFor({ state: 'visible', timeout: 5000 });
         await titleInput.fill(testTitle);
 
-        // Переключаем на «Своя локация / двор»
-        const customLocBtn = page.locator('button:has-text("Своя локация / двор")').first();
-        await customLocBtn.click();
+        // Нажимаем «Указать место»
+        const pickPlaceBtn = page.locator('[data-testid="lobby-pick-place-btn"]').first();
+        await pickPlaceBtn.waitFor({ state: 'visible', timeout: 5000 });
+        await pickPlaceBtn.click();
 
-        // Проверяем, что название сбора не сбросилось
-        expect(await titleInput.inputValue()).toBe(testTitle);
+        // Окно скрыто пока выбирается точка, но состояние в DOM сохранено
+        const isLobbyModalHidden = await page.locator('div.fixed.inset-0.z-50').evaluate((el) => {
+          return el.classList.contains('hidden') || el.classList.contains('pointer-events-none');
+        });
+        expect(isLobbyModalHidden).toBe(true);
 
-        // Нажимаем «На карте»
-        const onMapBtn = page.locator('button:has-text("На карте")').first();
-        if (await onMapBtn.isVisible()) {
-          await onMapBtn.click();
-
-          // Окно скрыто пока выбирается точка, но состояние в DOM сохранено
-          const isLobbyModalHidden = await page.locator('div.fixed.inset-0.z-50').evaluate((el) => {
-            return el.classList.contains('hidden') || el.classList.contains('pointer-events-none');
-          });
-          expect(isLobbyModalHidden).toBe(true);
-
-          // Кликаем по центру карты для выбора точки
-          const mapEl = page.locator('#map, .leaflet-container').first();
-          if (await mapEl.isVisible()) {
-            await mapEl.click({ position: { x: 300, y: 300 } });
+        // Ожидаем экран «Указать место» и выбираем точку на карте
+        const placeOverlay = page.locator('[data-testid="place-picker-overlay"]').first();
+        await placeOverlay.waitFor({ state: 'visible', timeout: 5000 });
+        const mapEl = placeOverlay.locator('.leaflet-container').first();
+        await mapEl.waitFor({ state: 'visible', timeout: 8000 });
+        await mapEl.click();
+        await page.waitForTimeout(250);
+        await page.evaluate(() => {
+          const map = (window as any).__leaflet_map__;
+          if (map) {
+            const latlng = map.getCenter();
+            map.fire('click', {
+              latlng,
+              layerPoint: map.latLngToLayerPoint(latlng),
+              containerPoint: map.latLngToContainerPoint(latlng),
+            });
           }
-        }
+        });
+
+        const confirmBtn = page.locator('[data-testid="pick-place-confirm-btn"]').first();
+        await confirmBtn.waitFor({ state: 'visible', timeout: 5000 });
+        expect(await confirmBtn.isEnabled()).toBe(true);
+        await confirmBtn.click();
+
+        // Возвращаемся в форму: введённое название сохранилось, кнопка сменилась на «Изменить место»
+        await titleInput.waitFor({ state: 'visible', timeout: 5000 });
+        expect(await titleInput.inputValue()).toBe(testTitle);
+        expect(await pickPlaceBtn.textContent()).toContain('Изменить место');
       } finally {
         await b.close();
       }
@@ -1020,8 +1038,7 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       }
     });
 
-    // TODO(figma-play): re-enable once Figma «Сыграем» section adds a UI trigger for CreateLobbyModal
-    it.skip('B13: Сброс формы создания сбора: после закрытия окна крестиком или создания сбора форма открывается с чистым шаблоном (Стационарный корт, без старого адреса)', async () => {
+    it('B13: Сброс формы создания сбора: после закрытия окна крестиком форма открывается с чистым шаблоном (без старого названия и адреса)', async () => {
       const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
       try {
         await context.addInitScript((tok) => {
@@ -1030,21 +1047,37 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
 
         await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
 
-        // 1. Открываем модальное окно «Собрать игру»
-        const openBtn = page.locator('button:has-text("Собрать игру"), span:has-text("Собрать игру")').first();
+        // 1. Переходим во вкладку «Сыграем» и открываем модальное окно создания
+        const playNavBtn = page.locator('nav button:has-text("Сыграем")').first();
+        await playNavBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await playNavBtn.click();
+
+        const openBtn = page.locator('[data-testid="play-create-btn"]').first();
         await openBtn.waitFor({ state: 'visible', timeout: 10000 });
         await openBtn.click();
 
-        // Заполняем форму и переключаем в «Своя локация / двор»
-        const titleInput = page.locator('input[placeholder*="Дворовая заруба"]').first();
+        // Заполняем название и указываем адрес вручную
+        const titleInput = page.locator('[data-testid="lobby-title-input"]').first();
         await titleInput.waitFor({ state: 'visible', timeout: 5000 });
         await titleInput.fill('Временный сбор перед отменой');
 
-        const customLocBtn = page.locator('button:has-text("Своя локация / двор")').first();
-        await customLocBtn.click();
+        const pickPlaceBtn = page.locator('[data-testid="lobby-pick-place-btn"]').first();
+        await pickPlaceBtn.click();
 
-        const addressInput = page.locator('input[placeholder*="Ориентир"]').first();
+        const manualBtn = page.locator('[data-testid="pick-place-manual-btn"]').first();
+        await manualBtn.waitFor({ state: 'visible', timeout: 5000 });
+        await manualBtn.click();
+
+        const addressInput = page.locator('[data-testid="pick-place-address-input"]').first();
+        await addressInput.waitFor({ state: 'visible', timeout: 5000 });
         await addressInput.fill('Проспект Республики, 5/2 (Школа)');
+
+        const confirmBtn = page.locator('[data-testid="pick-place-confirm-btn"]').first();
+        await confirmBtn.click();
+
+        const selectedPlace = page.locator('[data-testid="lobby-selected-place"]').first();
+        await selectedPlace.waitFor({ state: 'visible', timeout: 5000 });
+        expect(await selectedPlace.textContent()).toContain('Проспект Республики, 5/2 (Школа)');
 
         // Закрываем окно крестиком ✕
         const closeBtn = page.locator('button[aria-label="Закрыть"], button[title="Закрыть"]').first();
@@ -1056,23 +1089,13 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await openBtn.click();
         await page.waitForTimeout(400);
 
-        // Режим должен быть «Стационарный корт»
-        const venueModeBtn = page.locator('button:has-text("Стационарный корт")').first();
-        const venueClasses = await venueModeBtn.getAttribute('class');
-        expect(venueClasses).toContain('bg-[#E8F8F0]'); // выбран
-
         // Название должно быть пустым
-        const newTitleInput = page.locator('input[placeholder*="Дворовая заруба"]').first();
+        const newTitleInput = page.locator('[data-testid="lobby-title-input"]').first();
         expect(await newTitleInput.inputValue()).toBe('');
 
-        // Если переключиться на «Своя локация», ориентир тоже должен быть пустым
-        await customLocBtn.click();
-        const newAddressInput = page.locator('input[placeholder*="Ориентир"]').first();
-        expect(await newAddressInput.inputValue()).toBe('');
-
-        // Плашка выбранной точки не должна отображаться
-        const pickedBadge = page.locator('text=Выбрана точка:');
-        expect(await pickedBadge.isVisible()).toBe(false);
+        // Выбранный ранее адрес не должен отображаться, кнопка сброшена на «Указать место»
+        expect(await page.locator('[data-testid="lobby-selected-place"]').isVisible()).toBe(false);
+        expect(await page.locator('[data-testid="lobby-pick-place-btn"]').first().textContent()).toContain('Указать место');
 
         // Закрываем окно
         await closeBtn.click();

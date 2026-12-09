@@ -1834,24 +1834,16 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         if (await closeBtn.isVisible()) await closeBtn.click();
         await page.waitForTimeout(500);
 
-        // 3. Переходим во вкладку «Профиль»
-        const profileTabBtn = page.locator('button:has-text("Профиль")').first();
+        // 3. Переходим во вкладку «Профиль» и проверяем новый экран Figma (без старого блока «🛡️ Мои команды»)
+        const profileTabBtn = page.locator('nav button:has-text("Профиль")').first();
         await profileTabBtn.waitFor({ state: 'visible', timeout: 8000 });
         await profileTabBtn.click();
-        await page.waitForTimeout(800);
+        await page.waitForTimeout(500);
 
-        // Проверяем наличие блока «🛡️ Мои команды» со списком команд и кнопкой Открыть состав
-        const profileTeamBlock = page.locator('text=🛡️ Мои команды').first();
-        await profileTeamBlock.waitFor({ state: 'visible', timeout: 8000 });
-        expect(await profileTeamBlock.isVisible()).toBe(true);
-
-        const profileTeamCard = page.locator(`text=${createdTeamA.name}`).first();
-        await profileTeamCard.waitFor({ state: 'visible', timeout: 8000 });
-        await profileTeamCard.click();
-        await page.waitForTimeout(800);
-
-        // Должна сразу открыться страница этой команды!
-        expect(await backBtn.isVisible()).toBe(true);
+        await page.locator('button:has-text("Выйти из профиля")').first().waitFor({ state: 'visible', timeout: 8000 });
+        expect(await page.locator('text=Напоминания о бронях за 30 мин').first().isVisible()).toBe(true);
+        expect(await page.locator('[data-testid="profile-language-trigger"]').first().isVisible()).toBe(true);
+        expect(await page.locator('text=🛡️ Мои команды').isVisible()).toBe(false);
       } finally {
         await b.close();
       }

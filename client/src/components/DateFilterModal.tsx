@@ -11,9 +11,12 @@ import {
   ChevronRight,
   Search,
   Check,
+  MapPin,
 } from 'lucide-react';
-import { SportType } from '../types';
+import { SportType, Venue } from '../types';
 import { Language, translations } from '../i18n/translations';
+import { getSportIcon } from '../config/sports';
+import { searchGroundsWithFallback } from '../utils/searchGrounds';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -108,11 +111,22 @@ interface DateFilterModalProps {
   selectedDate: string;
   selectedDateStr?: string;
   selectedTimeSlots: string[];
-  onApply: (date: string, timeSlots: string[], fullDateStr?: string) => void;
+  onApply: (
+    date: string,
+    timeSlots: string[],
+    fullDateStr?: string,
+    appliedMeta?: {
+      sport: SportType;
+      searchQuery: string;
+      pickedVenue: Venue | null;
+      isReset?: boolean;
+    }
+  ) => void;
   selectedSport?: SportType;
   onSelectSport?: (sport: SportType) => void;
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
+  venues?: Venue[];
   currentLang?: Language;
 }
 
@@ -127,6 +141,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
   onSelectSport,
   searchQuery = '',
   onSearchChange,
+  venues = [],
   currentLang = 'ru',
 }) => {
   const t = translations[currentLang];
@@ -144,6 +159,8 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
   const [timeTo, setTimeTo] = useState<string>('');
   const [tempSport, setTempSport] = useState<SportType>(selectedSport);
   const [tempSearch, setTempSearch] = useState<string>(searchQuery);
+  const [pickedVenue, setPickedVenue] = useState<Venue | null>(null);
+  const [isSuggestionsOpen, setIsSuggestionsOpen] = useState<boolean>(false);
   const [isCalendarExpanded, setIsCalendarExpanded] = useState(false);
 
   const [calendarMonth, setCalendarMonth] = useState<{ year: number; month: number }>(() => {
@@ -152,6 +169,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
   });
 
   const touchStartY = useRef<number | null>(null);
+  const suggestionsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -187,8 +205,28 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
 
     setTempSport(selectedSport);
     setTempSearch(searchQuery);
+    setPickedVenue(null);
+    setIsSuggestionsOpen(false);
     setIsCalendarExpanded(false);
   }, [isOpen, selectedDate, selectedDateStr, selectedTimeSlots, selectedSport, searchQuery, upcomingDays]);
+
+  const searchResult = useMemo(() => {
+    const sportFiltered = tempSport === 'all' ? venues : venues.filter((v) => v.sport === tempSport);
+    return searchGroundsWithFallback({
+      query: tempSearch,
+      filteredVenues: sportFiltered,
+      cityVenues: venues,
+      activeSport: tempSport,
+    });
+  }, [tempSearch, tempSport, venues]);
+
+  const showSuggestions = isOpen && isSuggestionsOpen && tempSearch.trim().length > 0;
+
+  useEffect(() => {
+    if (showSuggestions && suggestionsRef.current) {
+      suggestionsRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [showSuggestions]);
 
   const calendarDays = useMemo(() => {
     const { year, month } = calendarMonth;
@@ -229,9 +267,15 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
   const handleSave = () => {
     const activeDay = upcomingDays.find((d) => d.fullDateStr === tempFullDate) || upcomingDays[0];
     const computedSlots = buildSlotsFromRange(timeFrom, timeTo);
+    const trimmedSearch = tempSearch.trim();
     if (onSelectSport) onSelectSport(tempSport);
-    if (onSearchChange) onSearchChange(tempSearch.trim());
-    onApply(activeDay.displayLabel, computedSlots, activeDay.fullDateStr);
+    if (onSearchChange) onSearchChange(trimmedSearch);
+    onApply(activeDay.displayLabel, computedSlots, activeDay.fullDateStr, {
+      sport: tempSport,
+      searchQuery: trimmedSearch,
+      pickedVenue,
+      isReset: false,
+    });
     onClose();
   };
 
@@ -244,9 +288,16 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
     setTimeTo('');
     setTempSport('all');
     setTempSearch('');
+    setPickedVenue(null);
+    setIsSuggestionsOpen(false);
     if (onSelectSport) onSelectSport('all');
     if (onSearchChange) onSearchChange('');
-    onApply('Сегодня', [], todayFullDate);
+    onApply('Сегодня', [], todayFullDate, {
+      sport: 'all',
+      searchQuery: '',
+      pickedVenue: null,
+      isReset: true,
+    });
     onClose();
   };
 
@@ -525,21 +576,35 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
           {onSearchChange && (
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-foreground block">
-                Поиск по школам
+                {t.searchBySchoolsLabel}
               </label>
               <div className="relative">
                 <Search className="w-4 h-4 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <Input
                   type="text"
+                  data-testid="filter-school-search-input"
                   value={tempSearch}
-                  onChange={(e) => setTempSearch(e.target.value)}
-                  placeholder="Введите номер школы"
+                  onFocus={() => {
+                    if (tempSearch.trim().length > 0) setIsSuggestionsOpen(true);
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTempSearch(val);
+                    setPickedVenue(null);
+                    setIsSuggestionsOpen(val.trim().length > 0);
+                  }}
+                  placeholder={t.searchSchoolsPlaceholder}
                   className="h-9 pl-8 pr-8 rounded-[10px] border-border bg-background text-sm"
                 />
                 {tempSearch && (
                   <button
                     type="button"
-                    onClick={() => setTempSearch('')}
+                    data-testid="filter-school-search-clear"
+                    onClick={() => {
+                      setTempSearch('');
+                      setPickedVenue(null);
+                      setIsSuggestionsOpen(false);
+                    }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                     aria-label="Очистить"
                   >
@@ -547,6 +612,93 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
                   </button>
                 )}
               </div>
+
+              {showSuggestions && (
+                <div
+                  ref={suggestionsRef}
+                  data-testid="filter-school-suggestions"
+                  role="listbox"
+                  aria-label={t.searchResultsLabel}
+                  className="mt-1.5 w-full bg-white border border-border rounded-xl shadow-md max-h-[180px] overflow-y-auto divide-y divide-border animate-fade-in"
+                >
+                  {searchResult.isFallbackAllSports && (
+                    <div className="px-3 py-2 bg-mint-surface flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-brand-dark truncate">
+                        {t.searchHiddenBySportHint}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-testid="filter-school-reset-sport-btn"
+                        onClick={() => setTempSport('all')}
+                        className="h-7 px-2.5 rounded-[10px] text-xs border-primary/30 bg-white text-brand-dark hover:bg-secondary/60 shrink-0 shadow-none"
+                      >
+                        {t.searchResetSportFilter}
+                      </Button>
+                    </div>
+                  )}
+
+                  {searchResult.matches.length > 0 ? (
+                    searchResult.matches.map((venue) => {
+                      const rawSports: string[] = Array.isArray((venue as any).sports) && (venue as any).sports.length > 0
+                        ? (venue as any).sports
+                        : [venue.sport];
+                      return (
+                        <button
+                          key={venue.id}
+                          type="button"
+                          role="option"
+                          data-testid="filter-school-suggestion-item"
+                          data-venue-id={venue.id}
+                          onClick={() => {
+                            if (searchResult.isFallbackAllSports) {
+                              setTempSport('all');
+                            }
+                            setTempSearch(venue.title);
+                            setPickedVenue(venue);
+                            setIsSuggestionsOpen(false);
+                          }}
+                          className="w-full px-3 py-2 text-left hover:bg-secondary/70 transition-colors flex items-center justify-between gap-2.5 cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-semibold text-foreground truncate">
+                              {venue.title}
+                            </div>
+                            <div className="text-xs text-muted-foreground truncate mt-0.5 flex items-center gap-1">
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{venue.address}</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {rawSports.map((sp) => (
+                              <span
+                                key={sp}
+                                aria-hidden="true"
+                                className="inline-flex items-center justify-center w-6 h-6 rounded-[8px] bg-secondary text-[14px] leading-none shrink-0"
+                              >
+                                {getSportIcon(sp)}
+                              </span>
+                            ))}
+                          </div>
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <div
+                      data-testid="filter-school-suggestions-empty"
+                      className="px-3 py-4 text-center space-y-1"
+                    >
+                      <div className="text-sm font-medium text-foreground">
+                        {t.searchGroundsEmpty}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {t.searchGroundsEmptyHint}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -555,10 +707,11 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
         <div className="bg-secondary border-t border-border p-4 shrink-0">
           <Button
             type="button"
+            data-testid="filter-apply-btn"
             onClick={handleSave}
             className="w-full h-10 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium shadow-none"
           >
-            Показать
+            {t.showResults}
           </Button>
         </div>
       </div>

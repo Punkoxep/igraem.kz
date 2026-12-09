@@ -1072,77 +1072,76 @@ export const App: React.FC = () => {
     return venues.filter((venue) => venue.city === currentCity);
   }, [venues, currentCity]);
 
-  // Filtered Venues List for Map & List views
-  const filteredVenues = useMemo(() => {
-    const hasSearchQuery = searchQuery.trim().length > 0;
-    return cityVenues.filter((venue) => {
-      if (selectedSport !== 'all' && venue.sport !== selectedSport) return false;
-      if (hasSearchQuery && !matchesGroundQuery(venue, searchQuery)) {
-        return false;
-      }
-      
-      if (selectedTimeSlots.length > 0) {
-        const toMinutes = (timeStr: string) => {
-          const [h, m] = (timeStr || '00:00').split(':').map(Number);
-          return (h || 0) * 60 + (m || 0);
-        };
+  const applyGroundsFilter = useCallback(
+    (list: Venue[], sport: SportType, query: string, dateStr: string, slots: string[]): Venue[] => {
+      const hasQuery = query.trim().length > 0;
+      const toMinutes = (timeStr: string) => {
+        const [h, m] = (timeStr || '00:00').split(':').map(Number);
+        return (h || 0) * 60 + (m || 0);
+      };
 
-        // School hours parameters
-        const isSchoolCourt = venue.isSchoolCourt !== false;
-        const schoolStartMin = toMinutes(venue.schoolHoursStart || '08:00');
-        const schoolEndMin = toMinutes(venue.schoolHoursEnd || '17:00');
-        const sDays = (venue.schoolDays || '5-day').toUpperCase();
-
-        const [dY, dM, dD] = selectedDateStr.split('-').map(Number);
-        const dayOfWeek = new Date(dY, dM - 1, dD).getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
-
-        let isSchoolDay = false;
-        if (isSchoolCourt) {
-          if (sDays === 'NONE' || sDays === 'VACATION' || sDays === 'КАНИКУЛЫ') {
-            isSchoolDay = false;
-          } else if (sDays === '7-DAY' || sDays === 'ALL' || sDays === 'EVERYDAY') {
-            isSchoolDay = true;
-          } else if (sDays === '6-DAY' || sDays === 'MON_SAT' || sDays === '6-ДНЕВКА') {
-            isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6;
-          } else {
-            // Default 5-day: Mon - Fri
-            isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
-          }
+      return list.filter((venue) => {
+        if (sport !== 'all' && venue.sport !== sport) return false;
+        if (hasQuery && !matchesGroundQuery(venue, query)) {
+          return false;
         }
 
-        const occupied = venue.occupiedSlots || [];
+        if (slots.length > 0) {
+          const isSchoolCourt = venue.isSchoolCourt !== false;
+          const schoolStartMin = toMinutes(venue.schoolHoursStart || '08:00');
+          const schoolEndMin = toMinutes(venue.schoolHoursEnd || '17:00');
+          const sDays = (venue.schoolDays || '5-day').toUpperCase();
 
-        // Partial match condition (OR / Intersect):
-        // Venue is visible on map if AT LEAST ONE selected slot is free:
-        // 1. Slot does not intersect school schedule
-        // 2. Slot does not intersect any confirmed booking on selectedDateStr
-        const hasAnyFreeSlot = selectedTimeSlots.some((slotStr) => {
-          const parts = slotStr.split(/[-–—]/).map((p) => p.trim());
-          const sMin = toMinutes(parts[0]);
-          const eMin = toMinutes(parts[1]);
+          const [dY, dM, dD] = dateStr.split('-').map(Number);
+          const dayOfWeek = new Date(dY, dM - 1, dD).getDay();
 
-          // School hours check
-          if (isSchoolCourt && isSchoolDay && (sMin < schoolEndMin && eMin > schoolStartMin)) {
-            return false;
+          let isSchoolDay = false;
+          if (isSchoolCourt) {
+            if (sDays === 'NONE' || sDays === 'VACATION' || sDays === 'КАНИКУЛЫ') {
+              isSchoolDay = false;
+            } else if (sDays === '7-DAY' || sDays === 'ALL' || sDays === 'EVERYDAY') {
+              isSchoolDay = true;
+            } else if (sDays === '6-DAY' || sDays === 'MON_SAT' || sDays === '6-ДНЕВКА') {
+              isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6;
+            } else {
+              isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
+            }
           }
 
-          // Confirmed booking check
-          const hasBookingConflict = occupied.some((b: any) => {
-            if (b.booking_date && b.booking_date !== selectedDateStr) return false;
-            const bStart = toMinutes(b.start_time);
-            const bEnd = toMinutes(b.end_time);
-            return sMin < bEnd && eMin > bStart;
+          const occupied = venue.occupiedSlots || [];
+
+          const hasAnyFreeSlot = slots.some((slotStr) => {
+            const parts = slotStr.split(/[-–—]/).map((p) => p.trim());
+            const sMin = toMinutes(parts[0]);
+            const eMin = toMinutes(parts[1]);
+
+            if (isSchoolCourt && isSchoolDay && sMin < schoolEndMin && eMin > schoolStartMin) {
+              return false;
+            }
+
+            const hasBookingConflict = occupied.some((b: any) => {
+              if (b.booking_date && b.booking_date !== dateStr) return false;
+              const bStart = toMinutes(b.start_time);
+              const bEnd = toMinutes(b.end_time);
+              return sMin < bEnd && eMin > bStart;
+            });
+
+            return !hasBookingConflict;
           });
 
-          return !hasBookingConflict;
-        });
+          if (!hasAnyFreeSlot) return false;
+        }
 
-        if (!hasAnyFreeSlot) return false;
-      }
+        return true;
+      });
+    },
+    []
+  );
 
-      return true;
-    });
-  }, [cityVenues, selectedSport, selectedDateStr, selectedTimeSlots, searchQuery]);
+  // Filtered Venues List for Map & List views
+  const filteredVenues = useMemo(() => {
+    return applyGroundsFilter(cityVenues, selectedSport, searchQuery, selectedDateStr, selectedTimeSlots);
+  }, [applyGroundsFilter, cityVenues, selectedSport, searchQuery, selectedDateStr, selectedTimeSlots]);
 
   const hasActiveFilters = useMemo(() => {
     return (
@@ -1835,12 +1834,32 @@ export const App: React.FC = () => {
         onSelectSport={setSelectedSport}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        venues={cityVenues}
         currentLang={currentLang}
-        onApply={(dateLabel, timeSlots, fullDateStr) => {
+        onApply={(dateLabel, timeSlots, fullDateStr, appliedMeta) => {
           setSelectedDate(dateLabel);
           setSelectedTimeSlots(timeSlots);
+          const nextDate = fullDateStr || selectedDateStr;
           if (fullDateStr) {
             setSelectedDateStr(fullDateStr);
+          }
+          if (appliedMeta?.isReset) return;
+
+          const nextSport = appliedMeta?.sport ?? selectedSport;
+          const nextQuery = (appliedMeta?.searchQuery ?? searchQuery).trim();
+          const resulting = applyGroundsFilter(cityVenues, nextSport, nextQuery, nextDate, timeSlots);
+          const picked = appliedMeta?.pickedVenue || null;
+          let flyTarget: Venue | null = null;
+          if (picked) {
+            flyTarget = resulting.find((v) => v.id === picked.id) ?? picked;
+          } else if (resulting.length === 1) {
+            flyTarget = resulting[0];
+          } else if (nextQuery.length > 0 && resulting.length > 1) {
+            flyTarget = resulting[0];
+          }
+
+          if (flyTarget && !isNaN(Number(flyTarget.lat)) && !isNaN(Number(flyTarget.lng))) {
+            setMapTargetCenter({ lat: flyTarget.lat, lng: flyTarget.lng, zoom: 17, ts: Date.now() });
           }
         }}
       />

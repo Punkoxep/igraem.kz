@@ -12,6 +12,15 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --color-auth-bg: var(--auth-bg);
+  --color-brand-dark: var(--brand-dark);
+  --color-mint-surface: var(--mint-surface);
+  --color-emerald-tint: var(--emerald-tint);
+  --color-warning-surface: var(--warning-surface);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-caution-surface: var(--caution-surface);
+  --color-caution-foreground: var(--caution-foreground);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-nav-inactive: var(--nav-inactive);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -56,6 +65,15 @@
 
   --radius: 0.625rem;
   --auth-bg: #018B4A;
+  --brand-dark: #018B4A;
+  --mint-surface: #E5FFF3;
+  --emerald-tint: #F4FBF6;
+  --warning-surface: #FFEFD6;
+  --warning-foreground: #CC4E00;
+  --caution-surface: #FEFBE9;
+  --caution-foreground: #AB6400;
+  --destructive-soft: rgba(231, 0, 11, 0.1);
+  --nav-inactive: #646464;
   --background: #FFFFFF;
   --foreground: #0A0A0A;
   --card: #FFFFFF;

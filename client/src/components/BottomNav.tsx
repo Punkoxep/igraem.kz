@@ -1,14 +1,20 @@
+/**
+ * @file BottomNav.tsx
+ * @description Bottom navigation bar strictly matching Figma bottom_bar (#4003:21359) with 4 tabs: Площадки, Сыграем, Турниры, Профиль.
+ */
 import React from 'react';
-import { Map, FileText, MessageSquare, Heart, User } from 'lucide-react';
+import { MapPin, Swords, Trophy, User } from 'lucide-react';
 import { ActiveTab } from '../types';
 import { Language, translations } from '../i18n/translations';
 
 interface BottomNavProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
-  bookingsCount: number;
+  onOpenTournaments?: () => void;
+  isTournamentsOpen?: boolean;
+  bookingsCount?: number;
   requestsCount?: number;
-  favoritesCount: number;
+  favoritesCount?: number;
   currentLang: Language;
   isPickingMapPoint?: boolean;
 }
@@ -16,9 +22,8 @@ interface BottomNavProps {
 export const BottomNav: React.FC<BottomNavProps> = ({
   activeTab,
   onTabChange,
-  bookingsCount,
-  requestsCount = 0,
-  favoritesCount,
+  onOpenTournaments,
+  isTournamentsOpen = false,
   currentLang,
   isPickingMapPoint,
 }) => {
@@ -26,50 +31,68 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
   const t = translations[currentLang];
 
-  const tabs = [
-    { id: 'map' as ActiveTab, label: t.navMap, icon: Map, animationClass: 'animate-spring-pop' },
-    { id: 'bookings' as ActiveTab, label: t.navBookings, icon: FileText, badge: bookingsCount, animationClass: 'animate-spring-pop' },
-    { id: 'requests' as ActiveTab, label: t.navRequests, icon: MessageSquare, badge: requestsCount, animationClass: 'animate-spring-pop' },
-    { id: 'favorites' as ActiveTab, label: t.navFavorites, icon: Heart, animationClass: 'animate-heartbeat' },
-    { id: 'profile' as ActiveTab, label: t.navProfile, icon: User, animationClass: 'animate-spring-pop' },
+  const items = [
+    {
+      id: 'grounds',
+      label: t.groundsToggle,
+      icon: MapPin,
+      isActive: (activeTab === 'map' || activeTab === 'bookings') && !isTournamentsOpen,
+      onClick: () => onTabChange('map'),
+    },
+    {
+      id: 'play',
+      label: currentLang === 'kk' ? 'Ойнайық' : currentLang === 'en' ? 'Play' : 'Сыграем',
+      icon: Swords,
+      isActive: activeTab === 'requests' && !isTournamentsOpen,
+      onClick: () => onTabChange('requests'),
+    },
+    {
+      id: 'tournaments',
+      label: t.tournamentsShort,
+      icon: Trophy,
+      isActive: isTournamentsOpen,
+      onClick: () => {
+        if (onOpenTournaments) {
+          onOpenTournaments();
+        }
+      },
+    },
+    {
+      id: 'profile',
+      label: t.navProfile,
+      icon: User,
+      isActive: activeTab === 'profile' && !isTournamentsOpen,
+      onClick: () => onTabChange('profile'),
+    },
   ];
 
   return (
-    <nav className="shrink-0 w-full relative z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-1 py-2 grid grid-cols-5 shadow-lg">
-      {tabs.map((tab) => {
-        const Icon = tab.icon;
-        const isActive = activeTab === tab.id;
-
+    <nav className="shrink-0 w-full relative z-30 bg-background border-t border-border p-1.5 grid grid-cols-4 gap-0">
+      {items.map((item) => {
+        const Icon = item.icon;
         return (
           <button
-            key={tab.id}
+            key={item.id}
             type="button"
-            onClick={() => onTabChange(tab.id)}
-            className={`relative flex flex-col items-center justify-center gap-0.5 w-full py-1.5 rounded-2xl transition-colors duration-200 active:scale-95 ${
-              isActive
-                ? 'bg-[#E8F8F0]/90 text-[#00B050] font-bold shadow-xs border border-[#00B050]/20'
-                : 'text-slate-400 hover:text-[#00B050] font-medium'
+            onClick={item.onClick}
+            className={`flex flex-col items-center justify-center gap-0.5 w-full py-1.5 px-1 rounded-[10px] transition-colors duration-150 cursor-pointer ${
+              item.isActive
+                ? 'bg-mint-surface text-brand-dark'
+                : 'text-nav-inactive hover:text-foreground'
             }`}
+            aria-current={item.isActive ? 'page' : undefined}
           >
-            {/* Animated Icon Container */}
-            <div className="relative flex items-center justify-center">
-              <div key={isActive ? `${tab.id}-active` : `${tab.id}-inactive`} className={isActive ? tab.animationClass : ''}>
-                <Icon className={`w-5 h-5 transition-colors duration-200 ${isActive ? 'text-[#00B050] stroke-[2.5px] scale-110' : 'text-slate-400 stroke-[1.8px]'}`} />
-              </div>
-
-              {/* Badge for count (static, no blinking animation) */}
-              {!!tab.badge && tab.badge > 0 && (
-                <span className="absolute -top-1 -right-2.5 w-4 h-4 rounded-full bg-[#00B050] text-white text-[9px] font-black flex items-center justify-center shadow-xs">
-                  {tab.badge}
-                </span>
-              )}
-            </div>
-
-            {/* Label */}
-            <span className={`text-[10px] tracking-tight text-center truncate w-full px-0.5 transition-colors duration-200 ${
-              isActive ? 'font-black text-[#00B050] scale-105' : 'font-semibold text-slate-400'
-            }`}>
-              {tab.label}
+            <Icon
+              className={`w-6 h-6 shrink-0 transition-colors ${
+                item.isActive ? 'text-brand-dark stroke-[2px]' : 'text-nav-inactive stroke-[1.8px]'
+              }`}
+            />
+            <span
+              className={`text-xs leading-4 font-medium tracking-tight text-center truncate w-full ${
+                item.isActive ? 'text-brand-dark' : 'text-nav-inactive'
+              }`}
+            >
+              {item.label}
             </span>
           </button>
         );

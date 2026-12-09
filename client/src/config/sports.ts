@@ -14,6 +14,8 @@ export const SPORT_CONFIG: Record<string, SportConfigItem> = {
   FOOTBALL: { id: 'football', label: 'Футбол', icon: '⚽', emoji: '⚽' },
   BASKETBALL: { id: 'basketball', label: 'Баскетбол', icon: '🏀', emoji: '🏀' },
   VOLLEYBALL: { id: 'volleyball', label: 'Волейбол', icon: '🏐', emoji: '🏐' },
+  HOCKEY: { id: 'hockey', label: 'Хоккей', icon: '🏒', emoji: '🏒' },
+  TABLE_TENNIS: { id: 'table_tennis', label: 'Настольный теннис', icon: '🏓', emoji: '🏓' },
   TENNIS: { id: 'tennis', label: 'Теннис', icon: '🎾', emoji: '🎾' },
   OTHER: { id: 'other', label: 'Другое', icon: '🏆', emoji: '🏆' },
 };
@@ -52,6 +54,8 @@ export function getSportIcon(sport?: string | null): string {
   if (key === 'FOOTBALL') return '⚽';
   if (key === 'BASKETBALL') return '🏀';
   if (key === 'VOLLEYBALL') return '🏐';
+  if (key === 'HOCKEY') return '🏒';
+  if (key === 'TABLE_TENNIS') return '🏓';
   if (key === 'TENNIS') return '🎾';
   if (key === 'OTHER' || key === 'WORKOUT' || key === 'STREETBALL') return '🏆';
   return SPORT_CONFIG[key]?.icon || '🏆';

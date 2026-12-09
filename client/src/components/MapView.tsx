@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
-import { Navigation, Loader2, MapPin, X, Check } from 'lucide-react';
+import { MapPin, X, Check, ChevronRight, Loader2 } from 'lucide-react';
 import { CityName, Venue, Booking, PickupLobby, SportType, Tournament } from '../types';
 import { CITIES_CONFIG } from '../data/venuesData';
 import { formatDateDDMMYYYY } from '../utils/date';
 import { resolveFullLocationAddress, formatGeocodedAddress } from '../utils/geo';
-import { getSportIcon } from '../config/sports';
+import { getSportIcon, getSportLabel } from '../config/sports';
+import { Badge } from '@/components/ui/badge';
 
 interface MapViewProps {
   currentCity: CityName;
@@ -63,7 +64,6 @@ export const MapView: React.FC<MapViewProps> = ({
     address?: string;
   } | null>(null);
   const [isGeocoding, setIsGeocoding] = useState<boolean>(false);
-  const [isLocating, setIsLocating] = useState(false);
 
   // References to prevent unnecessary pan/jump on re-renders
   const lastCityRef = useRef<CityName | null>(null);
@@ -93,40 +93,6 @@ export const MapView: React.FC<MapViewProps> = ({
       );
     }
   }, []);
-
-  const handleLocateUser = () => {
-    if (!('geolocation' in navigator)) {
-      alert('Геолокация не поддерживается вашим браузером');
-      return;
-    }
-
-    setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsLocating(false);
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        if (onUpdateUserCoords) {
-          onUpdateUserCoords(coords);
-        }
-        if (mapRef.current) {
-          mapRef.current.flyTo([coords.lat, coords.lng], 16, {
-            animate: true,
-            duration: 1.2,
-          });
-        }
-      },
-      (err) => {
-        setIsLocating(false);
-        console.warn('[Geolocation] Error:', err);
-        if (userCoords && mapRef.current) {
-          mapRef.current.flyTo([userCoords.lat, userCoords.lng], 16, { animate: true });
-        } else {
-          alert('Не удалось определить местоположение. Пожалуйста, разрешите доступ к геопозиции в настройках браузера.');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-    );
-  };
 
   // Map Initialization & City Switch Handler (Strictly only re-centers on real city change or 1st load)
   useEffect(() => {
@@ -723,21 +689,6 @@ export const MapView: React.FC<MapViewProps> = ({
         style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, width: '100%', height: '100%', zIndex: 1 }}
       />
 
-      {/* Floating GPS Location Button (top right corner) */}
-      <button
-        type="button"
-        onClick={handleLocateUser}
-        disabled={isLocating}
-        className="absolute top-4 right-4 z-20 w-11 h-11 bg-white hover:bg-slate-50 border border-slate-200/60 rounded-2xl shadow-md flex items-center justify-center text-slate-800 transition-all active:scale-95 pointer-events-auto cursor-pointer"
-        title="Моё местоположение"
-      >
-        {isLocating ? (
-          <Loader2 className="w-5 h-5 animate-spin text-slate-800" />
-        ) : (
-          <Navigation className="w-5 h-5 fill-slate-700/20 text-slate-800" />
-        )}
-      </button>
-
       {/* Picking Point Mode Banner */}
       {isPickingMapPoint && (
         <div className="absolute top-4 left-0 right-0 mx-auto w-[calc(100%-2rem)] max-w-[420px] z-40 flex items-center justify-between bg-slate-900/95 text-white px-4 py-3 rounded-2xl shadow-2xl animate-fade-in border border-slate-700 backdrop-blur-xs">
@@ -829,55 +780,66 @@ export const MapView: React.FC<MapViewProps> = ({
         </div>
       )}
 
-      {/* Floating Active Booking Card - Rendered above bottom filter bar (bottom-[84px]) - скрываем в режиме выбора точки */}
+      {/* Floating Active Booking Card matching Figma #4161:4078 */}
       {!isPickingMapPoint && activeBooking && (
-        <div className="absolute bottom-[84px] left-4 right-4 z-20 pointer-events-auto">
+        <div className="absolute bottom-14 left-3 right-3 z-20 pointer-events-auto">
           <div
             onClick={() => onOpenVenue(activeBooking)}
-            className="bg-white rounded-2xl p-4 shadow-xl border border-[#00B050]/60 ring-2 ring-[#00B050]/20 flex items-center justify-between cursor-pointer hover:border-slate-300 active:scale-[0.99] transition-all animate-fade-in"
+            className="bg-background rounded-xl px-3.5 py-2.5 shadow-md border border-primary flex items-center justify-between gap-2 cursor-pointer hover:bg-emerald-tint/40 active:scale-[0.99] transition-all animate-fade-in"
           >
             <div className="space-y-1 min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-bold text-[#00B050] flex items-center gap-1.5">
-                  <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00B050] opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00B050]"></span>
-                  </span>
-                  <span>{activeBooking.lobbyId ? '👥 Идет игра сбора' : 'Активная бронь'}</span>
-                </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
+                  {getSportIcon(activeBooking.sport || (activeBooking as any).pickupLobby?.sportType || (activeBooking as any).sportType)}{' '}
+                  {getSportLabel(activeBooking.sport || (activeBooking as any).pickupLobby?.sportType || (activeBooking as any).sportType)}
+                </Badge>
+                <Badge className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-mint-surface text-brand-dark border-0 gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                  <span>{activeBooking.lobbyId ? 'Идёт сбор' : 'Активная бронь'}</span>
+                </Badge>
               </div>
-              <h3 className="text-sm font-bold text-slate-900 leading-tight flex items-center gap-1.5 truncate">
-                <span className="truncate">{activeBooking.venueTitle}</span>
-                <span className="shrink-0">{getSportIcon(activeBooking.sport || (activeBooking as any).pickupLobby?.sportType || (activeBooking as any).sportType)}</span>
+              <h3 className="text-sm font-semibold text-foreground leading-tight truncate">
+                {activeBooking.venueTitle}
               </h3>
-              <p className="text-xs text-slate-400 font-medium truncate">
+              <p className="text-xs text-muted-foreground truncate">
                 {formatDateDDMMYYYY(activeBooking.date)}, {activeBooking.timeSlot}
               </p>
+            </div>
+            <div className="shrink-0 flex items-center gap-0.5 text-xs font-medium text-brand-dark">
+              <span>К брони</span>
+              <ChevronRight className="w-4 h-4" />
             </div>
           </div>
         </div>
       )}
 
-      {/* Floating Upcoming/Waiting Booking Card - Renders when user has a future booking for today - скрываем в режиме выбора точки */}
+      {/* Floating Upcoming/Waiting Booking Card matching Figma #4161:4078 */}
       {!isPickingMapPoint && !activeBooking && upcomingBooking && (
-        <div className="absolute bottom-[84px] left-4 right-4 z-20 pointer-events-auto">
+        <div className="absolute bottom-14 left-3 right-3 z-20 pointer-events-auto">
           <div
             onClick={() => onOpenVenue(upcomingBooking)}
-            className="bg-white rounded-2xl p-4 shadow-lg border border-slate-200/80 hover:border-slate-300 flex items-center justify-between cursor-pointer active:scale-[0.99] transition-all animate-fade-in"
+            className="bg-background rounded-xl px-3.5 py-2.5 shadow-md border border-primary flex items-center justify-between gap-2 cursor-pointer hover:bg-emerald-tint/40 active:scale-[0.99] transition-all animate-fade-in"
           >
             <div className="space-y-1 min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full border border-slate-200/60 inline-flex items-center gap-1">
-                  <span>{upcomingBooking.lobbyId ? '👥 Предстоящий сбор команды' : '⏳ Предстоящая бронь'}</span>
-                </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
+                  {getSportIcon(upcomingBooking.sport || (upcomingBooking as any).pickupLobby?.sportType || (upcomingBooking as any).sportType)}{' '}
+                  {getSportLabel(upcomingBooking.sport || (upcomingBooking as any).pickupLobby?.sportType || (upcomingBooking as any).sportType)}
+                </Badge>
+                <Badge className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-mint-surface text-brand-dark border-0">
+                  {upcomingBooking.lobbyId ? 'Предстоящий сбор' : 'Ближайшая бронь'}
+                </Badge>
               </div>
-              <h3 className="text-sm font-bold text-slate-900 leading-tight flex items-center gap-1.5 truncate">
-                <span className="truncate">{upcomingBooking.venueTitle}</span>
-                <span className="shrink-0">{getSportIcon(upcomingBooking.sport || (upcomingBooking as any).pickupLobby?.sportType || (upcomingBooking as any).sportType)}</span>
+              <h3 className="text-sm font-semibold text-foreground leading-tight truncate">
+                {upcomingBooking.venueTitle}
               </h3>
-              <p className="text-xs text-slate-400 font-medium truncate">
+              <p className="text-xs text-muted-foreground truncate">
                 {formatDateDDMMYYYY(upcomingBooking.date)}, {upcomingBooking.timeSlot}
               </p>
+            </div>
+            <div className="shrink-0 flex items-center gap-0.5 text-xs font-medium text-brand-dark">
+              <span>К брони</span>
+              <ChevronRight className="w-4 h-4" />
             </div>
           </div>
         </div>

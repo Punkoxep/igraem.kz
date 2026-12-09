@@ -8,6 +8,8 @@ import { AuthScreen } from './components/AuthScreen';
 import { Header } from './components/Header';
 import { MapView } from './components/MapView';
 import { FilterBar } from './components/FilterBar';
+import { GroundsListView } from './components/GroundsListView';
+import { GroundsBottomPanel } from './components/GroundsBottomPanel';
 import { DateFilterModal } from './components/DateFilterModal';
 import { VenueCardModal } from './components/VenueCardModal';
 import { BookingSuccessScreen } from './components/BookingSuccessScreen';
@@ -36,7 +38,8 @@ import { GameInviteModal } from './components/lobbies/GameInviteModal';
 import { TournamentsModal } from './components/tournaments/TournamentsModal';
 import { TeamJoinModal } from './components/tournaments/TeamJoinModal';
 import { IssueReplyModal, UnreadReply } from './components/IssueReplyModal';
-import { CheckCircle2, AlertCircle, Info, Users, Bell, X, ChevronRight } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Info, Bell, X, ChevronRight, List } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { isGenericAddress } from './utils/geo';
 import { getKazakhstanDateString } from './utils/date';
 
@@ -153,6 +156,9 @@ export const App: React.FC = () => {
     return getKazakhstanDateString(new Date());
   });
   const [selectedTimeSlots, setSelectedTimeSlots] = useState<string[]>([]);
+  const [groundsViewMode, setGroundsViewMode] = useState<'map' | 'list'>('map');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
   const [mapTargetCenter, setMapTargetCenter] = useState<{ lat: number; lng: number; zoom?: number } | null>(null);
 
@@ -1048,11 +1054,17 @@ export const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [exitUnlockedTimer]);
 
-  // Filtered Venues List for Map
+  // Filtered Venues List for Map & List views
   const filteredVenues = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
     return venues.filter((venue) => {
       if (venue.city !== currentCity) return false;
       if (selectedSport !== 'all' && venue.sport !== selectedSport) return false;
+      if (favoritesOnly && !favoriteIds.includes(venue.id)) return false;
+      if (query) {
+        const hay = `${venue.title || ''} ${venue.address || ''}`.toLowerCase();
+        if (!hay.includes(query)) return false;
+      }
       
       if (selectedTimeSlots.length > 0) {
         const toMinutes = (timeStr: string) => {
@@ -1115,7 +1127,17 @@ export const App: React.FC = () => {
 
       return true;
     });
-  }, [venues, currentCity, selectedSport, selectedDateStr, selectedTimeSlots]);
+  }, [venues, currentCity, selectedSport, selectedDateStr, selectedTimeSlots, favoritesOnly, favoriteIds, searchQuery]);
+
+  const hasActiveFilters = useMemo(() => {
+    return (
+      selectedSport !== 'all' ||
+      selectedDate !== 'Сегодня' ||
+      selectedTimeSlots.length > 0 ||
+      favoritesOnly ||
+      searchQuery.trim().length > 0
+    );
+  }, [selectedSport, selectedDate, selectedTimeSlots, favoritesOnly, searchQuery]);
 
   // Deselect venue if filtered out of view
   useEffect(() => {
@@ -1559,6 +1581,11 @@ export const App: React.FC = () => {
             setOpenedVenueBooking(null);
             setActiveTab(tab);
           }}
+          isTournamentsOpen={isTournamentsModalOpen}
+          onOpenTournaments={() => {
+            setOpenedVenueBooking(null);
+            setIsTournamentsModalOpen(true);
+          }}
           bookingsCount={activeBookingsCount}
           requestsCount={totalPendingRequestsCount}
           favoritesCount={favoriteVenues.length}
@@ -1583,85 +1610,87 @@ export const App: React.FC = () => {
 
       <main className="flex-1 relative flex flex-col min-h-0 overflow-hidden w-full">
         {activeTab === 'map' && (
-          <div key="tab-map" className="relative w-full h-full flex-1 overflow-hidden min-h-0 animate-tab-view">
-            <MapView
-              currentCity={currentCity}
-              venues={filteredVenues}
-              selectedVenue={selectedVenue}
-              onSelectVenue={setSelectedVenue}
-              activeBooking={activeBooking}
-              upcomingBooking={upcomingBooking}
-              onOpenVenue={handleOpenVenue}
-              userCoords={userCoords}
-              onUpdateUserCoords={setUserCoords}
-              tournamentVenueIds={tournamentVenueIds}
-              lobbies={lobbies}
-              tournaments={tournaments}
-              onSelectTournament={(tourn) => {
-                setSelectedTournamentUrlId(tourn.id);
-                setIsTournamentsModalOpen(true);
-              }}
-              selectedSport={selectedSport}
-              targetCenter={mapTargetCenter}
-              onSelectLobby={(l) => {
-                setSelectedLobbyId(l.id);
-                setIsLobbyDetailModalOpen(true);
-              }}
-              isPickingMapPoint={isPickingMapPoint}
-              onMapPointPicked={(coords) => {
-                if (pickingTarget === 'TOURNAMENT') {
-                  setTournamentPickedPoint(coords);
-                  setIsPickingMapPoint(false);
-                  setIsTournamentsModalOpen(true);
-                } else {
-                  setCustomPickedPoint(coords);
-                  setIsPickingMapPoint(false);
-                }
-              }}
-              onCancelPickMapPoint={() => {
-                setIsPickingMapPoint(false);
-                if (pickingTarget === 'TOURNAMENT') {
-                  setIsTournamentsModalOpen(true);
-                }
-              }}
-            />
-
-            {/* Floating button: Собрать игру / найти команду - скрываем в режиме выбора точки на карте */}
-            {!isPickingMapPoint && (
-              <div className="absolute bottom-[66px] right-4 z-20 pointer-events-auto">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isAuthenticated) {
-                      openAuthModal();
-                      return;
-                    }
-                    requestNotificationPermission();
-                    resetCreateLobbyForm();
-                    setIsCreateLobbyModalOpen(true);
+          <div key="tab-map" className="relative w-full h-full flex-1 flex flex-col overflow-hidden min-h-0 animate-tab-view">
+            {groundsViewMode === 'map' ? (
+              <>
+                <MapView
+                  currentCity={currentCity}
+                  venues={filteredVenues}
+                  selectedVenue={selectedVenue}
+                  onSelectVenue={setSelectedVenue}
+                  activeBooking={activeBooking}
+                  upcomingBooking={upcomingBooking}
+                  onOpenVenue={handleOpenVenue}
+                  userCoords={userCoords}
+                  onUpdateUserCoords={setUserCoords}
+                  tournamentVenueIds={tournamentVenueIds}
+                  lobbies={lobbies}
+                  tournaments={tournaments}
+                  onSelectTournament={(tourn) => {
+                    setSelectedTournamentUrlId(tourn.id);
+                    setIsTournamentsModalOpen(true);
                   }}
-                  className="px-4 py-2.5 bg-slate-900/90 hover:bg-slate-900 text-white rounded-2xl shadow-xl flex items-center gap-2 text-xs font-bold transition-all active:scale-95 border border-slate-700/60 backdrop-blur-xs cursor-pointer"
-                >
-                  <span className="w-2 h-2 rounded-full bg-[#00B050] animate-pulse" />
-                  <Users className="w-4 h-4 text-[#00B050]" />
-                  <span>Собрать игру 👥</span>
-                </button>
-              </div>
-            )}
-
-            {/* Фильтры карты - скрываем в режиме выбора точки на карте */}
-            {!isPickingMapPoint && (
-              <div className="absolute bottom-0 left-0 right-0 w-full z-10 bg-white shadow-md pointer-events-auto">
-                <FilterBar
                   selectedSport={selectedSport}
-                  onSelectSport={setSelectedSport}
-                  selectedDate={selectedDate}
-                  selectedTimeSlots={selectedTimeSlots}
-                  selectedTimeSlotsCount={selectedTimeSlots.length}
-                  onOpenDateModal={() => setIsDateModalOpen(true)}
-                  currentLang={currentLang}
+                  targetCenter={mapTargetCenter}
+                  onSelectLobby={(l) => {
+                    setSelectedLobbyId(l.id);
+                    setIsLobbyDetailModalOpen(true);
+                  }}
+                  isPickingMapPoint={isPickingMapPoint}
+                  onMapPointPicked={(coords) => {
+                    if (pickingTarget === 'TOURNAMENT') {
+                      setTournamentPickedPoint(coords);
+                      setIsPickingMapPoint(false);
+                      setIsTournamentsModalOpen(true);
+                    } else {
+                      setCustomPickedPoint(coords);
+                      setIsPickingMapPoint(false);
+                    }
+                  }}
+                  onCancelPickMapPoint={() => {
+                    setIsPickingMapPoint(false);
+                    if (pickingTarget === 'TOURNAMENT') {
+                      setIsTournamentsModalOpen(true);
+                    }
+                  }}
                 />
-              </div>
+
+                {/* Top Floating Segmented Sport Filter Bar */}
+                {!isPickingMapPoint && (
+                  <div className="absolute top-3 left-3 right-3 z-20 pointer-events-none">
+                    <FilterBar
+                      selectedSport={selectedSport}
+                      onSelectSport={setSelectedSport}
+                      currentLang={currentLang}
+                    />
+                  </div>
+                )}
+
+                {/* Centered Floating Список Button matching Figma #4103:3829 */}
+                {!isPickingMapPoint && (
+                  <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setGroundsViewMode('list')}
+                      className="pointer-events-auto h-9 w-[96px] px-2.5 rounded-[10px] bg-background hover:bg-secondary border-border shadow-sm text-sm font-medium text-foreground gap-1"
+                    >
+                      <List className="w-4 h-4 shrink-0" />
+                      <span>Список</span>
+                    </Button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <GroundsListView
+                venues={filteredVenues}
+                userCoords={userCoords}
+                selectedDateStr={selectedDateStr}
+                favoriteIds={favoriteIds}
+                onSelectVenue={setSelectedVenue}
+                onSwitchToMap={() => setGroundsViewMode('map')}
+                currentLang={currentLang}
+              />
             )}
           </div>
         )}
@@ -1739,6 +1768,13 @@ export const App: React.FC = () => {
         selectedDate={selectedDate}
         selectedDateStr={selectedDateStr}
         selectedTimeSlots={selectedTimeSlots}
+        selectedSport={selectedSport}
+        onSelectSport={setSelectedSport}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        favoritesOnly={favoritesOnly}
+        onToggleFavoritesOnly={setFavoritesOnly}
+        currentLang={currentLang}
         onApply={(dateLabel, timeSlots, fullDateStr) => {
           setSelectedDate(dateLabel);
           setSelectedTimeSlots(timeSlots);
@@ -1782,6 +1818,9 @@ export const App: React.FC = () => {
           setSelectedVenue(null);
           setUrlEventId(ev.id);
           setIsUrlEventModalOpen(true);
+        }}
+        onJoinRequestSent={() => {
+          showToast('Вы отправили заявку на присоединение к игре. Подождите, пока владелец брони её согласует.', 'success');
         }}
         onRequireAuth={(pending) => {
           if (pending) {
@@ -2036,11 +2075,28 @@ export const App: React.FC = () => {
         </aside>
       )}
 
+      {/* Панель поиска / переключения Карта/Площадки ↔ Мои Брони / фильтры */}
+      {!isPickingMapPoint && (activeTab === 'map' || activeTab === 'bookings') && (
+        <GroundsBottomPanel
+          activeTab={activeTab}
+          groundsViewMode={groundsViewMode}
+          onSelectTab={handleTabChange}
+          bookingsCount={activeBookingsCount}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onOpenFilters={() => setIsDateModalOpen(true)}
+          hasActiveFilters={hasActiveFilters}
+          currentLang={currentLang}
+        />
+      )}
+
       {/* Нижнее меню навигации - скрываем в режиме выбора точки на карте */}
       {!isPickingMapPoint && (
         <BottomNav
           activeTab={activeTab}
           onTabChange={handleTabChange}
+          isTournamentsOpen={isTournamentsModalOpen}
+          onOpenTournaments={() => setIsTournamentsModalOpen(true)}
           bookingsCount={activeBookingsCount}
           requestsCount={totalPendingRequestsCount}
           favoritesCount={favoriteVenues.length}

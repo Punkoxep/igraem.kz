@@ -1,6 +1,6 @@
 export type CityName = 'Темиртау' | 'Караганды' | 'Астана' | 'Алматы';
 
-export type SportType = 'all' | 'football' | 'basketball' | 'volleyball' | 'tennis' | 'other';
+export type SportType = 'all' | 'football' | 'basketball' | 'volleyball' | 'hockey' | 'table_tennis' | 'tennis' | 'other';
 
 export interface TimeSlot {
   id: string;

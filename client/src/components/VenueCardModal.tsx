@@ -1,13 +1,34 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { Heart, Check, Star, AlertCircle, ShieldAlert, Trophy, Users } from 'lucide-react';
+import {
+  Heart,
+  Check,
+  AlertCircle,
+  X,
+  ChevronDown,
+  Info,
+} from 'lucide-react';
 import { Venue, TimeSlot, Booking, PickupLobby } from '../types';
 import { calculateDistanceMeters, formatDistance } from '../utils/geo';
 import { api, UserProfile, SportEvent } from '../services/api';
-import { isFeatureEnabled } from '../config/features';
 import { Language, translations } from '../i18n/translations';
+import { getSportIcon, getSportLabel } from '../config/sports';
 import { BookingBlockedModal } from './BookingBlockedModal';
-import { CreateEventModal } from './events/CreateEventModal';
-import { EventDetailModal } from './events/EventDetailModal';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 
 interface VenueCardModalProps {
   venue: Venue | null;
@@ -27,6 +48,7 @@ interface VenueCardModalProps {
   lobbies?: PickupLobby[];
   onOpenCreateLobby?: (venue: Venue) => void;
   onOpenLobbyDetail?: (lobbyId: string) => void;
+  onJoinRequestSent?: () => void;
 }
 
 const getUpcomingDays = () => {
@@ -92,20 +114,11 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
   onRequireAuth,
   filterSlots = [],
   filterDateStr,
-  venues = [],
-  onOpenEventDetail,
-  lobbies = [],
-  onOpenCreateLobby,
-  onOpenLobbyDetail,
+  onJoinRequestSent,
 }) => {
   if (!venue) return null;
 
   const t = translations[currentLang];
-
-  const venueLobbies = useMemo(() => {
-    if (!venue || !lobbies) return [];
-    return lobbies.filter((l) => l.groundId === venue.id && (l.status === 'OPEN' || l.status === 'FULL'));
-  }, [venue, lobbies]);
 
   // Calculate real GPS distance in meters/km if user geolocation is enabled
   const distanceText = useMemo(() => {
@@ -130,12 +143,6 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
   const [selectedSlotTimes, setSelectedSlotTimes] = useState<string[]>([]);
   const [groundBookings, setGroundBookings] = useState<any[]>([]);
   const [groundEvents, setGroundEvents] = useState<SportEvent[]>([]);
-  const [isCreateEventModalOpen, setIsCreateEventModalOpen] = useState(false);
-  const [selectedEventForDetail, setSelectedEventForDetail] = useState<SportEvent | null>(null);
-
-  const canOrganizeEvent = useMemo(() => {
-    return isFeatureEnabled('events_tournaments', userProfile);
-  }, [userProfile]);
 
   const [isJoinSuccessModalOpen, setIsJoinSuccessModalOpen] = useState(false);
   const [isBlockedModalOpen, setIsBlockedModalOpen] = useState(false);
@@ -606,8 +613,13 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
           try {
             const res = await api.createJoinRequest(targetBookingId);
             if (res.success) {
-              setIsJoinSuccessModalOpen(true);
               fetchGroundBookings();
+              if (onJoinRequestSent) {
+                onJoinRequestSent();
+                onClose();
+              } else {
+                setIsJoinSuccessModalOpen(true);
+              }
             } else {
               setSlotWarningMsg(res.message || 'Не удалось отправить заявку');
             }
@@ -642,370 +654,287 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
     }
   };
 
+  const activeDayLabel =
+    selectedDateIdx === 0
+      ? `Сегодня (${activeDay.day}, ${activeDay.fullDateStr.slice(0, 5)})`
+      : selectedDateIdx === 1
+      ? `Завтра (${activeDay.day}, ${activeDay.fullDateStr.slice(0, 5)})`
+      : `${activeDay.day}, ${activeDay.fullDateStr}`;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-xs animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[1px] animate-fade-in"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[430px] bg-white rounded-t-3xl shadow-2xl flex flex-col overflow-hidden animate-slide-up p-5 text-slate-900 mx-auto"
+        className="w-full max-w-[440px] bg-background border-t sm:border border-border rounded-t-2xl sm:rounded-xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden animate-slide-up text-foreground mx-auto"
         onClick={(e) => e.stopPropagation()}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
+        data-testid="venue-card-modal"
       >
-        {/* Swipe Down Bar Indicator */}
-        <div className="w-12 h-1.5 bg-slate-200 rounded-full mx-auto mb-3" />
+        {/* Mobile Grabber */}
+        <div className="pt-2.5 flex justify-center sm:hidden shrink-0">
+          <div className="w-10 h-1 bg-border rounded-full" />
+        </div>
 
-        {/* Top Header info */}
-        <div className="flex items-start justify-between gap-3 mb-3">
+        {/* Sheet Header */}
+        <div className="px-4 pt-3 pb-3 border-b border-border flex items-start justify-between gap-3 shrink-0">
           <div className="space-y-1 min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-bold text-[#00B050] bg-[#E8F8F0] px-2 py-0.5 rounded-lg border border-[#00B050]/20">
-                {venue.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}
-              </span>
-              <div className="flex items-center gap-1 text-slate-400 text-xs font-semibold">
-                <span>{venue.city}</span>
-                {distanceText && (
-                  <>
-                    <span>•</span>
-                    <span className="text-[#00B050] font-bold">{distanceText}</span>
-                  </>
-                )}
-              </div>
-            </div>
+            <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-xs font-normal border-0">
+              {getSportIcon(venue.sport)} {getSportLabel(venue.sport)}
+            </Badge>
 
-            <h2 className="text-lg font-bold text-slate-900 tracking-tight leading-snug truncate">
+            <h2 className="text-lg font-bold text-foreground tracking-tight leading-snug">
               {venue.title}
             </h2>
-            <p className="text-xs text-slate-500 font-medium truncate">{venue.address}</p>
 
-            {/* Filter Slot Match Badge */}
-            {filterAvailability && (
-              <div className="pt-1 flex items-center flex-wrap gap-1.5 animate-fade-in">
-                {filterAvailability.isFullMatch && (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#E8F8F0] text-[#009644] border border-[#00B050]/30 shadow-xs">
-                    <Check className="w-3.5 h-3.5 stroke-[2.5px] text-[#00B050]" />
-                    <span>Свободно: {filterAvailability.freeCount} {filterAvailability.freeCount === 1 ? 'час' : 'ч'} (полностью)</span>
-                  </div>
-                )}
-                {filterAvailability.isPartialMatch && (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300 shadow-xs">
-                    <span className="text-amber-600">⚡</span>
-                    <span>
-                      {filterAvailability.freeCount === 1
-                        ? `Свободен 1 слот: ${filterAvailability.freeSlots[0].replace(/\s*[-–—]\s*/g, '–')}`
-                        : `Доступно ${filterAvailability.freeCount} из ${filterAvailability.totalRequested} ч`}
-                    </span>
-                  </div>
-                )}
-                {filterAvailability.isNone && (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-500 border border-slate-200">
-                    <span>✕ Нет свободных слотов из выбранных</span>
-                  </div>
-                )}
-              </div>
-            )}
+            <p className="text-sm text-muted-foreground truncate">
+              {venue.address}
+              {distanceText ? ` • ${distanceText}` : ''}
+            </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (!userProfile && onRequireAuth) {
-                onRequireAuth();
-                return;
-              }
-              onToggleFavorite(venue.id);
-            }}
-            className="w-10 h-10 rounded-2xl bg-[#F8FAFC] border border-slate-100 flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50/50 transition-all shrink-0 cursor-pointer"
-          >
-            <Heart
-              className={`w-5 h-5 transition-colors ${
-                isFavorite ? 'fill-red-500 text-red-500' : 'text-slate-400'
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon"
+              onClick={() => {
+                if (!userProfile && onRequireAuth) {
+                  onRequireAuth();
+                  return;
+                }
+                onToggleFavorite(venue.id);
+              }}
+              className={`h-9 w-9 rounded-lg shadow-none ${
+                isFavorite
+                  ? 'bg-mint-surface text-destructive hover:bg-mint-surface/80'
+                  : 'bg-secondary text-muted-foreground hover:text-foreground'
               }`}
-            />
-          </button>
-        </div>
-
-        {/* Date Selector Header */}
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-xs font-bold text-slate-900">Выберите время:</span>
-          <span className="text-[11px] font-semibold text-slate-400">
-            {maxAllowedHoursToday < 3
-              ? `Осталось лимита: ${maxAllowedHoursToday} ч`
-              : 'Лимит: до 3 часов в сутки'}
-          </span>
-        </div>
-
-        {/* Dates Horizontal Picker */}
-        <div className="grid grid-cols-6 gap-1.5 mb-3">
-          {upcomingDays.map((item, idx) => {
-            const isSelected = idx === selectedDateIdx;
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  setSelectedDateIdx(idx);
-                }}
-                className={`py-2.5 px-1 rounded-2xl flex flex-col items-center justify-center transition-all cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#E8F8F0] border-2 border-[#00B050] text-slate-900 shadow-xs'
-                    : 'bg-[#F8FAFC] border border-slate-100 text-slate-900 hover:bg-slate-100'
+              aria-label="В избранное"
+              title="В избранное"
+            >
+              <Heart
+                className={`w-4 h-4 transition-colors ${
+                  isFavorite ? 'fill-destructive text-destructive' : ''
                 }`}
-              >
-                <span className="text-[11px] font-semibold text-slate-500">{item.day}</span>
-                <span className="text-sm font-bold text-slate-900 mt-0.5">{item.num}</span>
-              </button>
-            );
-          })}
+              />
+            </Button>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon"
+              onClick={onClose}
+              className="h-9 w-9 rounded-lg bg-secondary text-muted-foreground hover:text-foreground shadow-none"
+              aria-label="Закрыть"
+              title="Закрыть"
+            >
+              <X className="w-4 h-4" />
+            </Button>
+          </div>
         </div>
 
-        {/* Organize Event Button (Tester & Admin Feature Gated) */}
-        {canOrganizeEvent && (
-          <button
-            type="button"
-            onClick={() => setIsCreateEventModalOpen(true)}
-            className="w-full py-2.5 px-4 mb-2.5 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 hover:from-emerald-100 hover:to-teal-100 border border-emerald-300 text-emerald-800 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs"
-          >
-            <Trophy className="w-4 h-4 text-emerald-600" />
-            <span>Организовать мероприятие на этой площадке</span>
-          </button>
-        )}
+        {/* Scrollable Sheet Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3.5">
+          {/* Limit Info Alert matching Figma #4036:3825 */}
+          <Alert className="bg-secondary/80 border-border rounded-[10px] py-2 px-3 flex items-center gap-2">
+            <Info className="w-4 h-4 text-muted-foreground shrink-0" />
+            <AlertDescription className="text-xs text-muted-foreground">
+              {maxAllowedHoursToday < 3
+                ? `Доступно ещё ${maxAllowedHoursToday} ч (лимит: 3 часа в день на пользователя)`
+                : 'Лимит: 3 часа в день на пользователя'}
+            </AlertDescription>
+          </Alert>
 
-        {/* Matchmaking / Pickup Game Button */}
-        {onOpenCreateLobby && venue && (
-          <button
-            type="button"
-            onClick={() => onOpenCreateLobby(venue)}
-            className="w-full py-2.5 px-4 mb-3 rounded-2xl bg-[#E8F8F0] hover:bg-[#d6f4e4] border border-[#00B050]/40 text-[#00873d] font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer shadow-xs active:scale-98"
-          >
-            <Users className="w-4 h-4 text-[#00B050]" />
-            <span>Собрать игру / найти команду на этой площадке</span>
-          </button>
-        )}
+          {/* Section Title & Full-Width Date Selector Dropdown (#4036:3944) */}
+          <div className="space-y-2.5">
+            <h3 className="text-base font-bold text-foreground">
+              Выберите дату и время
+            </h3>
 
-        {/* Active Pickup Lobbies on this Venue */}
-        {venueLobbies.length > 0 && (
-          <div className="space-y-2 mb-3">
-            <div className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center justify-between">
-              <span>Сборы игроков на корте:</span>
-              <span className="text-[#00B050] font-semibold">{venueLobbies.length} активных</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  data-testid="venue-date-select"
+                  className="w-full h-9 px-3 rounded-[10px] border-border bg-background text-sm font-normal justify-between shadow-none"
+                >
+                  <span>{activeDayLabel}</span>
+                  <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                sideOffset={4}
+                collisionPadding={8}
+                className="w-[360px] max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-1.5 shadow-lg z-[9999]"
+              >
+                {upcomingDays.map((item, idx) => {
+                  const labelText =
+                    idx === 0
+                      ? `Сегодня (${item.day}, ${item.fullDateStr.slice(0, 5)})`
+                      : idx === 1
+                      ? `Завтра (${item.day}, ${item.fullDateStr.slice(0, 5)})`
+                      : `${item.day}, ${item.fullDateStr}`;
+                  const isSelected = idx === selectedDateIdx;
+                  return (
+                    <DropdownMenuItem
+                      key={item.isoDateStr}
+                      onSelect={() => setSelectedDateIdx(idx)}
+                      className={`flex items-center justify-between px-2.5 py-2 text-xs font-medium rounded-lg cursor-pointer ${
+                        isSelected
+                          ? 'bg-mint-surface text-brand-dark font-semibold focus:bg-mint-surface focus:text-brand-dark'
+                          : 'text-foreground'
+                      }`}
+                    >
+                      <span>{labelText}</span>
+                      {isSelected && <Check className="w-3.5 h-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* 2-Column Time Slots Grid matching Figma #4036:3825 */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {TIME_SLOTS_GRID.map((slotItem, idx) => {
+                const isSelected = selectedSlotTimes.includes(slotItem.time);
+                const info = getSlotInfo(slotItem.time, selectedDateIdx);
+
+                if ((info.state as any) === 'tournament') {
+                  return null;
+                }
+
+                const slotParts = slotItem.time.split(/[-–—]/).map((p) => p.trim());
+                const sMin = toMinutes(slotParts[0]);
+                const eMin = toMinutes(slotParts[1]);
+
+                const isSlotInFilter =
+                  filterSlots &&
+                  filterSlots.some((fs) => {
+                    const fParts = fs.split(/[-–—]/).map((p) => p.trim());
+                    return toMinutes(fParts[0]) === sMin && toMinutes(fParts[1]) === eMin;
+                  });
+
+                // State 1: Past
+                if (info.state === 'past') {
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled
+                      className="h-9 px-2 rounded-lg bg-secondary/70 text-muted-foreground/50 text-xs font-medium cursor-not-allowed flex items-center justify-center select-none"
+                      title="Время уже прошло"
+                    >
+                      <span className="line-through">{slotItem.time}</span>
+                    </button>
+                  );
+                }
+
+                // State 2: School Hours
+                if (info.state === 'school') {
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      disabled
+                      className="h-9 px-2.5 rounded-lg bg-secondary/80 text-muted-foreground/70 text-xs font-medium cursor-not-allowed flex items-center justify-between gap-1 select-none"
+                      title="Школьные часы: уроки физкультуры"
+                    >
+                      <span className="truncate">{slotItem.time}</span>
+                      <span className="text-[10px] shrink-0">🏫 Уроки</span>
+                    </button>
+                  );
+                }
+
+                // State 3: My Booking
+                if (info.state === 'my_booking') {
+                  return (
+                    <div
+                      key={idx}
+                      className="h-9 px-2.5 rounded-lg bg-emerald-tint border border-primary/50 text-brand-dark text-xs font-semibold flex items-center justify-between gap-1 select-none"
+                      title="Ваше активное бронирование"
+                    >
+                      <span className="truncate">{slotItem.time}</span>
+                      <span className="text-[10px] shrink-0">Ваша</span>
+                    </div>
+                  );
+                }
+
+                // State 4: Occupied by another user (amber)
+                if (info.state === 'occupied') {
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleOccupiedSlotClick(slotItem.time)}
+                      className={`h-9 px-2.5 rounded-lg text-xs font-medium flex items-center justify-between gap-1 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-warning-surface border-2 border-primary text-warning-foreground font-semibold'
+                          : 'bg-warning-surface text-warning-foreground hover:bg-warning-surface/80'
+                      }`}
+                      title="Слот забронирован — можно подать заявку на присоединение"
+                    >
+                      <span className="truncate">{slotItem.time}</span>
+                      <span className="text-[10px] font-semibold shrink-0">
+                        {isSelected ? 'Выбрано' : 'Занято'}
+                      </span>
+                    </button>
+                  );
+                }
+
+                // State 5: Available
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => handleSlotClick(slotItem.time)}
+                    data-slot-time={slotItem.time}
+                    className={`relative h-9 px-2.5 rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-mint-surface border-2 border-primary text-brand-dark font-semibold'
+                        : isSlotInFilter
+                        ? 'bg-emerald-tint border border-primary/50 text-brand-dark font-medium'
+                        : 'bg-secondary hover:bg-secondary/80 text-foreground'
+                    }`}
+                  >
+                    <span className="whitespace-nowrap">{slotItem.time}</span>
+                    {isSelected && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                  </button>
+                );
+              })}
             </div>
-            {venueLobbies.map((lob) => {
-              const spots = lob.spotsLeft ?? Math.max(0, lob.targetPlayers - (lob.participants?.filter(p => p.status === 'APPROVED').length || 0));
-              const startT = new Date(lob.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-              const endT = new Date(lob.endTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-              return (
-                <div
-                  key={lob.id}
-                  onClick={() => onOpenLobbyDetail && onOpenLobbyDetail(lob.id)}
-                  className="p-3 rounded-2xl bg-slate-50 hover:bg-emerald-50/50 border border-slate-200/90 flex items-center justify-between gap-3 cursor-pointer transition-all"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-slate-900 truncate">
-                      {lob.title}
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      {startT} – {endT} • Свободно: <span className="font-bold text-[#00B050]">+{spots} мест</span>
-                    </div>
-                  </div>
-                  <span className="px-2.5 py-1 bg-white border border-slate-200 text-xs font-semibold text-slate-700 rounded-xl shadow-2xs shrink-0">
-                    Подробнее →
-                  </span>
-                </div>
-              );
-            })}
           </div>
-        )}
 
-        {/* Approved Tournament / Event Banners */}
-        {approvedTournaments.length > 0 && (
-          <div className="space-y-2 mb-3">
-            {approvedTournaments.map((t) => (
-              <div
-                key={t.id}
-                className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-amber-100/40 to-emerald-500/10 border border-amber-300/80 shadow-xs flex items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center shrink-0 shadow-2xs">
-                    {t.logo_url ? (
-                      <img src={t.logo_url} alt="Logo" className="w-9 h-9 object-contain rounded-lg" />
-                    ) : (
-                      <span className="text-xl">🏆</span>
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900 truncate">
-                      {t.title}
-                    </div>
-                    <div className="text-[11px] font-semibold text-amber-900 flex items-center gap-1.5 mt-0.5">
-                      <span>{t.start_time} — {t.end_time}</span>
-                      <span>•</span>
-                      <span className="text-amber-800 font-bold">Турнир / Мероприятие</span>
-                    </div>
-                    {t.organization && (
-                      <div className="text-[10px] text-slate-500 truncate mt-0.5">
-                        Организатор: {t.organization}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onOpenEventDetail) {
-                      onOpenEventDetail(t);
-                    } else {
-                      setSelectedEventForDetail(t);
-                    }
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-bold text-xs shrink-0 shadow-xs transition cursor-pointer flex items-center gap-1"
-                >
-                  <span>Подробнее</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+          {/* Warning Alert */}
+          {slotWarningMsg && (
+            <Alert className="bg-warning-surface text-warning-foreground border-0 rounded-lg py-2.5 px-3 animate-fade-in">
+              <AlertCircle className="w-4 h-4 text-warning-foreground" />
+              <AlertDescription className="text-xs font-medium text-warning-foreground">
+                {slotWarningMsg}
+              </AlertDescription>
+            </Alert>
+          )}
 
-        {/* Time Slots Grid (5 distinct states: past, school, my_booking, occupied, available) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-3 max-h-[320px] overflow-y-auto pr-0.5">
-          {TIME_SLOTS_GRID.map((slotItem, idx) => {
-            const isSelected = selectedSlotTimes.includes(slotItem.time);
-            const info = getSlotInfo(slotItem.time, selectedDateIdx);
-
-            // If covered by approved tournament, skip rendering individual slot
-            if ((info.state as any) === 'tournament') {
-              return null;
-            }
-
-            const slotParts = slotItem.time.split(/[-–—]/).map((p) => p.trim());
-            const sMin = toMinutes(slotParts[0]);
-            const eMin = toMinutes(slotParts[1]);
-
-            const isSlotInFilter = filterSlots && filterSlots.some((fs) => {
-              const fParts = fs.split(/[-–—]/).map((p) => p.trim());
-              return toMinutes(fParts[0]) === sMin && toMinutes(fParts[1]) === eMin;
-            });
-
-            // State 1: «Прошедшее время»
-            if (info.state === 'past') {
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  disabled={true}
-                  className="relative py-3 px-3.5 rounded-2xl text-xs bg-[#F4F4F6] border border-slate-100 text-slate-400 font-medium cursor-not-allowed pointer-events-none flex items-center justify-center select-none opacity-60"
-                  title="Время уже прошло"
-                >
-                  <span className="whitespace-nowrap text-center">{slotItem.time}</span>
-                </button>
-              );
-            }
-
-            // State 2: «Школьные часы (Уроки физкультуры)»
-            if (info.state === 'school') {
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  disabled={true}
-                  className="py-3 px-3.5 rounded-2xl text-xs font-semibold flex items-center justify-between shadow-xs select-none opacity-60 cursor-not-allowed pointer-events-none bg-slate-100 border border-slate-200 text-slate-400"
-                  title="Школьные часы: зарезервировано под уроки физкультуры и занятия для школьников"
-                >
-                  <span className="truncate mr-1 text-slate-400 font-medium">{slotItem.time}</span>
-                  <span className="text-[10px] bg-slate-200/90 text-slate-500 px-2 py-0.5 rounded-md font-bold shrink-0 flex items-center gap-0.5 border border-slate-300/60">
-                    🏫 Уроки
-                  </span>
-                </button>
-              );
-            }
-
-            // State 3: «Ваша бронь» (занято текущим пользователем)
-            if (info.state === 'my_booking') {
-              return (
-                <div
-                  key={idx}
-                  className="py-3 px-3.5 rounded-2xl text-xs bg-[#E8F8F0] border-2 border-[#00B050] text-[#009644] font-bold flex items-center justify-between opacity-95 cursor-not-allowed select-none shadow-xs"
-                  title="Ваше активное бронирование на этой площадке"
-                >
-                  <span className="truncate mr-1">{slotItem.time}</span>
-                  <span className="text-[10px] bg-[#00B050] text-white px-1.5 py-0.5 rounded-md font-bold shrink-0">
-                    Ваша бронь
-                  </span>
-                </div>
-              );
-            }
-
-            // State 4: «Занято другим пользователем»
-            if (info.state === 'occupied') {
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={() => handleOccupiedSlotClick(slotItem.time)}
-                  className={`py-3 px-3.5 rounded-2xl text-xs transition-all flex items-center justify-between font-bold cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#FFF4E5] border-2 border-[#D97706] text-[#D97706] shadow-xs'
-                      : 'bg-[#FFF4E5] border border-[#FDE68A] text-[#D97706] hover:bg-[#FFE8CC]'
-                  }`}
-                  title="Этот слот занят, но вы можете отправить запрос на присоединение"
-                >
-                  <span className="truncate mr-1">{slotItem.time}</span>
-                  <span className="text-[10px] bg-[#D97706] text-white px-1.5 py-0.5 rounded-md font-bold shrink-0">
-                    {isSelected ? 'Выбрано' : 'Занято'}
-                  </span>
-                </button>
-              );
-            }
-
-            // State 5: «Свободный слот»
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => handleSlotClick(slotItem.time)}
-                className={`relative py-3 px-2 rounded-2xl text-xs transition-all flex items-center justify-center cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#E8F8F0] border-2 border-[#00B050] ring-2 ring-[#00B050]/40 text-slate-900 font-bold shadow-xs'
-                    : isSlotInFilter
-                    ? 'bg-[#F0FDF4] hover:bg-[#E8F8F0] text-[#009644] font-bold border-2 border-[#00B050] shadow-xs'
-                    : 'bg-[#F8FAFC] hover:bg-slate-100 text-slate-900 font-semibold border border-slate-100'
-                }`}
-              >
-                <span className="whitespace-nowrap text-center">{slotItem.time}</span>
-                {isSelected ? (
-                  <Check className="w-3.5 h-3.5 stroke-[2.5px] text-[#00B050] absolute right-[4px] top-1/2 -translate-y-1/2" />
-                ) : isSlotInFilter ? (
-                  <span className="text-[10px] bg-[#00B050] text-white px-1.5 py-0.5 rounded-md font-bold absolute right-[4px] top-1/2 -translate-y-1/2">
-                    ✓
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
+          {/* Occupied Slot Join Alert matching Figma #4107:7821 */}
+          {isSelectedSlotOccupied && (
+            <Alert className="bg-warning-surface text-warning-foreground border-0 rounded-[10px] py-2.5 px-3 animate-fade-in">
+              <AlertCircle className="w-4 h-4 text-warning-foreground" />
+              <AlertDescription className="text-xs font-medium text-warning-foreground">
+                {isFull
+                  ? 'Все места на эту игру уже заняты (15/15)'
+                  : 'Слот забронирован, но вы можете подать заявку, чтобы присоединиться к этой игре'}
+              </AlertDescription>
+            </Alert>
+          )}
         </div>
 
-        {/* Informative Warning Toast for non-contiguous or limit alerts */}
-        {slotWarningMsg && (
-          <div className="text-xs text-amber-800 font-semibold text-center mb-3 bg-amber-50 p-2.5 rounded-xl border border-amber-200 animate-fade-in flex items-center justify-center gap-1.5">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>{slotWarningMsg}</span>
-          </div>
-        )}
-
-        {/* Yellow Alert when an occupied slot is selected */}
-        {isSelectedSlotOccupied && (
-          <div className="text-xs text-[#D97706] font-semibold text-center mb-3 bg-[#FFF4E5] p-3 rounded-2xl border border-[#FDE68A] animate-fade-in">
-            {isFull
-              ? 'Все места на эту игру уже заняты (15/15)'
-              : 'Этот слот занят, но вы можете отправить запрос, чтобы присоединиться к игре'}
-          </div>
-        )}
-
-        {/* Bottom Action Area */}
-        <div className="pt-3 border-t border-slate-100">
-          <button
+        {/* Sticky Sheet Footer matching Figma #4036:3825 */}
+        <div className="bg-secondary/70 border-t border-border p-4 shrink-0">
+          <Button
             type="button"
             disabled={
               selectedSlotTimes.length === 0 ||
@@ -1013,58 +942,51 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
               (isSelectedSlotOccupied && isFull)
             }
             onClick={handleActionClick}
-            className="w-full bg-[#00B050] hover:bg-[#009644] text-white font-bold py-4 rounded-2xl flex items-center justify-center shadow-md shadow-[#00B050]/20 transition-all text-base disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            className="w-full h-10 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium shadow-none"
           >
-            <span>
-              {isSelectedSlotOccupied
-                ? isFull
-                  ? 'Все места заняты (15/15)'
-                  : 'Присоединиться к игре'
-                : totalHours > 0
-                ? `Забронировать (${startTime} – ${endTime} • ${totalHours} ${totalHours === 1 ? 'час' : 'часа'})`
-                : 'Забронировать'}
-            </span>
-          </button>
+            {isSelectedSlotOccupied
+              ? isFull
+                ? 'Все места заняты (15/15)'
+                : 'Присоединиться'
+              : totalHours > 0
+              ? `${t.bookNow} (${startTime} – ${endTime} • ${totalHours} ч)`
+              : t.bookNow}
+          </Button>
         </div>
       </div>
 
-      {/* Join Request Success Modal Popup */}
-      {isJoinSuccessModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-fade-in"
-          onClick={() => {
+      {/* Join Request Success Toast / Dialog matching Figma #4194:14940 */}
+      <Dialog
+        open={isJoinSuccessModalOpen}
+        onOpenChange={(open) => {
+          if (!open) {
             setIsJoinSuccessModalOpen(false);
             onClose();
-          }}
-        >
-          <div
-            className="w-full max-w-[380px] bg-white rounded-3xl p-6 shadow-2xl text-center space-y-4 animate-fade-in text-slate-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-14 h-14 mx-auto rounded-full bg-[#E8F8F0] text-[#00B050] flex items-center justify-center">
-              <Check className="w-7 h-7 stroke-[2.5px]" />
-            </div>
-
-            <div className="space-y-1.5">
-              <h3 className="text-base font-bold text-slate-900">Запрос отправлен</h3>
-              <p className="text-xs text-slate-500 font-medium leading-relaxed">
-                Ваш запрос отправлен организатору. Как только он будет одобрен, вы получите уведомление
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsJoinSuccessModalOpen(false);
-                onClose();
-              }}
-              className="w-full bg-[#00B050] hover:bg-[#009644] text-white font-bold py-3.5 rounded-2xl text-xs transition-all shadow-md shadow-[#00B050]/20 cursor-pointer"
-            >
-              Закрыть
-            </button>
+          }
+        }}
+      >
+        <DialogContent className="max-w-[360px] text-center space-y-3" showCloseButton={false}>
+          <div className="w-12 h-12 mx-auto rounded-full bg-mint-surface text-primary flex items-center justify-center">
+            <Check className="w-6 h-6" />
           </div>
-        </div>
-      )}
+          <DialogHeader className="text-center sm:text-center">
+            <DialogTitle>Заявка отправлена</DialogTitle>
+            <DialogDescription className="text-center">
+              Вы отправили заявку на присоединение к игре. Подождите, пока владелец брони её согласует.
+            </DialogDescription>
+          </DialogHeader>
+          <Button
+            type="button"
+            onClick={() => {
+              setIsJoinSuccessModalOpen(false);
+              onClose();
+            }}
+            className="w-full h-10 rounded-lg"
+          >
+            Понятно
+          </Button>
+        </DialogContent>
+      </Dialog>
 
       {/* Booking Blocked / Restriction Informative Modal */}
       <BookingBlockedModal
@@ -1073,27 +995,6 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
         reason={activeRestriction?.reason}
         blockedUntil={activeRestriction?.blockedUntil}
         currentLang={currentLang}
-      />
-
-      {/* Create Event Modal */}
-      <CreateEventModal
-        isOpen={isCreateEventModalOpen}
-        onClose={() => setIsCreateEventModalOpen(false)}
-        venue={venue}
-        venues={venues.length > 0 ? venues : [venue]}
-        defaultDateStr={activeDay.isoDateStr}
-        userProfile={userProfile}
-        onSuccess={() => {
-          fetchGroundEvents();
-        }}
-      />
-
-      {/* Event Detail Modal */}
-      <EventDetailModal
-        isOpen={!!selectedEventForDetail}
-        onClose={() => setSelectedEventForDetail(null)}
-        initialEvent={selectedEventForDetail}
-        currentUser={userProfile}
       />
     </div>
   );

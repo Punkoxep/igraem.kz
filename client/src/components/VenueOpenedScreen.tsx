@@ -6,18 +6,29 @@ import {
   AlertCircle,
   DoorOpen,
   Check,
-  X,
   Send,
-  ShieldCheck,
   Users,
   ChevronRight,
   ShieldAlert,
   AlertTriangle,
-  Clock,
-  Loader2
+  Loader2,
+  Share2,
+  X,
 } from 'lucide-react';
 import { Booking, ParticipantUser } from '../types';
 import { api } from '../services/api';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog';
 
 interface VenueOpenedScreenProps {
   booking: Booking;
@@ -428,588 +439,524 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col justify-between p-4 bg-white text-slate-900 animate-fade-in w-full relative overflow-y-auto">
+    <div className="flex-1 flex flex-col justify-between bg-background text-foreground animate-fade-in w-full relative overflow-y-auto">
       {/* Extension Success Toast */}
       {extendSuccessToast && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-[#00B050] text-white font-bold text-xs px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2 animate-bounce">
-          <Check className="w-4 h-4 stroke-[3]" />
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[100] bg-primary text-primary-foreground font-semibold text-xs px-4 py-3 rounded-xl shadow-xl flex items-center gap-2">
+          <Check className="w-4 h-4" />
           <span>Бронирование успешно продлено на 1 час! 🎉</span>
         </div>
       )}
 
       {/* Issue Report Success Toast */}
       {issueToast && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 bg-[#00B050] text-white font-bold text-xs px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2 animate-slide-down">
-          <Check className="w-4 h-4 stroke-[3]" />
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[100] bg-primary text-primary-foreground font-semibold text-xs px-4 py-3 rounded-xl shadow-xl flex items-center gap-2">
+          <Check className="w-4 h-4" />
           <span>{issueToast}</span>
         </div>
       )}
 
-      <div className="pt-2 space-y-4">
-        {/* Header Top Bar */}
-        <div className="relative flex items-center justify-center w-full min-h-[36px]">
-          <button
-            type="button"
-            onClick={onBackToMap}
-            className="absolute left-0 bg-[#E8F8F0] hover:bg-[#D2F2E2] text-[#00B050] font-bold px-3.5 py-1.5 rounded-2xl text-xs flex items-center gap-0.5 transition-colors z-10 cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4 stroke-[2.5px]" />
-            <span>Назад</span>
-          </button>
-          <h1 className="text-base font-bold text-slate-900 tracking-tight text-center">
-            Активная бронь
-          </h1>
-        </div>
+      {/* Top Header Bar matching Figma #4134:12292 / #4134:12314 */}
+      <div className="shrink-0 bg-background border-b border-border px-4 py-3 flex items-center justify-between gap-2 sticky top-0 z-10">
+        <div className="w-9" />
+        <h1 className="text-lg font-bold text-foreground tracking-tight">
+          Активная бронь
+        </h1>
+        <Button
+          type="button"
+          variant="secondary"
+          size="icon"
+          onClick={onBackToMap}
+          className="h-9 w-9 rounded-[10px] bg-secondary text-muted-foreground hover:text-foreground shadow-none"
+          aria-label="Закрыть"
+          title="Закрыть"
+        >
+          <X className="w-4 h-4" />
+        </Button>
+      </div>
 
-        {/* Top Lock Emblem - Turns red when time expired */}
-        <div className="pt-2">
-          <div className={`w-24 h-24 rounded-full flex items-center justify-center mx-auto shadow-xs transition-colors ${
+      {/* Scrollable Body */}
+      <div className="flex-1 p-4 space-y-4">
+        {/* Hero Card (#4134:12267) */}
+        <div
+          className={`rounded-xl border p-4 space-y-3 transition-colors ${
             secondsRemaining <= 0
-              ? 'bg-rose-50 border-2 border-rose-200 text-rose-600 animate-pulse'
-              : 'bg-[#E8F8F0] border border-[#00B050]/20 text-[#00B050]'
-          }`}>
-            {secondsRemaining <= 0 ? (
-              <AlertTriangle className="w-11 h-11 stroke-[2.2px]" />
-            ) : (
-              <Unlock className="w-11 h-11 stroke-[2.2px]" />
-            )}
-          </div>
-        </div>
-
-        {/* Title */}
-        <div className="text-center space-y-1">
-          <h2 className={`text-2xl font-black tracking-tight ${secondsRemaining <= 0 ? 'text-rose-600' : 'text-slate-900'}`}>
-            {secondsRemaining <= 0 ? 'Время вышло' : 'Площадка открыта'}
-          </h2>
-          {secondsRemaining <= 0 && (
-            <p className="text-sm font-bold text-rose-600">
-              Пожалуйста, покиньте площадку
-            </p>
-          )}
-        </div>
-
-        {/* Progress Timer Box OR Expired Warning Notice */}
-        {secondsRemaining <= 0 ? (
-          <div className="space-y-3">
-            {/* 3-Day Block Penalty Highlighted Box */}
-            <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 space-y-1.5 shadow-xs text-left animate-fade-in">
-              <div className="flex items-center gap-2 text-rose-600 font-extrabold text-xs uppercase tracking-wide">
-                <ShieldAlert className="w-4.5 h-4.5 text-rose-600 shrink-0" />
-                <span>ПРЕДУПРЕЖДЕНИЕ О БЛОКИРОВКЕ</span>
-              </div>
-              <p className="text-xs text-slate-800 font-medium leading-relaxed">
-                Если в течение <span className="text-rose-600 font-bold">5 минут</span> после истечения лимита вы не покинете и не закроете площадку, ваш аккаунт будет <span className="text-rose-600 font-bold">заблокирован в сервисе на 3 дня</span>.
+              ? 'bg-destructive-soft border-destructive/30'
+              : 'bg-emerald-tint border-primary/25'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${
+                secondsRemaining <= 0
+                  ? 'bg-destructive/15 text-destructive'
+                  : 'bg-mint-surface text-brand-dark'
+              }`}
+            >
+              {secondsRemaining <= 0 ? (
+                <AlertTriangle className="w-6 h-6" />
+              ) : (
+                <Unlock className="w-6 h-6" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2
+                className={`text-lg font-bold leading-tight ${
+                  secondsRemaining <= 0 ? 'text-destructive' : 'text-foreground'
+                }`}
+              >
+                {secondsRemaining <= 0 ? 'Время вышло' : 'Площадка открыта'}
+              </h2>
+              <p className="text-xs text-muted-foreground truncate mt-0.5">
+                {currentBooking.venueTitle}
               </p>
             </div>
           </div>
-        ) : (
-          <div className="bg-[#F8FAFC] border border-slate-100 rounded-2xl p-4 text-center space-y-2">
-            <span className="text-xs font-medium text-slate-400 block">
-              До освобождения площадки (за 5 мин до конца слота)
-            </span>
-            <div className={`text-xl font-bold transition-colors ${isUrgent ? 'text-[#F97316]' : 'text-slate-900'}`}>
-              {displayTimeText}
-            </div>
 
-            {/* Progress bar fills up as time elapses, turns ORANGE when < 10 mins remain! */}
-            <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden mt-2">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${
-                  isUrgent ? 'bg-[#F97316]' : 'bg-[#00B050]'
-                }`}
-                style={{ width: `${Math.max(8, progressPercent)}%` }}
-              />
+          {secondsRemaining <= 0 ? (
+            <Alert variant="destructive" className="bg-background/90 border-destructive/30 rounded-lg py-2.5 px-3">
+              <ShieldAlert className="w-4 h-4 text-destructive" />
+              <AlertTitle className="text-xs font-bold uppercase text-destructive">
+                Предупреждение о блокировке
+              </AlertTitle>
+              <AlertDescription className="text-xs text-foreground">
+                Если в течение 5 минут после истечения лимита вы не покинете площадку, аккаунт будет заблокирован на 3 дня.
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">До завершения осталось</span>
+                <span
+                  className={`font-bold text-sm ${
+                    isUrgent ? 'text-warning-foreground' : 'text-brand-dark'
+                  }`}
+                >
+                  {displayTimeText}
+                </span>
+              </div>
+              <div className="w-full bg-border h-2 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    isUrgent ? 'bg-warning-foreground' : 'bg-primary'
+                  }`}
+                  style={{ width: `${Math.max(8, progressPercent)}%` }}
+                />
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        {/* Prominent Action Button: Открыть площадку / дверь (TTLock) */}
-        {doorOpenedTimer !== null && doorOpenedTimer > 0 ? (
-          <div className="w-full py-4 px-5 rounded-2xl bg-emerald-600 text-white shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-3 border border-emerald-400 animate-pulse">
-            <Check className="w-6 h-6 stroke-[3] text-white shrink-0" />
-            <div className="text-center">
-              <span className="font-black text-sm sm:text-base block leading-tight">
-                ✅ Дверь открыта! Проходите ({doorOpenedTimer} сек)
-              </span>
-              <span className="text-[11px] text-emerald-100 font-medium block">
-                Замок разблокирован, калитка свободна
-              </span>
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={handleOpenDoorClick}
-            disabled={isUnlocking}
-            className="w-full py-4 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-3 transition cursor-pointer disabled:opacity-80"
-          >
-            {isUnlocking ? (
-              <Loader2 className="w-6 h-6 animate-spin text-white shrink-0" />
-            ) : (
-              <Unlock className="w-6 h-6 stroke-[2.4px] text-white shrink-0" />
-            )}
-            <div className="text-left flex-1 min-w-0">
-              <span className="font-black text-sm sm:text-base block leading-tight">
-                {isUnlocking ? 'Открываем замок...' : '🔓 Открыть дверь площадки'}
-              </span>
-              <span className="text-[11px] text-emerald-100 font-medium block truncate">
-                {isUnlocking ? 'Отправляем сигнал на смарт-замок TTLock' : 'Нажмите, чтобы разблокировать замок'}
-              </span>
-            </div>
-          </button>
-        )}
-
-        {/* Clean Menu Action Cards Stack */}
-        <div className="space-y-2 pt-1">
-          {/* Card: Участники */}
+        {/* Menu Rows (#4134:12267 — strictly 3 Figma rows) */}
+        <div className="rounded-[10px] border border-border divide-y divide-border overflow-hidden bg-background">
+          {/* Участники */}
           <button
             type="button"
             onClick={() => {
               fetchParticipants();
               setActiveModal('players');
             }}
-            className="w-full bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl p-2.5 px-3.5 flex items-center gap-3 text-left shadow-xs transition-all active:scale-98 cursor-pointer"
+            className="w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left hover:bg-secondary/50 transition-colors cursor-pointer"
           >
-            <div className="w-8 h-8 rounded-xl bg-[#E8F8F0] text-[#00B050] flex items-center justify-center shrink-0">
-              <Users className="w-4 h-4 stroke-[1.8px]" />
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <Users className="w-4 h-4 text-muted-foreground shrink-0" />
+              <span className="text-sm font-medium text-foreground truncate">Участники</span>
             </div>
-            <div className="flex-1 min-w-0">
-              <span className="font-bold text-slate-900 text-xs block leading-tight">
-                Участники
-              </span>
-              <span className="text-[11px] text-slate-400 font-medium truncate block">
-                {participantsData.participants.length > 0
-                  ? `Организатор + ${participantsData.participants.length} игроков`
-                  : 'Организатор (пока без игроков)'}
-              </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <Badge className="bg-[#DCFCE7] text-[#15803D] border-0 text-xs font-medium">
+                {participantsData.participants.length}
+              </Badge>
+              <ChevronRight className="w-4 h-4 text-muted-foreground" />
             </div>
-            <ChevronRight className="w-4 h-4 text-slate-300" />
           </button>
 
-          {/* Card 1: Правила пользования площадкой */}
+          {/* Правила пользования площадкой */}
           <button
             type="button"
             onClick={() => setActiveModal('rules')}
-            className="w-full bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl p-2.5 px-3.5 flex items-center gap-3 text-left shadow-xs transition-all active:scale-98 cursor-pointer"
+            className="w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left hover:bg-secondary/50 transition-colors cursor-pointer"
           >
-            <div className="w-8 h-8 rounded-xl bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center shrink-0">
-              <Info className="w-4 h-4 stroke-[1.8px]" />
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <Info className="w-4 h-4 text-muted-foreground shrink-0" />
+              <span className="text-sm font-medium text-foreground truncate">
+                Правила пользования площадкой
+              </span>
             </div>
-            <span className="font-bold text-slate-900 text-xs flex-1">
-              Правила пользования площадкой
-            </span>
+            <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
           </button>
 
-          {/* Card 2: Сообщить о проблеме */}
+          {/* Сообщить о проблеме */}
           <button
             type="button"
             onClick={() => setActiveModal('problem')}
-            className="w-full bg-white border border-slate-200/80 hover:border-slate-300 rounded-2xl p-2.5 px-3.5 flex items-center gap-3 text-left shadow-xs transition-all active:scale-98 cursor-pointer"
+            className="w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left hover:bg-secondary/50 transition-colors cursor-pointer"
           >
-            <div className="w-8 h-8 rounded-xl bg-[#FEE2E2] text-[#EF4444] flex items-center justify-center shrink-0">
-              <AlertCircle className="w-4 h-4 stroke-[1.8px]" />
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <AlertCircle className="w-4 h-4 text-muted-foreground shrink-0" />
+              <span className="text-sm font-medium text-foreground truncate">
+                Сообщить о проблеме
+              </span>
             </div>
-            <span className="font-bold text-slate-900 text-xs flex-1">
-              Сообщить о проблеме
-            </span>
-          </button>
-
-          {/* Card: Продлить на 1 час - Visible ONLY to Host (Variant D: Hidden for participants) */}
-          {isHost && (
-            <button
-              type="button"
-              onClick={() => {
-                if (canExtend) {
-                  setActiveModal('confirmExtend');
-                }
-              }}
-              disabled={!canExtend}
-              className={`w-full border rounded-2xl p-2.5 px-3.5 flex items-center gap-3 text-left shadow-xs transition-all ${
-                canExtend
-                  ? 'bg-white border-slate-200/80 hover:border-slate-300 cursor-pointer active:scale-98'
-                  : 'bg-slate-50 border-slate-100 text-slate-400 cursor-not-allowed opacity-60'
-              }`}
-            >
-              <div
-                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                  canExtend ? 'bg-[#E8F8F0] text-[#00B050]' : 'bg-slate-100 text-slate-400'
-                }`}
-              >
-                <Clock className="w-4 h-4 stroke-[1.8px]" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <span className="font-bold text-slate-900 text-xs block leading-tight">
-                  Продлить на 1 час
-                </span>
-                <span className="text-[11px] text-slate-400 font-medium truncate block">
-                  {extendSubtitle}
-                </span>
-              </div>
-            </button>
-          )}
-
-          {/* Full-width Red Button: Завершить бронь / Покинуть площадку (Организатор) или Покинуть игру (Участник) */}
-          <button
-            type="button"
-            onClick={() => setActiveModal('confirmFinish')}
-            className="w-full bg-rose-500 hover:bg-rose-600 active:bg-rose-700 text-white font-bold py-3.5 px-4 rounded-2xl text-xs flex items-center justify-center shadow-md shadow-rose-500/20 transition-all cursor-pointer active:scale-98 !mt-6"
-          >
-            <span>{isParticipant ? 'Покинуть игру' : 'Завершить бронь / Покинуть площадку'}</span>
+            <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
           </button>
         </div>
       </div>
 
-      {/* Rules Modal Popup */}
-      {activeModal === 'rules' && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-fade-in"
-          onClick={() => setActiveModal(null)}
-        >
-          <div
-            className="w-full max-w-[420px] bg-white rounded-3xl p-5 shadow-2xl space-y-4 animate-fade-in text-slate-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
-                <ShieldCheck className="w-5 h-5 text-[#00B050]" />
-                <h2>Правила пользования площадки</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2 text-xs text-slate-600 leading-relaxed">
-              <p>1. Переобувайтесь в чистую спортивную обувь без металлических шипов.</p>
-              <p>2. Убирайте за собой мусор и соблюдайте чистоту на территории.</p>
-              <p>3. Покиньте и освободите площадку за 5 минут до окончания забронированного часа.</p>
-              <p>4. При выходе убедитесь, что дверь плотно закрыта.</p>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setActiveModal(null)}
-              className="w-full bg-[#00B050] hover:bg-[#009644] text-white font-bold py-3 rounded-2xl text-xs transition-all cursor-pointer"
-            >
-              Понятно
-            </button>
+      {/* Bottom Sticky Action Area matching Figma DialogFooter (#4134:12315) */}
+      <div className="shrink-0 bg-secondary border-t border-border p-4 flex items-center gap-2">
+        {doorOpenedTimer !== null && doorOpenedTimer > 0 ? (
+          <div className="flex-1 h-9 rounded-[10px] bg-primary text-primary-foreground flex items-center justify-center gap-1.5 font-medium text-sm animate-pulse">
+            <Check className="w-4 h-4" />
+            <span>Дверь открыта ({doorOpenedTimer}с)</span>
           </div>
-        </div>
-      )}
-
-      {/* Problem Modal Popup */}
-      {activeModal === 'problem' && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-fade-in"
-          onClick={() => setActiveModal(null)}
-        >
-          <div
-            className="w-full max-w-[420px] bg-white rounded-3xl p-5 shadow-2xl space-y-4 animate-fade-in text-slate-900"
-            onClick={(e) => e.stopPropagation()}
+        ) : (
+          <Button
+            type="button"
+            onClick={handleOpenDoorClick}
+            disabled={isUnlocking}
+            className="flex-1 h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium gap-1.5 shadow-none"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
-                <AlertCircle className="w-5 h-5 text-rose-500" />
-                <h2>Сообщить о проблеме</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="w-7 h-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {problemSent ? (
-              <div className="py-8 text-center space-y-2">
-                <div className="w-12 h-12 mx-auto rounded-full bg-[#E8F8F0] text-[#00B050] flex items-center justify-center">
-                  <Check className="w-6 h-6" />
-                </div>
-                <h3 className="text-sm font-bold text-slate-900">Спасибо за сообщение!</h3>
-                <p className="text-xs text-slate-500">Наша служба поддержки уже занимается вашей заявкой.</p>
-              </div>
+            {isUnlocking ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <form onSubmit={handleSendProblem} className="space-y-4">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-600">
-                    Описание проблемы
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={problemText}
-                    onChange={(e) => {
-                      setProblemText(e.target.value);
-                      e.target.style.height = 'auto';
-                      e.target.style.height = `${Math.max(96, e.target.scrollHeight)}px`;
-                    }}
-                    placeholder="Не работает свет, сломан замок, мусор на площадке..."
-                    required
-                    className="w-full min-h-[96px] bg-slate-50 border border-slate-200 focus:border-[#00B050] focus:bg-white rounded-2xl p-3 text-xs text-slate-900 outline-none transition-all resize-none overflow-x-hidden overflow-y-hidden break-words whitespace-pre-wrap"
-                  />
-                </div>
+              <Unlock className="w-4 h-4" />
+            )}
+            <span>{isUnlocking ? 'Открытие...' : 'Открыть дверь'}</span>
+          </Button>
+        )}
 
-                <button
+        <button
+          type="button"
+          onClick={() => setActiveModal('confirmFinish')}
+          className="flex-1 h-9 px-2.5 rounded-[10px] bg-destructive-soft hover:bg-destructive/15 text-destructive text-sm font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <X className="w-4 h-4 shrink-0" />
+          <span>{isParticipant ? 'Покинуть игру' : 'Завершить бронь'}</span>
+        </button>
+      </div>
+
+      {/* Rules Dialog (#4164:5346) */}
+      <Dialog open={activeModal === 'rules'} onOpenChange={(open) => !open && setActiveModal(null)}>
+        <DialogContent className="max-w-[400px]">
+          <DialogHeader>
+            <DialogTitle>Правила пользования площадкой</DialogTitle>
+            <DialogDescription>
+              Соблюдайте порядок на площадке во время игры.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 text-xs text-muted-foreground leading-relaxed py-1">
+            <p>1. Переобувайтесь в чистую спортивную обувь без металлических шипов.</p>
+            <p>2. Убирайте за собой мусор и соблюдайте чистоту на территории.</p>
+            <p>3. Покиньте и освободите площадку за 5 минут до окончания забронированного часа.</p>
+            <p>4. При выходе убедитесь, что дверь плотно закрыта.</p>
+          </div>
+          <DialogFooter>
+            <Button type="button" onClick={() => setActiveModal(null)} className="w-full h-10 rounded-lg">
+              Всё понятно
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Problem Dialog (#4163:4706) */}
+      <Dialog open={activeModal === 'problem'} onOpenChange={(open) => !open && setActiveModal(null)}>
+        <DialogContent className="max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>Сообщить о проблеме</DialogTitle>
+            <DialogDescription>
+              Опишите проблему на площадке, и администратор получит заявку.
+            </DialogDescription>
+          </DialogHeader>
+          {problemSent ? (
+            <div className="py-6 text-center space-y-2">
+              <div className="w-12 h-12 mx-auto rounded-full bg-mint-surface text-primary flex items-center justify-center">
+                <Check className="w-6 h-6" />
+              </div>
+              <h3 className="text-sm font-bold text-foreground">Спасибо за сообщение!</h3>
+              <p className="text-xs text-muted-foreground">Наша служба поддержки уже занимается вашей заявкой.</p>
+            </div>
+          ) : (
+            <form onSubmit={handleSendProblem} className="space-y-4">
+              <Textarea
+                rows={3}
+                value={problemText}
+                onChange={(e) => setProblemText(e.target.value)}
+                placeholder="Не работает свет, сломан замок, мусор на площадке..."
+                required
+                className="min-h-[96px] rounded-lg"
+              />
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setActiveModal(null)}
+                  className="flex-1 h-10 rounded-lg"
+                >
+                  Отменить
+                </Button>
+                <Button
                   type="submit"
-                  className="w-full bg-[#00B050] hover:bg-[#009644] text-white font-bold py-3.5 rounded-2xl flex items-center justify-center gap-2 text-xs shadow-md shadow-[#00B050]/20 transition-all cursor-pointer"
+                  disabled={isSendingProblem}
+                  className="flex-1 h-10 rounded-lg gap-1.5"
                 >
                   <Send className="w-4 h-4" />
                   <span>Отправить</span>
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
 
-      {/* Door Opened Toast Modal Popup */}
-      {activeModal === 'doorOpened' && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-fade-in"
-          onClick={() => setActiveModal(null)}
-        >
-          <div
-            className="w-full max-w-[360px] bg-white rounded-3xl p-6 shadow-2xl text-center space-y-3 animate-fade-in text-slate-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-14 h-14 mx-auto rounded-full bg-[#E8F8F0] text-[#00B050] flex items-center justify-center">
-              <DoorOpen className="w-7 h-7" />
-            </div>
-            <h3 className="text-base font-bold text-slate-900">Дверь разблокирована!</h3>
-            <p className="text-xs text-slate-500">Сигнал на открытие отправлен на смарт-замок.</p>
-            <button
+      {/* Door Opened Toast Dialog */}
+      <Dialog open={activeModal === 'doorOpened'} onOpenChange={(open) => !open && setActiveModal(null)}>
+        <DialogContent className="max-w-[360px] text-center space-y-3" showCloseButton={false}>
+          <div className="w-14 h-14 mx-auto rounded-full bg-mint-surface text-primary flex items-center justify-center">
+            <DoorOpen className="w-7 h-7" />
+          </div>
+          <DialogHeader className="text-center sm:text-center">
+            <DialogTitle>Дверь разблокирована!</DialogTitle>
+            <DialogDescription className="text-center">
+              Сигнал на открытие отправлен на смарт-замок.
+            </DialogDescription>
+          </DialogHeader>
+          <Button type="button" onClick={() => setActiveModal(null)} className="w-full h-10 rounded-lg">
+            Отлично
+          </Button>
+        </DialogContent>
+      </Dialog>
+
+      {/* Finish Booking Confirmation Dialog (#4192:14644) */}
+      <Dialog open={activeModal === 'confirmFinish'} onOpenChange={(open) => !open && setActiveModal(null)}>
+        <DialogContent className="max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle>
+              {isParticipant ? 'Покинуть совместную игру?' : 'Завершить бронирование?'}
+            </DialogTitle>
+            <DialogDescription>
+              {isParticipant
+                ? 'Вы уверены, что хотите выйти из совместной игры? Доступ к площадке будет закрыт для вас.'
+                : 'Вы уверены, что хотите завершить сеанс? Доступ к площадке будет закрыт для всех участников игры.'}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="grid grid-cols-2 gap-2 sm:justify-stretch">
+            <Button
               type="button"
+              variant="outline"
               onClick={() => setActiveModal(null)}
-              className="w-full bg-[#00B050] hover:bg-[#009644] text-white font-bold py-3 rounded-2xl text-xs transition-all cursor-pointer"
+              className="h-10 rounded-lg"
             >
-              Отлично
-            </button>
-          </div>
-        </div>
-      )}
+              Оставить бронь
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleCompleteBooking}
+              className="h-10 rounded-lg"
+            >
+              {isParticipant ? 'Да, покинуть' : 'Да, завершить'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      {/* Finish/Leave Booking Confirmation Modal */}
-      {activeModal === 'confirmFinish' && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-fade-in"
-          onClick={() => setActiveModal(null)}
-        >
-          <div
-            className="w-full max-w-[380px] bg-white rounded-3xl p-6 shadow-2xl text-center space-y-4 animate-fade-in text-slate-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className={`w-14 h-14 mx-auto rounded-full ${isParticipant ? 'bg-amber-50 text-amber-500' : 'bg-rose-50 text-rose-500'} flex items-center justify-center`}>
-              {isParticipant ? <Users className="w-7 h-7" /> : <AlertTriangle className="w-7 h-7" />}
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                {isParticipant ? 'Покинуть совместную игру?' : 'Завершить бронирование?'}
-              </h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                {isParticipant
-                  ? 'Вы уверены, что хотите выйти из совместной игры? Доступ к площадке будет закрыт для вас.'
-                  : 'Вы уверены, что хотите завершить сеанс? Доступ к площадке будет закрыт для всех участников игры.'}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="w-1/2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-2xl text-xs transition-all cursor-pointer"
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                onClick={handleCompleteBooking}
-                className={`w-1/2 ${isParticipant ? 'bg-amber-600 hover:bg-amber-700' : 'bg-rose-600 hover:bg-rose-700'} text-white font-bold py-3 rounded-2xl text-xs transition-all cursor-pointer shadow-md`}
-              >
-                {isParticipant ? 'Да, покинуть' : 'Да, завершить'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Confirm Extend 1 Hour Dialog */}
+      <Dialog open={activeModal === 'confirmExtend'} onOpenChange={(open) => !open && !isExtending && setActiveModal(null)}>
+        <DialogContent className="max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle>Продлить бронирование?</DialogTitle>
+            <DialogDescription>
+              Продлить бронирование ещё на 1 час? Сеанс будет увеличен до{' '}
+              <span className="font-semibold text-foreground">{nextEndFormatted}</span>.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="grid grid-cols-2 gap-2 sm:justify-stretch">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isExtending}
+              onClick={() => setActiveModal(null)}
+              className="h-10 rounded-lg"
+            >
+              Отмена
+            </Button>
+            <Button
+              type="button"
+              disabled={isExtending}
+              onClick={handleExtendBooking}
+              className="h-10 rounded-lg gap-1.5"
+            >
+              {isExtending ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>Да, продлить</span>}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
-      {/* Confirm Extend 1 Hour Modal Popup */}
-      {activeModal === 'confirmExtend' && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-fade-in text-slate-900"
-          onClick={() => !isExtending && setActiveModal(null)}
-        >
-          <div
-            className="w-full max-w-[380px] bg-white rounded-3xl p-6 shadow-2xl text-center space-y-4 animate-fade-in"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-14 h-14 mx-auto rounded-full bg-[#E8F8F0] text-[#00B050] flex items-center justify-center">
-              <Clock className="w-7 h-7" />
-            </div>
-            <div className="space-y-1">
-              <h3 className="text-base font-bold text-slate-900">
-                Продлить бронирование?
-              </h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                Продлить бронирование еще на 1 час? Сеанс будет увеличен до{' '}
-                <span className="font-semibold text-slate-800">{nextEndFormatted}</span>.
-              </p>
-            </div>
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                disabled={isExtending}
-                onClick={() => setActiveModal(null)}
-                className="w-1/2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3.5 rounded-2xl text-xs transition-all cursor-pointer disabled:opacity-50"
-              >
-                Отмена
-              </button>
-              <button
-                type="button"
-                disabled={isExtending}
-                onClick={handleExtendBooking}
-                className="w-1/2 bg-[#00B050] hover:bg-[#009644] text-white font-bold py-3.5 rounded-2xl text-xs transition-all shadow-md shadow-[#00B050]/20 cursor-pointer disabled:opacity-75 flex items-center justify-center gap-1.5"
-              >
-                {isExtending ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-white" />
-                ) : (
-                  <span>Да, продлить</span>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Full Screen "Участники" View */}
+      {/* Full Screen "Участники" View (#4162:4221 & #4163:5021) */}
       {activeModal === 'players' && (
-        <div className="fixed inset-0 z-50 bg-[#F8FAFC] flex flex-col animate-fade-in text-slate-900 w-full min-w-[360px]">
+        <div className="fixed inset-0 z-50 bg-secondary/40 flex flex-col animate-fade-in text-foreground w-full">
           {/* Header Bar */}
-          <div className="bg-white px-4 pt-3.5 pb-3.5 border-b border-slate-200/80 flex items-center justify-between sticky top-0 z-10 w-full shadow-xs">
-            <button
+          <div className="bg-background px-4 py-3 border-b border-border flex items-center justify-between sticky top-0 z-10 w-full">
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={() => setActiveModal(null)}
-              className="flex items-center gap-1 bg-[#E8F8F0] hover:bg-[#D2F2E2] text-[#00B050] font-bold px-3.5 py-1.5 rounded-full text-xs transition-all active:scale-95 shrink-0 cursor-pointer"
+              className="h-8 px-2.5 rounded-lg bg-mint-surface text-brand-dark hover:bg-mint-surface/80 text-xs font-medium gap-1 shadow-none"
             >
-              <ChevronLeft className="w-4 h-4 stroke-[2.5px]" />
+              <ChevronLeft className="w-4 h-4" />
               <span>Назад</span>
-            </button>
-            <h2 className="text-base font-extrabold text-slate-900 tracking-tight text-center flex-1 pr-14">
+            </Button>
+            <h2 className="text-base font-bold text-foreground tracking-tight">
               Участники
             </h2>
+            <div className="w-16" />
           </div>
 
           <div className="flex-1 overflow-y-auto w-full p-4 space-y-5">
             {/* СЕКЦИЯ А: ОРГАНИЗАТОР */}
             <div className="space-y-2">
               <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Организатор
-                </span>
-                <span className="text-[11px] font-bold text-slate-400">
-                  1 чел.
                 </span>
               </div>
 
-              <div className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between shadow-xs">
+              <div className="bg-background border border-border rounded-xl p-3.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-full bg-emerald-50 text-[#00B050] border border-emerald-200/60 flex items-center justify-center font-bold text-sm shrink-0">
+                  <div className="w-10 h-10 rounded-full bg-mint-surface text-brand-dark flex items-center justify-center font-bold text-sm shrink-0">
                     {participantsData.organizer.fullName.charAt(0).toUpperCase()}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-slate-900 text-sm truncate">
+                      <span className="font-semibold text-foreground text-sm truncate">
                         {participantsData.organizer.fullName}
                       </span>
                       {participantsData.organizer.isCurrentUser && (
-                        <span className="text-xs font-bold text-[#00B050] shrink-0">
-                          (Вы)
-                        </span>
+                        <span className="text-xs font-semibold text-brand-dark shrink-0">(Вы)</span>
                       )}
                     </div>
                     {participantsData.organizer.phone && (
-                      <span className="text-xs text-slate-400 font-medium block truncate">
+                      <span className="text-xs text-muted-foreground block truncate">
                         {participantsData.organizer.phone}
                       </span>
                     )}
                   </div>
                 </div>
-
-                <div className="shrink-0 ml-2">
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-50 text-[#00B050] border border-emerald-200/60">
-                    Организатор
-                  </span>
-                </div>
+                <Badge className="bg-mint-surface text-brand-dark border-0 shrink-0">
+                  Организатор
+                </Badge>
               </div>
             </div>
 
-            {/* СЕКЦИЯ Б: ИГРОКИ (УЧАСТНИКИ) */}
+            {/* СЕКЦИЯ Б: ИГРОКИ */}
             <div className="space-y-2">
               <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Игроки
                 </span>
-                <span className="text-[11px] font-bold text-slate-400">
+                <span className="text-xs font-medium text-muted-foreground">
                   {participantsData.participants.length} чел.
                 </span>
               </div>
 
               {isLoadingParticipants ? (
-                <div className="bg-white border border-slate-200/80 rounded-2xl p-6 flex items-center justify-center gap-2 text-slate-400 text-xs shadow-xs">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#00B050]" />
+                <div className="bg-background border border-border rounded-xl p-6 flex items-center justify-center gap-2 text-muted-foreground text-xs">
+                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
                   <span>Загрузка списка игроков...</span>
                 </div>
               ) : participantsData.participants.length === 0 ? (
-                <div className="bg-white border border-dashed border-slate-200 rounded-2xl p-8 text-center space-y-2">
-                  <div className="w-12 h-12 mx-auto rounded-full bg-slate-50 text-slate-400 flex items-center justify-center">
-                    <Users className="w-6 h-6 stroke-[1.8px]" />
+                <div className="bg-background border border-dashed border-border rounded-xl p-8 text-center space-y-3">
+                  <div className="w-12 h-12 mx-auto rounded-full bg-secondary text-muted-foreground flex items-center justify-center">
+                    <Users className="w-6 h-6" />
                   </div>
-                  <p className="text-xs font-semibold text-slate-500">
-                    Пока никто не присоединился
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    Пригласите друзей или ожидайте заявок на игру
-                  </p>
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-foreground">
+                      Пока никого нет
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Поделитесь ссылкой на игру, чтобы пригласить друзей
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      if (navigator.share) {
+                        navigator.share({
+                          title: currentBooking.venueTitle,
+                          text: `Присоединяйся к игре: ${currentBooking.venueTitle} (${currentBooking.date}, ${currentBooking.timeSlot})`,
+                          url: window.location.href,
+                        }).catch(() => {});
+                      } else if (navigator.clipboard) {
+                        navigator.clipboard.writeText(window.location.href).catch(() => {});
+                      }
+                    }}
+                    className="h-9 px-4 rounded-lg gap-1.5"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Поделиться</span>
+                  </Button>
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {participantsData.participants.map((player) => (
-                    <div
-                      key={player.id}
-                      className="bg-white border border-slate-200/80 rounded-2xl p-3.5 flex items-center justify-between shadow-xs transition-all"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-sm shrink-0">
-                          {player.fullName.charAt(0).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-slate-900 text-sm truncate">
-                              {player.fullName}
-                            </span>
-                            {player.isCurrentUser && (
-                              <span className="text-xs font-bold text-[#00B050] shrink-0">
-                                (Вы)
+                  {participantsData.participants.map((player) => {
+                    const isPending = (player.status || '').toLowerCase() === 'pending';
+                    return (
+                      <div
+                        key={player.id}
+                        className="bg-background border border-border rounded-xl p-3.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-full bg-secondary text-foreground flex items-center justify-center font-bold text-sm shrink-0">
+                            {player.fullName.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-foreground text-sm truncate">
+                                {player.fullName}
+                              </span>
+                              {player.isCurrentUser && (
+                                <span className="text-xs font-semibold text-brand-dark shrink-0">(Вы)</span>
+                              )}
+                            </div>
+                            {player.phone && (
+                              <span className="text-xs text-muted-foreground block truncate">
+                                {player.phone}
                               </span>
                             )}
                           </div>
-                          {player.phone && (
-                            <span className="text-xs text-slate-400 font-medium block truncate">
-                              {player.phone}
-                            </span>
-                          )}
                         </div>
-                      </div>
 
-                      <div className="shrink-0 ml-2">
-                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-600 border border-blue-200/60">
-                          В игре
-                        </span>
+                        {isPending && isHost ? (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleDeclineParticipant(player.id)}
+                              className="h-7 px-2 rounded-md bg-destructive-soft text-destructive hover:bg-destructive/15 text-xs"
+                            >
+                              Отклонить
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => handleApproveParticipant(player.id)}
+                              className="h-7 px-2.5 rounded-md text-xs"
+                            >
+                              Принять
+                            </Button>
+                          </div>
+                        ) : (
+                          <Badge className="bg-mint-surface text-brand-dark border-0 shrink-0">
+                            Уже в игре
+                          </Badge>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

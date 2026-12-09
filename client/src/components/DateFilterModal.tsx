@@ -1,5 +1,28 @@
+/**
+ * @file DateFilterModal.tsx
+ * @description Grounds Filter modal strictly matching Figma #4106:4323 and #4026:24991 (5 sports, date input + calendar popover, from/to time inputs, school search, single Показать CTA).
+ */
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { X, Calendar, Clock, Check } from 'lucide-react';
+import {
+  X,
+  Calendar as CalendarIcon,
+  Clock,
+  Heart,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  Check,
+} from 'lucide-react';
+import { SportType } from '../types';
+import { Language, translations } from '../i18n/translations';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 
 export interface DayItem {
   shortDay: string;
@@ -25,9 +48,8 @@ export const getUpcomingDays = (): DayItem[] => {
     const dayNum = d.getDate();
     const monthShort = monthNames[d.getMonth()];
     const dayMonth = `${dayNum} ${monthShort}`;
-
     const monthLower = monthShort.toLowerCase();
-    const displayLabel = i === 0 ? 'Сегодня' : (i === 1 ? 'Завтра' : `${dayNum} ${monthLower}`);
+    const displayLabel = i === 0 ? 'Сегодня' : i === 1 ? 'Завтра' : `${dayNum} ${monthLower}`;
     const fullDateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
     days.push({
@@ -58,6 +80,29 @@ export const FILTER_TIME_SLOTS = [
   '22:00 - 23:00',
 ];
 
+const HOURS_LIST = Array.from({ length: 16 }, (_, idx) => `${String(idx + 8).padStart(2, '0')}:00`);
+
+const FIGMA_SPORT_CHIPS: { id: SportType; icon: string; label: string }[] = [
+  { id: 'football', icon: '⚽', label: 'Футбол' },
+  { id: 'basketball', icon: '🏀', label: 'Баскетбол' },
+  { id: 'volleyball', icon: '🏐', label: 'Волейбол' },
+  { id: 'hockey', icon: '🏒', label: 'Хоккей' },
+  { id: 'table_tennis', icon: '🏓', label: 'Настольный теннис' },
+];
+
+const FULL_MONTH_NAMES = [
+  'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+  'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
+];
+
+const WEEK_DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+
+function formatIsoToDDMMYYYY(iso?: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-');
+  return `${d}.${m}.${y}`;
+}
+
 interface DateFilterModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -65,6 +110,13 @@ interface DateFilterModalProps {
   selectedDateStr?: string;
   selectedTimeSlots: string[];
   onApply: (date: string, timeSlots: string[], fullDateStr?: string) => void;
+  selectedSport?: SportType;
+  onSelectSport?: (sport: SportType) => void;
+  searchQuery?: string;
+  onSearchChange?: (q: string) => void;
+  favoritesOnly?: boolean;
+  onToggleFavoritesOnly?: (val: boolean) => void;
+  currentLang?: Language;
 }
 
 export const DateFilterModal: React.FC<DateFilterModalProps> = ({
@@ -74,12 +126,37 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
   selectedDateStr,
   selectedTimeSlots,
   onApply,
+  selectedSport = 'all',
+  onSelectSport,
+  searchQuery = '',
+  onSearchChange,
+  favoritesOnly = false,
+  onToggleFavoritesOnly,
+  currentLang = 'ru',
 }) => {
+  const t = translations[currentLang];
   const upcomingDays = useMemo(() => getUpcomingDays(), []);
+  const selectableSet = useMemo(
+    () => new Set(upcomingDays.map((d) => d.fullDateStr)),
+    [upcomingDays]
+  );
+
   const [tempFullDate, setTempFullDate] = useState<string>(
     selectedDateStr || upcomingDays[0]?.fullDateStr || ''
   );
-  const [tempSlots, setTempSlots] = useState<string[]>(selectedTimeSlots || []);
+  const [hasExplicitDate, setHasExplicitDate] = useState<boolean>(false);
+  const [timeFrom, setTimeFrom] = useState<string>('');
+  const [timeTo, setTimeTo] = useState<string>('');
+  const [tempSport, setTempSport] = useState<SportType>(selectedSport);
+  const [tempSearch, setTempSearch] = useState<string>(searchQuery);
+  const [tempFavOnly, setTempFavOnly] = useState<boolean>(favoritesOnly);
+  const [isCalendarExpanded, setIsCalendarExpanded] = useState(false);
+
+  const [calendarMonth, setCalendarMonth] = useState<{ year: number; month: number }>(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+
   const touchStartY = useRef<number | null>(null);
 
   useEffect(() => {
@@ -87,249 +164,434 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
 
     let targetDateStr = selectedDateStr;
     if (!targetDateStr) {
-      if (selectedDate === 'Сегодня') {
-        targetDateStr = upcomingDays[0]?.fullDateStr;
-      } else if (selectedDate === 'Завтра') {
-        targetDateStr = upcomingDays[1]?.fullDateStr;
-      } else {
+      if (selectedDate === 'Сегодня') targetDateStr = upcomingDays[0]?.fullDateStr;
+      else if (selectedDate === 'Завтра') targetDateStr = upcomingDays[1]?.fullDateStr;
+      else {
         const found = upcomingDays.find((d) => d.displayLabel === selectedDate || d.dayMonth === selectedDate);
         targetDateStr = found ? found.fullDateStr : upcomingDays[0]?.fullDateStr;
       }
     }
-    setTempFullDate(targetDateStr || upcomingDays[0]?.fullDateStr || '');
+    const resolvedDate = targetDateStr || upcomingDays[0]?.fullDateStr || '';
+    setTempFullDate(resolvedDate);
+    setHasExplicitDate(selectedDate !== 'Сегодня');
 
-    const isToday = targetDateStr === upcomingDays[0]?.fullDateStr;
-    const now = new Date();
-    const cStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    if (resolvedDate) {
+      const [y, m] = resolvedDate.split('-').map(Number);
+      if (y && m) setCalendarMonth({ year: y, month: m - 1 });
+    }
 
-    const validSlots = (selectedTimeSlots || []).filter((slot) => {
-      if (!isToday) return true;
-      const end = slot.split(/[-–—]/)[1]?.trim() || '23:59';
-      return cStr < end;
-    });
+    if (selectedTimeSlots && selectedTimeSlots.length > 0) {
+      const sorted = [...selectedTimeSlots].sort();
+      const firstStart = sorted[0]?.split(/[-–—]/)[0]?.trim() || '';
+      const lastEnd = sorted[sorted.length - 1]?.split(/[-–—]/)[1]?.trim() || '';
+      setTimeFrom(firstStart);
+      setTimeTo(lastEnd);
+    } else {
+      setTimeFrom('');
+      setTimeTo('');
+    }
 
-    setTempSlots(validSlots);
-  }, [isOpen, selectedDate, selectedDateStr, selectedTimeSlots, upcomingDays]);
+    setTempSport(selectedSport);
+    setTempSearch(searchQuery);
+    setTempFavOnly(favoritesOnly);
+    setIsCalendarExpanded(false);
+  }, [isOpen, selectedDate, selectedDateStr, selectedTimeSlots, selectedSport, searchQuery, favoritesOnly, upcomingDays]);
+
+  const calendarDays = useMemo(() => {
+    const { year, month } = calendarMonth;
+    const firstDay = new Date(year, month, 1);
+    const startOffset = (firstDay.getDay() + 6) % 7;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells: Array<{ dateNum: number | null; isoDate: string | null }> = [];
+
+    for (let i = 0; i < startOffset; i++) cells.push({ dateNum: null, isoDate: null });
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      cells.push({ dateNum: d, isoDate: iso });
+    }
+    return cells;
+  }, [calendarMonth]);
 
   if (!isOpen) return null;
 
-  const isTodaySelected = tempFullDate === upcomingDays[0]?.fullDateStr;
+  const isAnyModified =
+    tempSport !== 'all' ||
+    hasExplicitDate ||
+    timeFrom !== '' ||
+    timeTo !== '' ||
+    tempSearch.trim() !== '' ||
+    tempFavOnly;
 
-  const handleSelectDate = (item: DayItem) => {
-    setTempFullDate(item.fullDateStr);
-    if (item.fullDateStr === upcomingDays[0]?.fullDateStr) {
-      const now = new Date();
-      const cStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      const validSlots = tempSlots.filter((slot) => {
-        const end = slot.split(/[-–—]/)[1]?.trim() || '23:59';
-        return cStr < end;
-      });
-      setTempSlots(validSlots);
-    }
-  };
-
-  const toggleSlot = (slot: string) => {
-    if (tempSlots.includes(slot)) {
-      setTempSlots(tempSlots.filter((s) => s !== slot));
-    } else {
-      setTempSlots([...tempSlots, slot]);
-    }
+  const buildSlotsFromRange = (fromStr: string, toStr: string): string[] => {
+    if (!fromStr && !toStr) return [];
+    const fromHour = fromStr ? parseInt(fromStr.split(':')[0], 10) : 8;
+    const toHour = toStr ? parseInt(toStr.split(':')[0], 10) : 23;
+    const effectiveFrom = Math.min(fromHour, toHour - 1);
+    const effectiveTo = Math.max(effectiveFrom + 1, toHour);
+    return FILTER_TIME_SLOTS.filter((slot) => {
+      const sH = parseInt(slot.split('-')[0].trim().split(':')[0], 10);
+      return sH >= effectiveFrom && sH < effectiveTo;
+    });
   };
 
   const handleSave = () => {
     const activeDay = upcomingDays.find((d) => d.fullDateStr === tempFullDate) || upcomingDays[0];
-    onApply(activeDay.displayLabel, tempSlots, activeDay.fullDateStr);
+    const computedSlots = buildSlotsFromRange(timeFrom, timeTo);
+    if (onSelectSport) onSelectSport(tempSport);
+    if (onSearchChange) onSearchChange(tempSearch.trim());
+    if (onToggleFavoritesOnly) onToggleFavoritesOnly(tempFavOnly);
+    onApply(activeDay.displayLabel, computedSlots, activeDay.fullDateStr);
     onClose();
   };
 
   const handleReset = () => {
     const todayItem = upcomingDays[0];
     const todayFullDate = todayItem ? todayItem.fullDateStr : '';
-
-    // 1. Clear local modal state
     setTempFullDate(todayFullDate);
-    setTempSlots([]);
-
-    // 2. Immediately apply reset to global map filter
+    setHasExplicitDate(false);
+    setTimeFrom('');
+    setTimeTo('');
+    setTempSport('all');
+    setTempSearch('');
+    setTempFavOnly(false);
+    if (onSelectSport) onSelectSport('all');
+    if (onSearchChange) onSearchChange('');
+    if (onToggleFavoritesOnly) onToggleFavoritesOnly(false);
     onApply('Сегодня', [], todayFullDate);
-
-    // 3. Close modal window
     onClose();
   };
 
-  const handleClose = () => {
-    // Revert local modal selection back to currently applied global filter
-    let targetDateStr = selectedDateStr;
-    if (!targetDateStr) {
-      if (selectedDate === 'Сегодня') {
-        targetDateStr = upcomingDays[0]?.fullDateStr;
-      } else if (selectedDate === 'Завтра') {
-        targetDateStr = upcomingDays[1]?.fullDateStr;
-      } else {
-        const found = upcomingDays.find((d) => d.displayLabel === selectedDate || d.dayMonth === selectedDate);
-        targetDateStr = found ? found.fullDateStr : upcomingDays[0]?.fullDateStr;
-      }
-    }
-    setTempFullDate(targetDateStr || upcomingDays[0]?.fullDateStr || '');
-
-    const isToday = targetDateStr === upcomingDays[0]?.fullDateStr;
-    const now = new Date();
-    const cStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const validSlots = (selectedTimeSlots || []).filter((slot) => {
-      if (!isToday) return true;
-      const end = slot.split(/[-–—]/)[1]?.trim() || '23:59';
-      return cStr < end;
-    });
-    setTempSlots(validSlots);
-    onClose();
-  };
-
-  // Touch swipe down handlers to close modal
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStartY.current = e.touches[0].clientY;
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
     if (touchStartY.current !== null) {
-      const touchEndY = e.changedTouches[0].clientY;
-      const deltaY = touchEndY - touchStartY.current;
-      if (deltaY > 60) {
-        handleClose(); // Swipe down detected -> revert and close modal
+      if (e.changedTouches[0].clientY - touchStartY.current > 60) {
+        onClose();
       }
       touchStartY.current = null;
     }
   };
 
-  const now = new Date();
-  const currentHours = String(now.getHours()).padStart(2, '0');
-  const currentMins = String(now.getMinutes()).padStart(2, '0');
-  const currentTimeStr = `${currentHours}:${currentMins}`;
-
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 backdrop-blur-xs animate-fade-in"
-      onClick={handleClose}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[1px] animate-fade-in"
+      onClick={onClose}
     >
       <div
-        className="w-full max-w-[430px] bg-white border-t border-slate-200 rounded-t-3xl p-6 shadow-2xl space-y-5 animate-slide-up max-h-[85vh] overflow-y-auto mx-auto"
+        className="w-full max-w-[402px] bg-background border-t sm:border border-border rounded-t-[14px] sm:rounded-[14px] shadow-2xl flex flex-col max-h-[88vh] overflow-hidden animate-slide-up mx-auto"
         onClick={(e) => e.stopPropagation()}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
+        data-testid="filter-sheet"
       >
-        {/* Swipe Handle Indicator */}
-        <div className="w-12 h-1.5 bg-slate-300 rounded-full mx-auto -mt-2 mb-1 cursor-grab" />
-
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
-            <Calendar className="w-5 h-5 text-[#00B050]" />
-            <h2>Выбор даты и времени</h2>
-          </div>
-          <button
-            onClick={handleClose}
-            className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Date Selector (Horizontal Scroll Compact Grid) */}
-        <div className="space-y-2">
-          <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-            Дата
-          </label>
-          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
-            {upcomingDays.map((item) => {
-              const isSelected = tempFullDate === item.fullDateStr;
-              return (
-                <button
-                  key={item.fullDateStr}
-                  type="button"
-                  onClick={() => handleSelectDate(item)}
-                  className={`min-w-[64px] flex-shrink-0 text-center py-2 px-1 rounded-2xl border transition-all flex flex-col items-center justify-center cursor-pointer active:scale-95 ${
-                    isSelected
-                      ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050] font-bold shadow-xs'
-                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className="text-xs font-bold leading-tight">{item.shortDay}</span>
-                  <span className={`text-[11px] leading-tight mt-0.5 ${isSelected ? 'text-[#00B050]' : 'text-slate-400'}`}>
-                    {item.dayMonth}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Time Multiple Selection Selector */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5 text-[#00B050]" />
-              Временные слоты (множественный выбор)
-            </label>
-            {tempSlots.length > 0 && (
-              <span className="text-[11px] font-bold text-[#00B050]">
-                Выбрано: {tempSlots.length}
-              </span>
+        {/* Top Row: Title + Favorite + Close matching Figma #4106:4323 */}
+        <div className="px-4 pt-4 pb-2 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-lg font-bold text-foreground leading-7">{t.filterTitle}</h2>
+            {isAnyModified && (
+              <button
+                type="button"
+                onClick={handleReset}
+                className="text-xs font-medium text-brand-dark hover:underline cursor-pointer"
+              >
+                {t.reset}
+              </button>
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[300px] overflow-y-auto pr-0.5">
-            {FILTER_TIME_SLOTS.map((slot) => {
-              const isSelected = tempSlots.includes(slot);
-              const slotEnd = slot.split(/[-–—]/)[1]?.trim() || '23:59';
-              const isPast = isTodaySelected && currentTimeStr >= slotEnd;
+          <div className="flex items-center gap-2">
+            {onToggleFavoritesOnly && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="icon"
+                onClick={() => setTempFavOnly((prev) => !prev)}
+                className={`h-9 w-9 rounded-[10px] shadow-none ${
+                  tempFavOnly
+                    ? 'bg-mint-surface text-destructive hover:bg-mint-surface/80'
+                    : 'bg-secondary text-muted-foreground hover:text-foreground'
+                }`}
+                title="Только избранные"
+                aria-label="Только избранные"
+                aria-pressed={tempFavOnly}
+              >
+                <Heart className={`w-4 h-4 ${tempFavOnly ? 'fill-destructive text-destructive' : ''}`} />
+              </Button>
+            )}
 
-              if (isPast) {
-                return (
-                  <div
-                    key={slot}
-                    className="p-2.5 rounded-2xl border border-slate-100 bg-slate-100/60 text-slate-400 text-xs font-medium cursor-not-allowed flex items-center justify-between opacity-50 select-none"
-                    title="Время уже прошло"
-                  >
-                    <span className="line-through decoration-slate-300">{slot}</span>
-                    <span className="text-[10px] font-semibold text-slate-400">Прошло</span>
-                  </div>
-                );
-              }
-
-              return (
-                <button
-                  key={slot}
-                  type="button"
-                  onClick={() => toggleSlot(slot)}
-                  className={`relative p-2.5 px-2 rounded-2xl border flex items-center justify-center text-xs font-semibold transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050] font-bold shadow-xs'
-                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className="whitespace-nowrap text-center">{slot}</span>
-                  {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.5px] text-[#00B050] absolute right-2 top-1/2 -translate-y-1/2" />}
-                </button>
-              );
-            })}
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon"
+              onClick={onClose}
+              className="h-9 w-9 rounded-[10px] bg-secondary text-muted-foreground hover:text-foreground shadow-none"
+              aria-label="Закрыть фильтры"
+            >
+              <X className="w-4 h-4" />
+            </Button>
           </div>
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex gap-3 pt-2">
-          <button
-            type="button"
-            onClick={handleReset}
-            className="w-1/3 py-3.5 rounded-2xl border border-slate-300 text-slate-600 hover:bg-slate-100 text-xs font-semibold transition-all cursor-pointer active:scale-95"
-          >
-            Сбросить
-          </button>
-          <button
+        {/* Scrollable Filter Body */}
+        <div className="flex-1 overflow-y-auto px-4 pb-6 pt-2 space-y-4">
+          {/* Sport Chips: 5 Figma Sports (#4106:4496) */}
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium text-foreground block">
+              Вид спорта
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {FIGMA_SPORT_CHIPS.map((chip) => {
+                const isActive = tempSport === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setTempSport(isActive ? 'all' : chip.id)}
+                    className={`h-9 px-2.5 rounded-[10px] border text-sm font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-emerald-tint border-primary text-brand-dark'
+                        : 'bg-secondary border-border text-foreground hover:bg-secondary/80'
+                    }`}
+                  >
+                    <span>{chip.icon}</span>
+                    <span>{chip.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Date Input + Calendar (#4106:4503 + #4026:24991) */}
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium text-foreground block">
+              {t.dateLabel}
+            </label>
+            <button
+              type="button"
+              onClick={() => setIsCalendarExpanded((prev) => !prev)}
+              data-testid="filter-date-trigger"
+              className="w-full h-9 px-3 rounded-[10px] border border-border bg-background flex items-center justify-between text-sm transition-colors hover:border-foreground/30 cursor-pointer"
+            >
+              <span className={hasExplicitDate ? 'text-foreground font-medium' : 'text-muted-foreground'}>
+                {hasExplicitDate ? formatIsoToDDMMYYYY(tempFullDate) : '__.__.____'}
+              </span>
+              <CalendarIcon className="w-4 h-4 text-muted-foreground shrink-0" />
+            </button>
+
+            {isCalendarExpanded && (
+              <div className="rounded-[10px] border border-border bg-background p-2.5 shadow-sm space-y-3 animate-fade-in">
+                <div className="flex items-center justify-between">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() =>
+                      setCalendarMonth((prev) =>
+                        prev.month === 0
+                          ? { year: prev.year - 1, month: 11 }
+                          : { year: prev.year, month: prev.month - 1 }
+                      )
+                    }
+                    aria-label="Предыдущий месяц"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </Button>
+                  <span className="text-sm font-medium text-foreground">
+                    {FULL_MONTH_NAMES[calendarMonth.month]} {calendarMonth.year}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() =>
+                      setCalendarMonth((prev) =>
+                        prev.month === 11
+                          ? { year: prev.year + 1, month: 0 }
+                          : { year: prev.year, month: prev.month + 1 }
+                      )
+                    }
+                    aria-label="Следующий месяц"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-7 gap-1 text-center">
+                  {WEEK_DAYS.map((wd) => (
+                    <div key={wd} className="text-xs text-muted-foreground py-0.5">
+                      {wd}
+                    </div>
+                  ))}
+                  {calendarDays.map((cell, idx) => {
+                    if (!cell.dateNum || !cell.isoDate) {
+                      return <div key={`empty-${idx}`} className="h-7" />;
+                    }
+                    const isAllowed = selectableSet.has(cell.isoDate);
+                    const isSelected = hasExplicitDate && cell.isoDate === tempFullDate;
+                    return (
+                      <button
+                        key={cell.isoDate}
+                        type="button"
+                        disabled={!isAllowed}
+                        data-calendar-date={cell.isoDate}
+                        onClick={() => {
+                          if (!cell.isoDate) return;
+                          setTempFullDate(cell.isoDate);
+                          setHasExplicitDate(true);
+                          setIsCalendarExpanded(false);
+                        }}
+                        className={`h-7 w-7 mx-auto rounded-[10px] text-xs transition-colors flex items-center justify-center ${
+                          isSelected
+                            ? 'bg-primary text-primary-foreground font-semibold'
+                            : isAllowed
+                            ? 'hover:bg-secondary text-foreground cursor-pointer'
+                            : 'text-muted-foreground/40 cursor-not-allowed'
+                        }`}
+                      >
+                        {cell.dateNum}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Time From / To Side-by-side Selectors (#4106:4506) */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-foreground block">
+                По времени от
+              </label>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid="filter-time-from"
+                    className="w-full h-9 px-3 rounded-[10px] border border-border bg-background flex items-center justify-between text-sm hover:border-foreground/30 cursor-pointer"
+                  >
+                    <span className={timeFrom ? 'text-foreground' : 'text-muted-foreground'}>
+                      {timeFrom || '__:__'}
+                    </span>
+                    <Clock className="w-4 h-4 text-muted-foreground shrink-0" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  sideOffset={4}
+                  className="max-h-56 w-36 overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg z-[9999]"
+                >
+                  <DropdownMenuItem
+                    onSelect={() => setTimeFrom('')}
+                    className="text-xs text-muted-foreground rounded-md cursor-pointer"
+                  >
+                    Любое время
+                  </DropdownMenuItem>
+                  {HOURS_LIST.slice(0, -1).map((h) => (
+                    <DropdownMenuItem
+                      key={h}
+                      onSelect={() => {
+                        setTimeFrom(h);
+                        if (timeTo && timeTo <= h) {
+                          const nextH = `${String(parseInt(h, 10) + 1).padStart(2, '0')}:00`;
+                          setTimeTo(nextH);
+                        }
+                      }}
+                      className="flex items-center justify-between text-xs rounded-md cursor-pointer"
+                    >
+                      <span>{h}</span>
+                      {timeFrom === h && <Check className="w-3.5 h-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-foreground block">
+                До
+              </label>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid="filter-time-to"
+                    className="w-full h-9 px-3 rounded-[10px] border border-border bg-background flex items-center justify-between text-sm hover:border-foreground/30 cursor-pointer"
+                  >
+                    <span className={timeTo ? 'text-foreground' : 'text-muted-foreground'}>
+                      {timeTo || '__:__'}
+                    </span>
+                    <Clock className="w-4 h-4 text-muted-foreground shrink-0" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={4}
+                  className="max-h-56 w-36 overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg z-[9999]"
+                >
+                  <DropdownMenuItem
+                    onSelect={() => setTimeTo('')}
+                    className="text-xs text-muted-foreground rounded-md cursor-pointer"
+                  >
+                    Любое время
+                  </DropdownMenuItem>
+                  {HOURS_LIST.slice(1).map((h) => (
+                    <DropdownMenuItem
+                      key={h}
+                      disabled={Boolean(timeFrom && h <= timeFrom)}
+                      onSelect={() => setTimeTo(h)}
+                      className="flex items-center justify-between text-xs rounded-md cursor-pointer"
+                    >
+                      <span>{h}</span>
+                      {timeTo === h && <Check className="w-3.5 h-3.5 text-primary" />}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
+
+          {/* Search by school (#4106:4628) */}
+          {onSearchChange && (
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-foreground block">
+                Поиск по школам
+              </label>
+              <div className="relative">
+                <Search className="w-4 h-4 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Input
+                  type="text"
+                  value={tempSearch}
+                  onChange={(e) => setTempSearch(e.target.value)}
+                  placeholder="Введите номер школы"
+                  className="h-9 pl-8 pr-8 rounded-[10px] border-border bg-background text-sm"
+                />
+                {tempSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setTempSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    aria-label="Очистить"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Single Full-Width Footer CTA matching Figma #4106:4350 */}
+        <div className="bg-secondary border-t border-border p-4 shrink-0">
+          <Button
             type="button"
             onClick={handleSave}
-            className="w-2/3 py-3.5 rounded-2xl bg-[#00B050] hover:bg-[#009644] text-white text-xs font-bold transition-all shadow-md shadow-[#00B050]/20 cursor-pointer active:scale-98"
+            className="w-full h-10 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium shadow-none"
           >
-            Показать площадки{tempSlots.length > 0 ? ` (${tempSlots.length})` : ''}
-          </button>
+            Показать
+          </Button>
         </div>
       </div>
     </div>

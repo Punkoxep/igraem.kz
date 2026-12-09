@@ -7,6 +7,9 @@ import { api, UserProfile, SportEvent } from '../services/api';
 import { isFeatureEnabled } from '../config/features';
 import { EventDetailModal } from './events/EventDetailModal';
 import { getSportConfig, getSportIcon, getSportLabel } from '../config/sports';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 interface BookingsTabProps {
   bookings: Booking[];
@@ -337,14 +340,14 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-slate-50 text-slate-900 w-full animate-fade-in">
+    <div className="flex-1 flex flex-col min-h-0 bg-secondary/40 text-foreground w-full animate-fade-in">
       {/* Toast Alert */}
       {unlockToast && (
         <div
-          className={`mx-4 mt-3 p-3.5 rounded-2xl text-xs font-bold animate-fade-in flex items-center gap-2 ${
+          className={`mx-4 mt-3 p-3 rounded-xl text-xs font-semibold animate-fade-in flex items-center gap-2 ${
             unlockToast.type === 'success'
-              ? 'bg-[#E8F8F0] border border-[#00B050]/30 text-[#00B050]'
-              : 'bg-rose-50 border border-rose-200 text-rose-600'
+              ? 'bg-mint-surface border border-primary/30 text-brand-dark'
+              : 'bg-destructive-soft border border-destructive/30 text-destructive'
           }`}
         >
           {unlockToast.type === 'success' ? (
@@ -356,89 +359,44 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
         </div>
       )}
 
-      {/* White Panel Header with Segmented Control */}
-      <div className="shrink-0 bg-white px-4 pt-3 pb-3 border-b border-slate-200/80 sticky top-0 z-10 w-full">
-        <div className="relative bg-[#F8FAFC] border border-slate-200/80 p-1 rounded-2xl flex items-center h-11">
-          {/* Animated Sliding Pill Indicator */}
-          <div
-            className={`absolute top-1 bottom-1 bg-white rounded-xl shadow-xs border border-slate-200/60 transition-all duration-300 ease-out ${
-              showEvents
-                ? activeSubTab === 'upcoming'
-                  ? 'left-1 w-[calc(33.33%-3px)]'
-                  : activeSubTab === 'past'
-                  ? 'left-[calc(33.33%+1px)] w-[calc(33.33%-3px)]'
-                  : 'left-[calc(66.66%+1px)] w-[calc(33.33%-3px)]'
-                : activeSubTab === 'upcoming'
-                ? 'left-1 w-[calc(50%-4px)]'
-                : 'left-[calc(50%+2px)] w-[calc(50%-4px)]'
-            }`}
-          />
-
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('upcoming')}
-            className={`relative z-10 flex-1 h-9 px-1 text-xs text-center flex items-center justify-center transition-colors duration-200 cursor-pointer ${
-              activeSubTab === 'upcoming'
-                ? 'text-[#00B050] font-semibold'
-                : 'text-slate-500 font-semibold hover:text-slate-900'
-            }`}
-          >
-            <span>Предстоящие</span>
-            {upcomingActivities.length > 0 && (
-              <span className="ml-1.5 px-1.5 py-0.2 rounded-full bg-[#00B050] text-white text-[10px] font-bold">
-                {upcomingActivities.length}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('past')}
-            className={`relative z-10 flex-1 h-9 px-1 text-xs text-center flex items-center justify-center transition-colors duration-200 cursor-pointer ${
-              activeSubTab === 'past'
-                ? 'text-[#00B050] font-semibold'
-                : 'text-slate-500 font-semibold hover:text-slate-900'
-            }`}
-          >
-            <span>Прошедшие</span>
-            {pastActivities.length > 0 && (
-              <span className="ml-1.5 px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold">
-                {pastActivities.length}
-              </span>
-            )}
-          </button>
-          {showEvents && (
-            <button
-              type="button"
-              onClick={() => setActiveSubTab('events')}
-              className={`relative z-10 flex-1 h-9 px-1 text-xs text-center flex items-center justify-center transition-colors duration-200 cursor-pointer ${
-                activeSubTab === 'events'
-                  ? 'text-[#00B050] font-semibold'
-                  : 'text-slate-500 font-semibold hover:text-slate-900'
-              }`}
+      {/* Segmented Control Header strictly matching Figma #4161:3282 (Предстоящие | Прошедшие) */}
+      <div className="shrink-0 bg-background px-4 py-3 border-b border-border sticky top-0 z-10 w-full">
+        <Tabs
+          value={activeSubTab}
+          onValueChange={(v) => setActiveSubTab(v as 'upcoming' | 'past')}
+          className="w-full"
+        >
+          <TabsList className="w-full h-9 p-0 bg-background border border-border rounded-[10px] overflow-hidden divide-x divide-border">
+            <TabsTrigger
+              value="upcoming"
+              className="flex-1 h-full rounded-none text-sm font-medium data-[state=active]:bg-emerald-tint data-[state=active]:text-brand-dark data-[state=active]:shadow-none"
             >
-              <span>🏆 Турниры</span>
-              {totalEventsCount > 0 && (
-                <span className="ml-1.5 px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-bold">
-                  {totalEventsCount}
-                </span>
-              )}
-            </button>
-          )}
-        </div>
+              Предстоящие
+            </TabsTrigger>
+            <TabsTrigger
+              value="past"
+              className="flex-1 h-full rounded-none text-sm font-medium data-[state=active]:bg-emerald-tint data-[state=active]:text-brand-dark data-[state=active]:shadow-none"
+            >
+              Прошедшие
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-3.5 pb-24">
+      <div className="flex-1 overflow-y-auto pb-8">
         {/* Sub-Tab 1: Предстоящие */}
         {activeSubTab === 'upcoming' && (
-          <div className="space-y-3.5">
+          <div className="divide-y divide-border">
             {upcomingActivities.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2.5 shadow-xs w-full animate-fade-in my-2">
-                <Calendar className="w-10 h-10 text-slate-300 mx-auto stroke-1.5" />
-                <p className="text-slate-800 font-bold text-sm">У вас пока нет предстоящих игр и сборов</p>
-                <p className="text-slate-500 text-xs max-w-xs mx-auto leading-relaxed">
-                  Забронируйте площадку или создайте сбор команды для совместной игры
-                </p>
+              <div className="p-4">
+                <div className="bg-background rounded-xl border border-border p-8 text-center space-y-2.5 shadow-xs w-full animate-fade-in">
+                  <Calendar className="w-10 h-10 text-muted-foreground/40 mx-auto stroke-[1.5]" />
+                  <p className="text-foreground font-semibold text-sm">У вас пока нет предстоящих игр и сборов</p>
+                  <p className="text-muted-foreground text-xs max-w-xs mx-auto leading-relaxed">
+                    Забронируйте площадку или создайте сбор команды для совместной игры
+                  </p>
+                </div>
               </div>
             ) : (
               upcomingActivities.map((item) => {
@@ -450,47 +408,36 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => onOpenVenue(b)}
-                      className={`w-full text-left bg-white hover:bg-slate-50/80 border rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block ${
-                        isActive ? 'border-[#00B050]/60 ring-2 ring-[#00B050]/15' : 'border-slate-200/80 hover:border-slate-300'
+                      className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer group block ${
+                        isActive
+                          ? 'bg-emerald-tint border-l-4 border-l-primary hover:bg-mint-surface/50'
+                          : 'bg-background hover:bg-secondary/50'
                       }`}
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold border border-blue-200/60">
-                            🔒 Личная бронь
-                          </span>
-                          <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-                            {formatSportWithIcon(b.sport)}
-                          </span>
-                          {b.isParticipant ? (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold border border-amber-200/60">
-                              👥 Участник
-                            </span>
-                          ) : (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200/60">
-                              👑 Организатор
-                            </span>
-                          )}
-                          {isActive && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E8F8F0] text-[#00B050] text-[10px] font-bold border border-[#00B050]/30">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#00B050] animate-pulse" />
-                              <span>Активная бронь</span>
-                            </span>
-                          )}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-xs font-normal border-0">
+                              {formatSportWithIcon(b.sport)}
+                            </Badge>
+                            {isActive && (
+                              <Badge className="rounded-full px-2 py-0.5 text-xs font-medium bg-mint-surface text-brand-dark border-0">
+                                Уже идёт
+                              </Badge>
+                            )}
+                          </div>
+                          <h3 className="text-base font-semibold text-foreground leading-snug group-hover:text-brand-dark transition-colors">
+                            {b.venueTitle}
+                          </h3>
+                          <p className="text-xs text-muted-foreground">{b.address}</p>
+                          <p className="text-xs text-foreground/80 font-medium">
+                            {formatDateDDMMYYYY(b.date)}, {b.timeSlot}
+                          </p>
                         </div>
-                        <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
-                          {b.venueTitle}
-                        </h3>
-                        <p className="text-xs text-slate-400 font-medium">{b.address}</p>
-                        <p className="text-xs text-slate-500 font-medium">
-                          {formatDateDDMMYYYY(b.date)}, {b.timeSlot}
-                        </p>
-                      </div>
 
-                      <div className="flex justify-end pt-1">
-                        <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-0.5 transition-colors">
-                          <span>Перейти к брони</span>
-                          <ChevronRight className="w-4 h-4 stroke-[2.5px] group-hover:translate-x-0.5 transition-transform" />
+                        <div className="shrink-0 self-end flex items-center gap-0.5 text-brand-dark font-medium text-xs pt-1">
+                          <span>К брони</span>
+                          <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                         </div>
                       </div>
                     </button>
@@ -516,52 +463,50 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => onOpenLobby && onOpenLobby(l.id)}
-                      className={`w-full text-left bg-white hover:bg-slate-50/80 border rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block ${
-                        isActive ? 'border-[#00B050]/60 ring-2 ring-[#00B050]/15' : 'border-emerald-200/80 hover:border-emerald-300'
+                      className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer group block ${
+                        isActive
+                          ? 'bg-emerald-tint border-l-4 border-l-primary hover:bg-mint-surface/50'
+                          : 'bg-background hover:bg-secondary/50'
                       }`}
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold border border-emerald-300">
-                            👥 Сбор команды ({approvedCount}/{l.targetPlayers})
-                          </span>
-                          <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-                            {sportLabel}
-                          </span>
-                          {isCreator ? (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200/60">
-                              👑 Создатель сбора
-                            </span>
-                          ) : isPending ? (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-semibold border border-amber-200/60">
-                              ⏳ Заявка на рассмотрении
-                            </span>
-                          ) : (
-                            <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-semibold border border-slate-200/60">
-                              👥 Участник
-                            </span>
-                          )}
-                          {isActive && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E8F8F0] text-[#00B050] text-[10px] font-bold border border-[#00B050]/30">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#00B050] animate-pulse" />
-                              <span>Идет игра</span>
-                            </span>
-                          )}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <Badge className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-mint-surface text-brand-dark border-0">
+                              👥 Сбор ({approvedCount}/{l.targetPlayers})
+                            </Badge>
+                            <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
+                              {sportLabel}
+                            </Badge>
+                            {isCreator ? (
+                              <Badge variant="outline" className="rounded-full px-2 py-0.5 text-[10px]">
+                                Создатель
+                              </Badge>
+                            ) : isPending ? (
+                              <Badge className="rounded-full px-2 py-0.5 text-[10px] bg-warning-surface text-warning-foreground border-0">
+                                На рассмотрении
+                              </Badge>
+                            ) : null}
+                            {isActive && (
+                              <Badge className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-mint-surface text-brand-dark border-0 gap-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                                <span>Уже идёт</span>
+                              </Badge>
+                            )}
+                          </div>
+                          <h3 className="text-base font-semibold text-foreground leading-snug group-hover:text-brand-dark transition-colors">
+                            {l.title}
+                          </h3>
+                          <p className="text-xs text-foreground/80 font-medium">{locationTitle}</p>
+                          {locationSub && <p className="text-xs text-muted-foreground">{locationSub}</p>}
+                          <p className="text-xs text-foreground/80 font-medium">
+                            {startDateStr}, {timeSlotStr}
+                          </p>
                         </div>
-                        <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
-                          {l.title}
-                        </h3>
-                        <p className="text-xs text-slate-700 font-semibold">{locationTitle}</p>
-                        {locationSub && <p className="text-xs text-slate-400">{locationSub}</p>}
-                        <p className="text-xs text-slate-500 font-medium">
-                          {startDateStr}, {timeSlotStr}
-                        </p>
-                      </div>
 
-                      <div className="flex justify-end pt-1">
-                        <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-0.5 transition-colors">
-                          <span>Перейти к сбору и чату</span>
-                          <ChevronRight className="w-4 h-4 stroke-[2.5px] group-hover:translate-x-0.5 transition-transform" />
+                        <div className="shrink-0 self-end flex items-center gap-0.5 text-brand-dark font-medium text-xs pt-1">
+                          <span>К сбору</span>
+                          <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                         </div>
                       </div>
                     </button>
@@ -575,14 +520,16 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
         {/* Sub-Tab 2: Прошедшие */}
         {activeSubTab === 'past' && (
-          <div className="space-y-3.5">
+          <div className="divide-y divide-border">
             {pastActivities.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2.5 shadow-xs w-full animate-fade-in my-2">
-                <Clock className="w-10 h-10 text-slate-300 mx-auto stroke-1.5" />
-                <p className="text-slate-800 font-bold text-sm">У вас пока нет прошедших игр</p>
-                <p className="text-slate-500 text-xs max-w-xs mx-auto leading-relaxed">
-                  Здесь будут сохраняться все ваши завершенные игры с возможностью быстрого повторного бронирования
-                </p>
+              <div className="p-4">
+                <div className="bg-background rounded-xl border border-border p-8 text-center space-y-2.5 shadow-xs w-full animate-fade-in">
+                  <Clock className="w-10 h-10 text-muted-foreground/40 mx-auto stroke-[1.5]" />
+                  <p className="text-foreground font-semibold text-sm">У вас пока нет прошедших игр</p>
+                  <p className="text-muted-foreground text-xs max-w-xs mx-auto leading-relaxed">
+                    Здесь будут сохраняться ваши завершённые игры для быстрого повторного бронирования
+                  </p>
+                </div>
               </div>
             ) : (
               pastActivities.map((item) => {
@@ -593,30 +540,25 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => onSelectVenueForBooking && onSelectVenueForBooking(b.venueId)}
-                      className="w-full text-left bg-white hover:bg-slate-50/80 border border-slate-200/80 hover:border-slate-300 rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block"
+                      className="w-full text-left bg-background hover:bg-secondary/50 px-4 py-3.5 transition-colors cursor-pointer group block"
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold border border-slate-200/60">
-                            🔒 Личная бронь
-                          </span>
-                          <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
                             {formatSportWithIcon(b.sport)}
-                          </span>
+                          </Badge>
+                          <h3 className="text-base font-semibold text-foreground leading-snug group-hover:text-brand-dark transition-colors">
+                            {b.venueTitle}
+                          </h3>
+                          <p className="text-xs text-muted-foreground">{b.address}</p>
+                          <p className="text-xs text-foreground/80 font-medium">
+                            {formatDateDDMMYYYY(b.date)}, {b.timeSlot}
+                          </p>
                         </div>
-                        <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
-                          {b.venueTitle}
-                        </h3>
-                        <p className="text-xs text-slate-400 font-medium">{b.address}</p>
-                        <p className="text-xs text-slate-500 font-medium">
-                          {formatDateDDMMYYYY(b.date)}, {b.timeSlot}
-                        </p>
-                      </div>
 
-                      <div className="flex justify-end pt-1">
-                        <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-1.5 transition-colors">
-                          <RotateCcw className="w-3.5 h-3.5 stroke-[2.5px]" />
-                          <span>Забронировать снова</span>
+                        <div className="shrink-0 self-end flex items-center gap-1 text-brand-dark font-medium text-xs pt-1">
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Повторить</span>
                         </div>
                       </div>
                     </button>
@@ -635,35 +577,35 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => onOpenLobby && onOpenLobby(l.id)}
-                      className="w-full text-left bg-white hover:bg-slate-50/80 border border-slate-200/80 hover:border-slate-300 rounded-2xl p-4 shadow-xs space-y-3 transition-all cursor-pointer group active:scale-98 block"
+                      className="w-full text-left bg-background hover:bg-secondary/50 px-4 py-3.5 transition-colors cursor-pointer group block"
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200/60">
-                            👥 Сбор команды
-                          </span>
-                          <span className="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-900 text-[10px] font-normal border border-slate-200/60">
-                            {sportLabel}
-                          </span>
-                          {l.isGameVerified && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200">
-                              ✓ Игра состоялась
-                            </span>
-                          )}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
+                              👥 Сбор команды
+                            </Badge>
+                            <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
+                              {sportLabel}
+                            </Badge>
+                            {l.isGameVerified && (
+                              <Badge className="rounded-full px-2 py-0.5 text-[10px] bg-mint-surface text-brand-dark border-0">
+                                ✓ Игра состоялась
+                              </Badge>
+                            )}
+                          </div>
+                          <h3 className="text-base font-semibold text-foreground leading-snug group-hover:text-brand-dark transition-colors">
+                            {l.title}
+                          </h3>
+                          <p className="text-xs text-muted-foreground">{locationTitle}</p>
+                          <p className="text-xs text-foreground/80 font-medium">
+                            {startDateStr}, {timeSlotStr}
+                          </p>
                         </div>
-                        <h3 className="text-base font-bold text-slate-900 leading-snug group-hover:text-[#00B050] transition-colors">
-                          {l.title}
-                        </h3>
-                        <p className="text-xs text-slate-700 font-medium">{locationTitle}</p>
-                        <p className="text-xs text-slate-500 font-medium">
-                          {startDateStr}, {timeSlotStr}
-                        </p>
-                      </div>
 
-                      <div className="flex justify-end pt-1">
-                        <div className="text-[#00B050] group-hover:text-[#009644] font-bold text-xs flex items-center gap-0.5 transition-colors">
-                          <span>Посмотреть результаты и чат</span>
-                          <ChevronRight className="w-4 h-4 stroke-[2.5px] group-hover:translate-x-0.5 transition-transform" />
+                        <div className="shrink-0 self-end flex items-center gap-0.5 text-brand-dark font-medium text-xs pt-1">
+                          <span>Чат</span>
+                          <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                         </div>
                       </div>
                     </button>
@@ -677,7 +619,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
         {/* Sub-Tab 3: Мероприятия и Турниры */}
         {activeSubTab === 'events' && (
-          <div className="space-y-4">
+          <div className="p-4 space-y-4">
             {eventsLoading ? (
               <div className="p-12 text-center flex flex-col items-center justify-center gap-2">
                 <Loader2 className="w-6 h-6 text-emerald-500 animate-spin" />

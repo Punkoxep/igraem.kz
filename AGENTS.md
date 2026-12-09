@@ -16,3 +16,12 @@
 3. **Не ломать существующую логику**:
    - Не изменять структуру базы данных и схемы Prisma без явной команды на миграцию.
    - Сохранять согласованность API-контрактов, ролевой модели (RBAC) и Feature Flags.
+
+4. **Полный бэкап проекта (команда «сделай полный бэкап»)**:
+   - **Целевая папка:** `C:\Users\user\Desktop\igraem_backups` (архив вида `igraem_full_backup_YYYY-MM-DD_HH-mm.zip`).
+   - **Скрипт запуска:** `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup.ps1` (или `npm run backup`).
+   - **Обязательный состав архива:**
+     1. Исходный код проекта и текущая история Git (`.git/`), **исключая** `node_modules/`, `dist/`, `.next/`, `playwright-report/`, `test-results/`, `.pnpm-store/`, `.output/` и старые `*.zip`.
+     2. Локальный файл `.env` со всеми секретами (секреты не выводить в чат и не коммитить в Git).
+     3. Свежий SQL-дамп базы данных PostgreSQL (`_db_backup/postgres_dump.sql`), снятый из Docker-контейнера `sports_ground_db` (`pg_dump -U postgres sharing_ploshadka_db`); временная папка `_db_backup/` в проекте удаляется сразу после упаковки.
+   - **Проверка после создания:** проверить наличие внутри архива `.env`, `.git/HEAD`, непустого `_db_backup/postgres_dump.sql`, отсутствие `node_modules/` и `dist/`, а в отчёте вывести точный путь к архиву и размеры (архива, `.env`, дампа БД).

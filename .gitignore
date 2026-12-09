@@ -54,3 +54,9 @@ scripts/backup.ps1
 *.bak
 *.rar
 *.tar.gz
+
+# Local secrets & certificates
+*.pem
+*.key
+*firebase-adminsdk*.json
+mcp_config.json

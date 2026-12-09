@@ -53,3 +53,13 @@ description: >-
 
 7. **Изоляция секретов Figma**
    - Никогда не сохраняй токены Figma API (`figd_...`) в файлах проекта, `.env.example`, Git-коммитах или клиентском коде — ключ должен находиться только в локальном `mcp_config.json`.
+
+8. **Создание новых страниц и фич без макета Figma (в дизайн-системе IGRAEM.KZ)**
+   - Когда пользователь просит разработать новый экран, модалку или раздел без ссылки на Figma, **запрещено** придумывать сторонний стиль или смешивать его со старым легаси-UI.
+   - Используй только готовые примитивы из `client/src/components/ui/` (`Button`, `Dialog`, `DropdownMenu`, `Input`, `Badge`, `Avatar`, `Switch`, `Tabs`, `Toggle`, `Card`, `Alert`), а при необходимости добавляй недостающие через `npx shadcn@latest add <component>` с обязательным `React.forwardRef`.
+   - Используй только семантические токены и цвета из `client/src/index.css` (`bg-primary`, `bg-mint-surface`, `bg-destructive-soft`, `text-foreground`, `text-muted-foreground`, `border-border`, скругления `rounded-[10px]` / `rounded-2xl`) — без хардкода случайных hex-цветов и без эмодзи вместо иконок `lucide-react` или SVG из `client/src/assets/sports/`.
+   - Ориентируйся на композицию и отступы эталонных экранов проекта:
+     - `ProfileTab.tsx` — для настроек, списков и карточек;
+     - `RequestsTab.tsx` + `PlayBottomPanel.tsx` — для списков с вкладками и фильтрами;
+     - `VenueCardModal.tsx` / `CreateLobbyModal.tsx` — для модальных окон и форм.
+   - Все тексты нового экрана сразу добавляй в `client/src/i18n/translations.ts` на трёх языках (`ru`, `kk`, `en`), затем обязательно проверяй сборку `npm run client:build` и прогоняй клик-проверку каждого интерактивного элемента в Playwright на `390×844` и `1280×850`.

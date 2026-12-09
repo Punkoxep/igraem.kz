@@ -45,6 +45,7 @@ import { CheckCircle2, AlertCircle, Info, Bell, X, ChevronRight, List } from 'lu
 import { Button } from '@/components/ui/button';
 import { isGenericAddress } from './utils/geo';
 import { getKazakhstanDateString } from './utils/date';
+import { matchesGroundQuery } from './utils/searchGrounds';
 
 export const App: React.FC = () => {
   // Auth state
@@ -162,7 +163,7 @@ export const App: React.FC = () => {
   const [groundsViewMode, setGroundsViewMode] = useState<'map' | 'list'>('map');
   const [searchQuery, setSearchQuery] = useState('');
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
-  const [mapTargetCenter, setMapTargetCenter] = useState<{ lat: number; lng: number; zoom?: number } | null>(null);
+  const [mapTargetCenter, setMapTargetCenter] = useState<{ lat: number; lng: number; zoom?: number; ts?: number } | null>(null);
 
   // "Сыграем" (Play / Pickup Lobbies) UI state
   const [playScope, setPlayScope] = useState<'all' | 'my'>('all');
@@ -1067,15 +1068,17 @@ export const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [exitUnlockedTimer]);
 
+  const cityVenues = useMemo(() => {
+    return venues.filter((venue) => venue.city === currentCity);
+  }, [venues, currentCity]);
+
   // Filtered Venues List for Map & List views
   const filteredVenues = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return venues.filter((venue) => {
-      if (venue.city !== currentCity) return false;
+    const hasSearchQuery = searchQuery.trim().length > 0;
+    return cityVenues.filter((venue) => {
       if (selectedSport !== 'all' && venue.sport !== selectedSport) return false;
-      if (query) {
-        const hay = `${venue.title || ''} ${venue.address || ''}`.toLowerCase();
-        if (!hay.includes(query)) return false;
+      if (hasSearchQuery && !matchesGroundQuery(venue, searchQuery)) {
+        return false;
       }
       
       if (selectedTimeSlots.length > 0) {
@@ -1139,7 +1142,7 @@ export const App: React.FC = () => {
 
       return true;
     });
-  }, [venues, currentCity, selectedSport, selectedDateStr, selectedTimeSlots, searchQuery]);
+  }, [cityVenues, selectedSport, selectedDateStr, selectedTimeSlots, searchQuery]);
 
   const hasActiveFilters = useMemo(() => {
     return (
@@ -2168,6 +2171,26 @@ export const App: React.FC = () => {
           onOpenFilters={() => setIsDateModalOpen(true)}
           hasActiveFilters={hasActiveFilters}
           currentLang={currentLang}
+          venues={cityVenues}
+          filteredVenues={filteredVenues}
+          selectedSport={selectedSport}
+          onResetSportFilter={() => setSelectedSport('all')}
+          onSelectSearchResult={(venue, resetSport) => {
+            if (resetSport || (selectedSport !== 'all' && venue.sport !== selectedSport)) {
+              setSelectedSport('all');
+            }
+            if (selectedTimeSlots.length > 0) {
+              setSelectedTimeSlots([]);
+            }
+            if (activeTab !== 'map') {
+              handleTabChange('map');
+            }
+            if (groundsViewMode !== 'map') {
+              setGroundsViewMode('map');
+            }
+            setMapTargetCenter({ lat: venue.lat, lng: venue.lng, zoom: 17, ts: Date.now() });
+            setSelectedVenue(venue);
+          }}
         />
       )}
 

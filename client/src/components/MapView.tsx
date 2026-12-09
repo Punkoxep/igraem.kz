@@ -22,7 +22,7 @@ interface MapViewProps {
   lobbies?: PickupLobby[];
   onSelectLobby?: (lobby: PickupLobby) => void;
   selectedSport?: SportType;
-  targetCenter?: { lat: number; lng: number; zoom?: number } | null;
+  targetCenter?: { lat: number; lng: number; zoom?: number; ts?: number } | null;
   isPickingMapPoint?: boolean;
   onMapPointPicked?: (coords: { lat: number; lng: number; address?: string }) => void;
   onCancelPickMapPoint?: () => void;
@@ -166,10 +166,15 @@ export const MapView: React.FC<MapViewProps> = ({
     }
   }, [currentCity, triggerInvalidateSize]);
 
-  // Programmatic map re-centering (e.g. after creating a custom lobby)
+  // Programmatic map re-centering (e.g. search selection or creating a custom lobby)
   useEffect(() => {
     if (mapRef.current && targetCenter) {
-      mapRef.current.setView([targetCenter.lat, targetCenter.lng], targetCenter.zoom ?? 16, { animate: true });
+      const zoom = targetCenter.zoom ?? 16;
+      if (typeof mapRef.current.flyTo === 'function') {
+        mapRef.current.flyTo([targetCenter.lat, targetCenter.lng], zoom, { animate: true, duration: 0.7 });
+      } else {
+        mapRef.current.setView([targetCenter.lat, targetCenter.lng], zoom, { animate: true });
+      }
     }
   }, [targetCenter]);
 

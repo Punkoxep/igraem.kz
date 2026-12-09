@@ -2,10 +2,12 @@
  * @file GroundsBottomPanel.tsx
  * @description Bottom upper panel strictly matching Figma #4029:27678 & #4036:3197: Search + Карта/Площадки | Мои Брони + Filter.
  */
-import React, { useState } from 'react';
-import { Search, ListFilter, X } from 'lucide-react';
-import { ActiveTab } from '../types';
+import React, { useMemo, useState } from 'react';
+import { Search, ListFilter, X, MapPin } from 'lucide-react';
+import { ActiveTab, SportType, Venue } from '../types';
 import { Language, translations } from '../i18n/translations';
+import { getSportIcon } from '../config/sports';
+import { searchGroundsWithFallback } from '../utils/searchGrounds';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
@@ -19,6 +21,11 @@ interface GroundsBottomPanelProps {
   onOpenFilters: () => void;
   hasActiveFilters: boolean;
   currentLang: Language;
+  venues?: Venue[];
+  filteredVenues?: Venue[];
+  selectedSport?: SportType;
+  onResetSportFilter?: () => void;
+  onSelectSearchResult?: (venue: Venue, resetSport: boolean) => void;
 }
 
 export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
@@ -30,16 +37,138 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
   onOpenFilters,
   hasActiveFilters,
   currentLang,
+  venues = [],
+  filteredVenues = [],
+  selectedSport = 'all',
+  onResetSportFilter,
+  onSelectSearchResult,
 }) => {
   const t = translations[currentLang];
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isSuggestionsDismissed, setIsSuggestionsDismissed] = useState(false);
 
   const isGroundsActive = activeTab === 'map';
   const isBookingsActive = activeTab === 'bookings';
   const leftLabel = activeTab === 'map' && groundsViewMode === 'map' ? t.mapView : t.groundsToggle;
 
+  const searchResult = useMemo(
+    () =>
+      searchGroundsWithFallback({
+        query: searchQuery,
+        filteredVenues,
+        cityVenues: venues,
+        activeSport: selectedSport,
+      }),
+    [searchQuery, filteredVenues, venues, selectedSport]
+  );
+
+  const showSuggestions =
+    isSearchOpen && searchQuery.trim().length > 0 && !isSuggestionsDismissed;
+
   return (
-    <div className="shrink-0 w-full bg-background border-t border-border z-20">
+    <div className="relative shrink-0 w-full bg-background border-t border-border z-20">
+      {/* Dropdown Suggestions Above Search Input */}
+      {showSuggestions && (
+        <div className="absolute bottom-full left-0 right-0 px-4 pb-2 z-30 pointer-events-auto">
+          <div
+            data-testid="grounds-search-dropdown"
+            role="listbox"
+            aria-label={t.searchResultsLabel}
+            className="w-full max-h-[260px] overflow-y-auto bg-white border border-border rounded-2xl shadow-lg divide-y divide-border animate-fade-in"
+          >
+            {searchResult.isFallbackAllSports && (
+              <div className="px-3.5 py-2 bg-mint-surface flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-brand-dark truncate">
+                  {t.searchHiddenBySportHint}
+                </span>
+                {onResetSportFilter && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="search-reset-sport-btn"
+                    onClick={() => onResetSportFilter()}
+                    className="h-7 px-2.5 rounded-[10px] text-xs border-primary/30 bg-white text-brand-dark hover:bg-secondary/60 shrink-0 shadow-none"
+                  >
+                    {t.searchResetSportFilter}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {searchResult.matches.length > 0 ? (
+              searchResult.matches.map((venue) => {
+                const rawSports: string[] = Array.isArray((venue as any).sports) && (venue as any).sports.length > 0
+                  ? (venue as any).sports
+                  : [venue.sport];
+                return (
+                  <button
+                    key={venue.id}
+                    type="button"
+                    role="option"
+                    data-testid="ground-search-item"
+                    data-venue-id={venue.id}
+                    onClick={() => {
+                      setIsSuggestionsDismissed(true);
+                      onSelectSearchResult?.(venue, searchResult.isFallbackAllSports);
+                    }}
+                    className="w-full px-3.5 py-2.5 text-left hover:bg-secondary/70 transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold text-foreground truncate">
+                        {venue.title}
+                      </div>
+                      <div className="text-xs text-muted-foreground truncate mt-0.5 flex items-center gap-1">
+                        <MapPin className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{venue.address}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {rawSports.map((sp) => (
+                        <span
+                          key={sp}
+                          aria-hidden="true"
+                          className="inline-flex items-center justify-center w-7 h-7 rounded-[10px] bg-secondary text-[15px] leading-none shrink-0"
+                        >
+                          {getSportIcon(sp)}
+                        </span>
+                      ))}
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              <div
+                data-testid="grounds-search-empty"
+                className="px-4 py-5 text-center space-y-1.5"
+              >
+                <Search className="w-5 h-5 mx-auto text-muted-foreground" />
+                <div className="text-sm font-medium text-foreground">
+                  {t.searchGroundsEmpty}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {t.searchGroundsEmptyHint}
+                </div>
+                {selectedSport !== 'all' && onResetSportFilter && (
+                  <div className="pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="search-empty-reset-sport-btn"
+                      onClick={() => onResetSportFilter()}
+                      className="h-8 px-3 rounded-[10px] text-xs border-border bg-background text-foreground hover:bg-secondary/70 shadow-none"
+                    >
+                      {t.searchResetSportFilter}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Collapsible Inline Search Input */}
       {isSearchOpen && (
         <div className="px-4 pt-2.5 pb-1 flex items-center gap-2 border-b border-border bg-secondary/40 animate-fade-in">
@@ -47,8 +176,13 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
             <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               type="text"
+              data-testid="grounds-search-input"
               value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
+              onFocus={() => setIsSuggestionsDismissed(false)}
+              onChange={(e) => {
+                setIsSuggestionsDismissed(false);
+                onSearchChange(e.target.value);
+              }}
               placeholder={t.searchSchoolsPlaceholder}
               className="h-9 pl-9 pr-8 bg-background border-border rounded-[10px] text-sm"
               autoFocus
@@ -56,7 +190,10 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => onSearchChange('')}
+                onClick={() => {
+                  setIsSuggestionsDismissed(false);
+                  onSearchChange('');
+                }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 aria-label="Очистить поиск"
               >
@@ -68,8 +205,10 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
             type="button"
             variant="ghost"
             size="sm"
+            data-testid="grounds-search-close"
             onClick={() => {
               onSearchChange('');
+              setIsSuggestionsDismissed(false);
               setIsSearchOpen(false);
             }}
             className="h-9 px-2.5 text-xs text-muted-foreground hover:text-foreground shrink-0"
@@ -89,6 +228,7 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
             if (!isGroundsActive) {
               onSelectTab('map');
             }
+            setIsSuggestionsDismissed(false);
             setIsSearchOpen((prev) => !prev);
           }}
           className={`h-9 w-9 rounded-[10px] shrink-0 shadow-none ${

@@ -122,8 +122,8 @@ export const translations = {
 
     // Auth Screen
     auth: {
-      title: "Вход в IGRAEM.KZ",
-      subtitle: "Введите номер телефона и пароль для входа",
+      title: "Войдите или зарегистрируйтесь",
+      subtitle: "Кнопка регистрации находится внизу",
       phoneLabel: "Телефон",
       passwordLabel: "Пароль",
       passwordPlaceholder: "Введите пароль",
@@ -133,14 +133,15 @@ export const translations = {
       notRegisteredText: "Если вы не зарегистрированы",
       registerButton: "Зарегистрироваться",
       googleAuthTitle: "Войти через Google",
+      googleRegisterTitle: "Зарегистрироваться через Google",
       
       // Register
       regTitle: "Регистрация",
       regSubtitle: "",
       emailLabel: "Email",
-      emailPlaceholder: "Email",
+      emailPlaceholder: "Введите Email",
       fullNameLabel: "Фамилия Имя Отчество",
-      fullNamePlaceholder: "Введите фамилию, имя и отчество",
+      fullNamePlaceholder: "Введите ФИО",
       regPasswordPlaceholder: "Введите пароль",
       confirmPasswordLabel: "Повторите пароль",
       confirmPasswordPlaceholder: "Повторите пароль",
@@ -153,7 +154,7 @@ export const translations = {
       
       // Forgot Password
       forgotTitle: "Восстановление пароля",
-      forgotSubtitle: "Введите ваш Email, указанный при регистрации. Мы вышлем ссылку для установки нового пароля.",
+      forgotSubtitle: "Введите ваш Email, указанный при регистрации.\nМы вышлем ссылку для установки нового пароля.",
       sendLinkButton: "Отправить ссылку",
       backToLogin: "Вернуться к авторизации",
       letterSent: "Ссылка на изменение пароля отправлена на ваш email",
@@ -168,7 +169,7 @@ export const translations = {
       passwordMinLength: "Пароль должен быть длиной не менее 6 символов",
       passwordsDoNotMatch: "Введенные пароли не совпадают",
       mustAgreeTerms: "Пожалуйста, примите правила пользования сервисом",
-      loginError: "Неверный номер телефона или пароль",
+      loginError: "Неверные имя пользователя или пароль",
       regError: "Ошибка при регистрации. Проверьте правильность введенных данных.",
       backBtn: "Назад",
       close: "Закрыть",
@@ -290,8 +291,8 @@ export const translations = {
 
     // Auth Screen
     auth: {
-      title: "IGRAEM.KZ жүйесіне кіру",
-      subtitle: "Кіру үшін телефон нөмірі мен құпиясөзді енгізіңіз",
+      title: "Кіріңіз немесе тіркеліңіз",
+      subtitle: "Тіркелу батырмасы төменде орналасқан",
       phoneLabel: "Телефон",
       passwordLabel: "Құпиясөз",
       passwordPlaceholder: "Құпиясөзді енгізіңіз",
@@ -301,14 +302,15 @@ export const translations = {
       notRegisteredText: "Егер тіркелмеген болсаңыз",
       registerButton: "Тіркелу",
       googleAuthTitle: "Google арқылы кіру",
+      googleRegisterTitle: "Google арқылы тіркелу",
       
       // Register
       regTitle: "Тіркелу",
       regSubtitle: "",
       emailLabel: "Email",
-      emailPlaceholder: "Email",
+      emailPlaceholder: "Email енгізіңіз",
       fullNameLabel: "Тегі Аты Әкесінің аты",
-      fullNamePlaceholder: "Тегі, аты және әкесінің атын енгізіңіз",
+      fullNamePlaceholder: "ТАӘ енгізіңіз",
       regPasswordPlaceholder: "Құпиясөзді енгізіңіз",
       confirmPasswordLabel: "Құпиясөзді қайталаңыз",
       confirmPasswordPlaceholder: "Құпиясөзді қайталаңыз",
@@ -458,8 +460,8 @@ export const translations = {
 
     // Auth Screen
     auth: {
-      title: "Log in to IGRAEM.KZ",
-      subtitle: "Enter your phone number and password to log in",
+      title: "Sign in or sign up",
+      subtitle: "The sign-up button is at the bottom",
       phoneLabel: "Phone",
       passwordLabel: "Password",
       passwordPlaceholder: "Enter password",
@@ -469,12 +471,13 @@ export const translations = {
       notRegisteredText: "Don't have an account?",
       registerButton: "Sign Up",
       googleAuthTitle: "Continue with Google",
+      googleRegisterTitle: "Sign up with Google",
       
       // Register
       regTitle: "Sign Up",
       regSubtitle: "",
       emailLabel: "Email",
-      emailPlaceholder: "Email",
+      emailPlaceholder: "Enter Email",
       fullNameLabel: "Full Name",
       fullNamePlaceholder: "Enter full name",
       regPasswordPlaceholder: "Enter password",

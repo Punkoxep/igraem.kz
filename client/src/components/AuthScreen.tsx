@@ -1,28 +1,50 @@
+/**
+ * @file AuthScreen.tsx
+ * @description Экран входа, регистрации и восстановления пароля IGRAEM.KZ на базе shadcn/ui по макету Figma (4106:7127).
+ */
+
 import React, { useState } from 'react';
 import {
-  ChevronDown,
-  ChevronLeft,
-  X,
+  ArrowLeft,
   Check,
+  ChevronDown,
   Eye,
   EyeOff,
-  User,
-  FileText,
-  CheckCircle2,
-  AlertCircle,
-  ArrowLeft,
-  Mail,
-  ShieldCheck
+  X,
 } from 'lucide-react';
 import { api, UserProfile } from '../services/api';
 import { Language, LANGUAGE_NAMES, translations } from '../i18n/translations';
-
 import {
   extractKzPhoneDigits,
   formatKazakhstanPhoneDigits,
   handlePhoneChange,
   handlePhoneKeyDown,
 } from '../utils/phoneMask';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Separator } from '@/components/ui/separator';
+
+import footballBallImg from '@/assets/auth/football-ball.png';
+import basketballBallImg from '@/assets/auth/basketball-ball.png';
+import logoMarkSvg from '@/assets/auth/logo-mark.svg';
+import logoWordmarkSvg from '@/assets/auth/logo-wordmark.svg';
+import googleIconSvg from '@/assets/auth/google-icon.svg';
 
 export { formatKazakhstanPhoneDigits, extractKzPhoneDigits };
 
@@ -34,6 +56,122 @@ interface AuthScreenProps {
 }
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LANGUAGES: Language[] = ['ru', 'kk', 'en'];
+
+interface PhoneFieldProps {
+  id: string;
+  label: string;
+  digits: string;
+  onDigitsChange: (digits: string) => void;
+  hasError?: boolean;
+  autoFocus?: boolean;
+}
+
+const PhoneField: React.FC<PhoneFieldProps> = ({
+  id,
+  label,
+  digits,
+  onDigitsChange,
+  hasError = false,
+  autoFocus = false,
+}) => (
+  <div className="flex flex-col gap-1">
+    <Label htmlFor={id} className="text-sm font-medium leading-5 text-foreground">
+      {label}
+    </Label>
+    <div
+      className={cn(
+        'flex h-9 w-full items-center gap-2 rounded-lg border bg-background px-2.5 py-1 transition-[color,box-shadow]',
+        hasError
+          ? 'border-destructive ring-[3px] ring-destructive/20'
+          : 'border-input focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20'
+      )}
+    >
+      <span className="pr-1 text-sm font-medium leading-5 text-foreground shrink-0 select-none">
+        🇰🇿 +7
+      </span>
+      <input
+        id={id}
+        type="tel"
+        inputMode="tel"
+        value={formatKazakhstanPhoneDigits(digits)}
+        onChange={(e) => handlePhoneChange(e, onDigitsChange)}
+        onKeyDown={(e) => handlePhoneKeyDown(e, digits, onDigitsChange)}
+        placeholder="(000) 000-00-00"
+        required
+        autoFocus={autoFocus}
+        aria-invalid={hasError || undefined}
+        className={cn(
+          'w-full min-w-0 bg-transparent text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground',
+          hasError ? 'font-medium' : 'font-normal'
+        )}
+      />
+    </div>
+  </div>
+);
+
+interface PasswordFieldProps {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  visible: boolean;
+  onToggleVisible: () => void;
+  hasError?: boolean;
+  actionButton?: React.ReactNode;
+}
+
+const PasswordField: React.FC<PasswordFieldProps> = ({
+  id,
+  label,
+  value,
+  onChange,
+  placeholder,
+  visible,
+  onToggleVisible,
+  hasError = false,
+  actionButton,
+}) => (
+  <div className="flex flex-col gap-2">
+    <div className="flex h-5 items-center justify-between gap-2">
+      <Label htmlFor={id} className="text-sm font-medium leading-5 text-foreground">
+        {label}
+      </Label>
+      {actionButton}
+    </div>
+    <div
+      className={cn(
+        'flex h-9 w-full items-center gap-2 rounded-lg border bg-background px-2.5 py-1 transition-[color,box-shadow]',
+        hasError
+          ? 'border-destructive ring-[3px] ring-destructive/20'
+          : 'border-input focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20'
+      )}
+    >
+      <input
+        id={id}
+        type={visible ? 'text' : 'password'}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        required
+        aria-invalid={hasError || undefined}
+        className={cn(
+          'w-full min-w-0 bg-transparent text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground',
+          hasError ? 'font-medium' : 'font-normal'
+        )}
+      />
+      <button
+        type="button"
+        onClick={onToggleVisible}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+        className="text-muted-foreground hover:text-foreground shrink-0 p-0.5 transition-colors cursor-pointer"
+      >
+        {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+      </button>
+    </div>
+  </div>
+);
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onSuccess,
@@ -58,8 +196,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const activeLang: Language = currentLangProp || internalLang;
   const t = translations[activeLang]?.auth || translations.ru.auth;
 
-  const [isLangDropdownOpen, setIsLangDropdownOpen] = useState(false);
-
   const handleSelectLanguage = (lang: Language) => {
     setInternalLang(lang);
     if (typeof window !== 'undefined') {
@@ -68,7 +204,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     if (onLanguageChange) {
       onLanguageChange(lang);
     }
-    setIsLangDropdownOpen(false);
   };
 
   // --- Login State ---
@@ -93,12 +228,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   // Status & Error
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
 
   const fullLoginPhone = `+7 ${formatKazakhstanPhoneDigits(loginPhoneDigits)}`;
   const fullRegPhone = `+7 ${formatKazakhstanPhoneDigits(regPhoneDigits)}`;
 
   const GOOGLE_CLIENT_ID = (import.meta as any).env?.VITE_GOOGLE_CLIENT_ID || '';
+
+  const switchView = (nextView: 'login' | 'register' | 'forgot-password') => {
+    setAuthView(nextView);
+    setErrorMsg('');
+    setForgotSentSuccess(false);
+  };
 
   // Google Identity Services ID Token flow (returns signed JWT credential)
   const handleGoogleAuthClick = () => {
@@ -146,11 +286,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     });
   };
 
-  // Generic phone input handler (extracts 10 clean subscriber digits with cursor support)
-  const handlePhoneInputChange = (e: React.ChangeEvent<HTMLInputElement>, setter: (v: string) => void) => {
-    handlePhoneChange(e, setter);
-  };
-
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loginPhoneDigits.length < 10) {
@@ -163,7 +298,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
 
     setErrorMsg('');
-    setSuccessMsg('');
     setLoading(true);
 
     try {
@@ -208,7 +342,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
 
     setErrorMsg('');
-    setSuccessMsg('');
     setLoading(true);
 
     try {
@@ -240,13 +373,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
 
     setErrorMsg('');
-    setSuccessMsg('');
     setLoading(true);
 
     try {
       await api.forgotPassword(forgotEmail.trim().toLowerCase());
       setForgotSentSuccess(true);
-      setSuccessMsg('');
     } catch (err: any) {
       setErrorMsg(err.message || t.regError);
     } finally {
@@ -254,566 +385,451 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
+  const isRegisterView = authView === 'register';
+  const cardTitle =
+    authView === 'login'
+      ? t.title
+      : authView === 'register'
+        ? t.regTitle
+        : t.forgotTitle;
+  const cardDescription =
+    authView === 'login'
+      ? t.subtitle
+      : authView === 'register'
+        ? t.regSubtitle
+        : forgotSentSuccess
+          ? ''
+          : t.forgotSubtitle;
+
   return (
-    <div className="flex-1 flex flex-col justify-between p-6 bg-white text-slate-900 w-full relative overflow-y-auto min-h-full">
-      <div className="pt-1">
-        {/* ======================================================== */}
-        {/* TOP HEADER: 3-Column Layout (Back | Language | Close)    */}
-        {/* ======================================================== */}
-        <div className="mb-6 flex items-center justify-between relative w-full">
-          {/* Left: Round Back button (Chevron only) or empty placeholder */}
-          <div className="w-9 h-9 flex items-center justify-start shrink-0">
-            {authView !== 'login' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthView('login');
-                  setErrorMsg('');
-                  setSuccessMsg('');
-                  setForgotSentSuccess(false);
-                }}
-                className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 active:bg-gray-300 flex items-center justify-center text-slate-700 hover:text-slate-900 transition cursor-pointer"
-                title={t.backBtn || 'Назад'}
-              >
-                <ChevronLeft className="w-5 h-5 text-slate-700" />
-              </button>
-            ) : (
-              <div className="w-9 h-9" />
+    <div className="relative h-full w-full overflow-y-auto overflow-x-hidden bg-auth-bg text-foreground">
+      <div className="relative mx-auto flex min-h-full w-full max-w-[402px] flex-col items-center justify-center px-4 py-6">
+        {/* Decorative Sport Balls matching Figma 4106:7127 */}
+        <div aria-hidden="true" className="pointer-events-none select-none">
+          <img
+            src={footballBallImg}
+            alt=""
+            className={cn(
+              'absolute max-w-none object-cover',
+              isRegisterView
+                ? 'left-[123px] top-[596px] size-[390px]'
+                : 'left-[156px] top-[59px] size-[315px] blur-[2px]'
             )}
-          </div>
-
-          {/* Center: Language Switcher Dropdown (Strictly Centered) */}
-          <div className="relative flex justify-center">
-            <button
-              type="button"
-              onClick={() => setIsLangDropdownOpen(!isLangDropdownOpen)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100/90 hover:bg-slate-200/80 border border-slate-200 text-xs font-semibold text-slate-700 transition-colors cursor-pointer select-none"
-            >
-              <span>{LANGUAGE_NAMES[activeLang] || 'Русский'}</span>
-              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isLangDropdownOpen ? 'rotate-180' : ''}`} />
-            </button>
-
-            {isLangDropdownOpen && (
-              <div className="absolute top-full left-1/2 -translate-x-1/2 mt-1.5 w-32 bg-white rounded-xl shadow-lg border border-slate-100 py-1 z-30 animate-fade-in">
-                <button
-                  type="button"
-                  onClick={() => handleSelectLanguage('ru')}
-                  className={`w-full text-left px-3 py-1.5 text-xs font-medium transition-colors ${activeLang === 'ru' ? 'text-[#00B050] bg-[#E8F8F0] font-bold' : 'text-slate-700 hover:bg-slate-50'}`}
-                >
-                  Русский
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectLanguage('kk')}
-                  className={`w-full text-left px-3 py-1.5 text-xs font-medium transition-colors ${activeLang === 'kk' ? 'text-[#00B050] bg-[#E8F8F0] font-bold' : 'text-slate-700 hover:bg-slate-50'}`}
-                >
-                  Қазақша
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectLanguage('en')}
-                  className={`w-full text-left px-3 py-1.5 text-xs font-medium transition-colors ${activeLang === 'en' ? 'text-[#00B050] bg-[#E8F8F0] font-bold' : 'text-slate-700 hover:bg-slate-50'}`}
-                >
-                  English
-                </button>
-              </div>
+          />
+          <img
+            src={basketballBallImg}
+            alt=""
+            className={cn(
+              'absolute max-w-none object-cover',
+              isRegisterView
+                ? '-left-[87px] -top-[25px] size-[320px]'
+                : '-left-[72px] top-[33px] size-[320px]'
             )}
-          </div>
-
-          {/* Right: Close Button ✕ (Always present if onClose is provided) */}
-          <div className="w-9 h-9 flex items-center justify-end shrink-0">
-            {onClose ? (
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 active:bg-gray-300 flex items-center justify-center text-slate-500 hover:text-slate-800 transition cursor-pointer"
-                title={t.close || 'Закрыть'}
-              >
-                <X className="w-5 h-5" />
-              </button>
-            ) : (
-              <div className="w-9 h-9" />
-            )}
-          </div>
+          />
         </div>
 
-        {/* Global Error Banner */}
-        {errorMsg && (
-          <div className="mb-4 p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-xs font-semibold text-rose-600 animate-fade-in flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-            <span>{errorMsg}</span>
-          </div>
-        )}
+        <Card
+          className={cn(
+            'relative z-10 w-full max-w-[370px] rounded-xl border border-border bg-card shadow-sm animate-fade-in',
+            isRegisterView ? 'gap-4 pt-6 pb-8' : authView === 'forgot-password' ? 'gap-6 pt-6 pb-8' : 'gap-6 py-6'
+          )}
+        >
+          {onClose && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={onClose}
+              title={t.close || 'Закрыть'}
+              aria-label={t.close || 'Закрыть'}
+              className="absolute top-3 right-3 rounded-lg text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-4" />
+            </Button>
+          )}
 
-        {/* Global Success Banner */}
-        {successMsg && !forgotSentSuccess && (
-          <div className="mb-4 p-3.5 bg-[#E8F8F0] border border-[#00B050]/30 rounded-2xl text-xs font-bold text-[#00B050] animate-fade-in flex items-start gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#00B050] shrink-0 mt-0.5" />
-            <span>{successMsg}</span>
-          </div>
-        )}
-
-        {/* ======================================================== */}
-        {/* VIEW 1: LOGIN                                            */}
-        {/* ======================================================== */}
-        {authView === 'login' && (
-          <div className="animate-fade-in">
-            {/* Header Title */}
-            <div className="mb-6 text-center">
-              <h1 className="text-2xl font-black text-[#0F172A] tracking-tight mb-1">
-                {t.title}
-              </h1>
-              <p className="text-xs text-slate-500">
-                {t.subtitle}
-              </p>
-            </div>
-
-            {/* Login Form */}
-            <form onSubmit={handlePasswordLogin} className="space-y-4">
-              {/* Phone Input */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">
-                  {t.phoneLabel}
-                </label>
-                <div className="flex items-center bg-white border border-slate-300 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl overflow-hidden transition-all shadow-xs">
-                  <div className="flex items-center gap-1.5 px-3.5 py-3.5 bg-slate-50 border-r border-slate-200 shrink-0 select-none">
-                    <span className="text-lg leading-none">🇰🇿</span>
-                    <span className="text-sm font-bold text-slate-800">+7</span>
-                  </div>
-                  <input
-                    type="tel"
-                    inputMode="tel"
-                    value={formatKazakhstanPhoneDigits(loginPhoneDigits)}
-                    onChange={(e) => handlePhoneInputChange(e, setLoginPhoneDigits)}
-                    onKeyDown={(e) => handlePhoneKeyDown(e, loginPhoneDigits, setLoginPhoneDigits)}
-                    placeholder="(771) 000-00-00"
-                    required
-                    autoFocus
-                    className="w-full py-3.5 px-3 text-slate-900 font-semibold text-sm outline-none font-mono placeholder:text-slate-400 placeholder:font-normal"
-                  />
-                </div>
-              </div>
-
-              {/* Password Input */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1.5">
-                  {t.passwordLabel}
-                </label>
-                <div className="flex items-center bg-white border border-slate-300 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl px-3.5 py-3.5 transition-all shadow-xs">
-                  <input
-                    type={showLoginPassword ? 'text' : 'password'}
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder={t.passwordPlaceholder}
-                    required
-                    className="w-full bg-transparent text-slate-900 font-semibold text-sm outline-none placeholder:text-slate-400 placeholder:font-normal"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowLoginPassword(!showLoginPassword)}
-                    className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
-                  >
-                    {showLoginPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* «Forgot password?» strictly UNDER password field, centered */}
-              <div className="text-center pt-0.5">
-                <button
+          {/* Top Centered Language Dropdown + Brand Logo */}
+          <div className="flex flex-col items-center gap-4 px-6">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
                   type="button"
-                  onClick={() => {
-                    setAuthView('forgot-password');
-                    setErrorMsg('');
-                    setSuccessMsg('');
-                    setForgotSentSuccess(false);
-                  }}
-                  className="text-xs text-[#00B050] hover:text-[#009644] font-medium hover:underline cursor-pointer transition-colors"
+                  variant="outline"
+                  className="h-9 gap-1 rounded-lg border-border bg-card px-2.5 text-sm font-medium text-foreground shadow-none hover:bg-accent"
                 >
-                  {t.forgotPassword}
-                </button>
-              </div>
-
-              {/* Primary Action Button */}
-              <button
-                type="submit"
-                disabled={loading || loginPhoneDigits.length < 10 || !loginPassword.trim()}
-                className="w-full bg-[#00B050] hover:bg-[#009644] active:scale-[0.99] text-white font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 shadow-md shadow-[#00B050]/20 transition-all text-base disabled:opacity-50 mt-3 cursor-pointer"
-              >
-                {loading ? (
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                ) : (
-                  <span>{t.submitButton}</span>
-                )}
-              </button>
-            </form>
-
-            {/* Divider */}
-            <div className="relative my-5 text-center">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-200"></div>
-              </div>
-              <div className="relative flex justify-center text-xs">
-                <span className="bg-white px-3 text-slate-400 font-medium">{t.orDivider}</span>
-              </div>
-            </div>
-
-            {/* Google Circular Button */}
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={handleGoogleAuthClick}
-                disabled={loading}
-                title={t.googleAuthTitle}
-                className="w-12 h-12 rounded-full bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 hover:border-slate-300 flex items-center justify-center shadow-xs hover:shadow-sm transition-all cursor-pointer select-none"
-              >
-                <svg className="w-6 h-6" viewBox="0 0 24 24">
-                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
-                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.26v3.15C3.26 21.36 7.34 24 12 24z"/>
-                  <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.26C.46 8.16 0 9.97 0 12s.46 3.84 1.26 5.42l4.02-3.15z"/>
-                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.26 6.58l4.02 3.15c.95-2.83 3.6-4.98 6.72-4.98z"/>
-                </svg>
-              </button>
-            </div>
-
-            {/* Bottom Registration Block */}
-            <div className="mt-8 pt-6 border-t border-slate-100 text-center">
-              <p className="text-sm text-gray-500 mb-3">{t.notRegisteredText}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthView('register');
-                  setErrorMsg('');
-                  setSuccessMsg('');
-                }}
-                className="w-full h-12 bg-[#E6F6EC] hover:bg-[#DCF3E5] active:bg-[#CDEED9] active:scale-[0.99] text-[#00A859] font-bold text-base rounded-xl flex items-center justify-center transition-all cursor-pointer select-none"
-              >
-                {t.registerButton}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ======================================================== */}
-        {/* VIEW 2: FORGOT PASSWORD                                  */}
-        {/* ======================================================== */}
-        {authView === 'forgot-password' && (
-          <div className="animate-fade-in">
-            {forgotSentSuccess ? (
-              <div className="text-center py-6 space-y-5 animate-fade-in">
-                {/* Success Checkmark Circle Badge */}
-                <div className="w-16 h-16 bg-[#E8F8F0] border-2 border-[#00B050]/20 rounded-full flex items-center justify-center mx-auto text-[#00B050] shadow-sm">
-                  <Check className="w-8 h-8 stroke-[2.5px]" />
-                </div>
-
-                {/* Title & Dynamic Email */}
-                <div className="space-y-2">
-                  <h1 className="text-2xl font-black text-[#0F172A] tracking-tight">
-                    {t.letterSent}
-                  </h1>
-                  <p className="text-sm font-bold text-slate-700 break-all px-2">
-                    {forgotEmail}
-                  </p>
-                </div>
-
-                {/* Full Width Back to Login Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthView('login');
-                    setErrorMsg('');
-                    setSuccessMsg('');
-                    setForgotSentSuccess(false);
-                  }}
-                  className="w-full bg-[#00B050] hover:bg-[#009644] active:scale-[0.99] text-white font-bold py-3.5 rounded-xl transition-all text-base mt-6 cursor-pointer shadow-md shadow-[#00B050]/20"
-                >
-                  {t.backToLoginBtn || 'Вернуться ко входу'}
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="mb-6 text-center">
-                  <h1 className="text-2xl font-black text-[#0F172A] tracking-tight mb-1">
-                    {t.forgotTitle}
-                  </h1>
-                  <p className="text-xs text-slate-500 leading-relaxed">
-                    {t.forgotSubtitle}
-                  </p>
-                </div>
-
-                <form onSubmit={handleForgotPasswordSubmit} className="space-y-4">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">
-                      {t.emailLabel}
-                    </label>
-                    <div className="flex items-center bg-white border border-slate-300 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl px-3.5 py-3.5 transition-all shadow-xs">
-                      <Mail className="w-4 h-4 text-slate-400 mr-2.5 shrink-0" />
-                      <input
-                        type="email"
-                        value={forgotEmail}
-                        onChange={(e) => setForgotEmail(e.target.value)}
-                        placeholder={t.emailPlaceholder}
-                        required
-                        autoFocus
-                        className="w-full bg-transparent text-slate-900 font-semibold text-sm outline-none placeholder:text-slate-400 placeholder:font-normal"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={loading || !forgotEmail.trim()}
-                    className="w-full bg-[#00B050] hover:bg-[#009644] active:scale-[0.99] text-white font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 shadow-md shadow-[#00B050]/20 transition-all text-base disabled:opacity-50 mt-5 cursor-pointer"
-                  >
-                    {loading ? (
-                      <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                    ) : (
-                      <span>{t.sendLinkButton}</span>
+                  <span>{LANGUAGE_NAMES[activeLang] || 'Русский'}</span>
+                  <ChevronDown className="size-4 text-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="center" className="w-36 rounded-lg">
+                {LANGUAGES.map((lang) => (
+                  <DropdownMenuItem
+                    key={lang}
+                    onSelect={() => handleSelectLanguage(lang)}
+                    className={cn(
+                      'flex items-center justify-between text-sm cursor-pointer',
+                      activeLang === lang && 'font-semibold text-primary'
                     )}
-                  </button>
-                </form>
-
-                <div className="mt-8 pt-5 border-t border-slate-100 text-center">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthView('login');
-                      setErrorMsg('');
-                      setSuccessMsg('');
-                      setForgotSentSuccess(false);
-                    }}
-                    className="text-xs font-medium text-[#00B050] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>{t.backToLogin}</span>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        )}
+                    <span>{LANGUAGE_NAMES[lang]}</span>
+                    {activeLang === lang && <Check className="size-3.5 text-primary" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-        {/* ======================================================== */}
-        {/* ======================================================== */}
-        {/* VIEW 3: REGISTRATION                                     */}
-        {/* ======================================================== */}
-        {authView === 'register' && (
-          <div className="animate-fade-in">
-            <div className="mb-5 text-center">
-              <h1 className="text-2xl font-black text-[#0F172A] tracking-tight">
-                {t.regTitle}
-              </h1>
-              {t.regSubtitle && (
-                <p className="text-xs text-slate-500 mt-1">
-                  {t.regSubtitle}
-                </p>
-              )}
+            <div className="flex items-center justify-center gap-3 select-none">
+              <img src={logoMarkSvg} alt="" className="h-12 w-10 shrink-0" />
+              <img src={logoWordmarkSvg} alt="IGRAEM.KZ" className="h-10 w-auto max-w-[199px]" />
             </div>
+          </div>
 
-            <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
-              {/* 1. Phone Number */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  {t.phoneLabel}
-                </label>
-                <div className="flex items-center bg-white border border-slate-300 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl overflow-hidden transition-all shadow-xs">
-                  <div className="flex items-center gap-1.5 px-3.5 py-3 bg-slate-50 border-r border-slate-200 shrink-0 select-none">
-                    <span className="text-lg leading-none">🇰🇿</span>
-                    <span className="text-sm font-bold text-slate-800">+7</span>
-                  </div>
-                  <input
-                    type="tel"
-                    inputMode="tel"
-                    value={formatKazakhstanPhoneDigits(regPhoneDigits)}
-                    onChange={(e) => handlePhoneInputChange(e, setRegPhoneDigits)}
-                    onKeyDown={(e) => handlePhoneKeyDown(e, regPhoneDigits, setRegPhoneDigits)}
-                    placeholder="(771) 000-00-00"
-                    required
+          <CardHeader className="gap-1 px-6">
+            <CardTitle className="text-lg font-bold leading-7 text-foreground">
+              {cardTitle}
+            </CardTitle>
+            {cardDescription ? (
+              <CardDescription className="text-xs font-normal leading-4 text-muted-foreground whitespace-pre-line">
+                {cardDescription}
+              </CardDescription>
+            ) : null}
+          </CardHeader>
+
+          <CardContent className="px-6">
+            {/* ======================================================== */}
+            {/* VIEW 1: LOGIN                                            */}
+            {/* ======================================================== */}
+            {authView === 'login' && (
+              <form noValidate onSubmit={handlePasswordLogin} className="flex flex-col gap-6">
+                <div className="flex flex-col gap-4">
+                  <PhoneField
+                    id="login-phone"
+                    label={t.phoneLabel}
+                    digits={loginPhoneDigits}
+                    onDigitsChange={(v) => {
+                      setLoginPhoneDigits(v);
+                      if (errorMsg) setErrorMsg('');
+                    }}
+                    hasError={Boolean(errorMsg)}
                     autoFocus
-                    className="w-full bg-transparent py-3 px-3 text-slate-900 font-semibold text-sm outline-none font-mono placeholder:text-slate-400 placeholder:font-normal"
                   />
-                </div>
-              </div>
 
-              {/* 2. Email */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  {t.emailLabel}
-                </label>
-                <div className="flex items-center bg-white border border-slate-300 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl px-3.5 py-3 transition-all shadow-xs">
-                  <Mail className="w-4 h-4 text-slate-400 mr-2 shrink-0" />
-                  <input
-                    type="email"
-                    value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
-                    placeholder={t.emailPlaceholder}
-                    required
-                    className="w-full bg-transparent text-slate-900 font-semibold text-sm outline-none placeholder:text-slate-400 placeholder:font-normal"
-                  />
-                </div>
-              </div>
-
-              {/* 3. Full Name */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  {t.fullNameLabel}
-                </label>
-                <div className="flex items-center bg-white border border-slate-300 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl px-3.5 py-3 transition-all shadow-xs">
-                  <User className="w-4 h-4 text-slate-400 mr-2 shrink-0" />
-                  <input
-                    type="text"
-                    value={regFullName}
-                    onChange={(e) => setRegFullName(e.target.value)}
-                    placeholder={t.fullNamePlaceholder}
-                    required
-                    className="w-full bg-transparent text-slate-900 font-semibold text-sm outline-none placeholder:text-slate-400 placeholder:font-normal"
-                  />
-                </div>
-              </div>
-
-              {/* 4. Password */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  {t.passwordLabel}
-                </label>
-                <div className="flex items-center bg-white border border-slate-300 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl px-3.5 py-3 transition-all shadow-xs">
-                  <input
-                    type={showRegPassword ? 'text' : 'password'}
-                    value={regPassword}
-                    onChange={(e) => setRegPassword(e.target.value)}
-                    placeholder={t.regPasswordPlaceholder}
-                    required
-                    className="w-full bg-transparent text-slate-900 font-semibold text-sm outline-none placeholder:text-slate-400 placeholder:font-normal"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowRegPassword(!showRegPassword)}
-                    className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
-                  >
-                    {showRegPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* 5. Confirm Password */}
-              <div>
-                <label className="text-xs font-semibold text-slate-600 block mb-1">
-                  {t.confirmPasswordLabel}
-                </label>
-                <div className="flex items-center bg-white border border-slate-300 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl px-3.5 py-3 transition-all shadow-xs">
-                  <input
-                    type={showRegConfirmPassword ? 'text' : 'password'}
-                    value={regConfirmPassword}
-                    onChange={(e) => setRegConfirmPassword(e.target.value)}
-                    placeholder={t.confirmPasswordPlaceholder}
-                    required
-                    className="w-full bg-transparent text-slate-900 font-semibold text-sm outline-none placeholder:text-slate-400 placeholder:font-normal"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowRegConfirmPassword(!showRegConfirmPassword)}
-                    className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
-                  >
-                    {showRegConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* 6. Terms Checkbox */}
-              <label
-                onClick={() => setAgreeToTerms(!agreeToTerms)}
-                className="flex items-start gap-3 pt-1 select-none cursor-pointer group"
-              >
-                <div
-                  className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 transition-all duration-200 ${
-                    agreeToTerms
-                      ? 'bg-[#00A859] border-2 border-[#00A859] shadow-xs'
-                      : 'bg-white border-2 border-slate-300 group-hover:border-[#00A859]'
-                  }`}
-                >
-                  {agreeToTerms && (
-                    <Check className="w-3.5 h-3.5 text-white stroke-[3px] animate-fade-in" />
-                  )}
-                </div>
-                <span className="text-xs text-slate-600 leading-snug">
-                  {t.agreeTerms}{' '}
-                  <span
-                    onClick={(e) => {
-                      e.stopPropagation();
+                  <PasswordField
+                    id="login-password"
+                    label={t.passwordLabel}
+                    value={loginPassword}
+                    onChange={(v) => {
+                      setLoginPassword(v);
+                      if (errorMsg) setErrorMsg('');
                     }}
-                    className="text-[#00A859] font-semibold underline hover:text-[#008f4c]"
-                  >
-                    {t.termsLink}
-                  </span>{' '}
-                  {t.agreeTermsEnd}
-                </span>
-              </label>
+                    placeholder={t.passwordPlaceholder}
+                    visible={showLoginPassword}
+                    onToggleVisible={() => setShowLoginPassword(!showLoginPassword)}
+                    hasError={Boolean(errorMsg)}
+                    actionButton={
+                      <button
+                        type="button"
+                        onClick={() => switchView('forgot-password')}
+                        className="text-sm font-medium leading-5 text-foreground hover:text-auth-bg transition-colors cursor-pointer"
+                      >
+                        {t.forgotPassword}
+                      </button>
+                    }
+                  />
+                </div>
 
-              {/* Primary Action Button */}
-              <button
-                type="submit"
-                disabled={loading || !regFullName.trim() || regPhoneDigits.length < 10 || !regEmail.trim() || !regPassword || !regConfirmPassword || !agreeToTerms}
-                className="w-full bg-[#00B050] hover:bg-[#009644] active:scale-[0.99] text-white font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 shadow-md shadow-[#00B050]/20 transition-all text-base disabled:opacity-50 mt-4 cursor-pointer"
-              >
-                {loading ? (
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                ) : (
-                  <span>{t.registerButton}</span>
+                {errorMsg && (
+                  <p role="alert" className="text-center text-sm font-medium leading-5 text-destructive">
+                    {errorMsg}
+                  </p>
                 )}
-              </button>
-            </form>
 
-            {/* Divider */}
-            <div className="relative my-5 text-center">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-200"></div>
-              </div>
-              <div className="relative flex justify-center text-xs">
-                <span className="bg-white px-3 text-slate-400 font-medium">{t.orRegisterDivider || t.orDivider}</span>
-              </div>
-            </div>
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-4">
+                    <Button
+                      type="submit"
+                      disabled={loading}
+                      className="h-9 w-full rounded-lg bg-primary text-sm font-medium text-primary-foreground hover:bg-auth-bg shadow-none"
+                    >
+                      {loading ? (
+                        <span className="size-4 rounded-full border-2 border-primary-foreground border-t-transparent animate-spin" />
+                      ) : (
+                        t.submitButton
+                      )}
+                    </Button>
 
-            {/* Google Circular Button */}
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={handleGoogleAuthClick}
-                disabled={loading}
-                title={t.googleAuthTitle}
-                className="w-12 h-12 rounded-full bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 hover:border-slate-300 flex items-center justify-center shadow-xs hover:shadow-sm transition-all cursor-pointer select-none"
-              >
-                <svg className="w-6 h-6" viewBox="0 0 24 24">
-                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
-                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.26v3.15C3.26 21.36 7.34 24 12 24z"/>
-                  <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.26C.46 8.16 0 9.97 0 12s.46 3.84 1.26 5.42l4.02-3.15z"/>
-                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.26 6.58l4.02 3.15c.95-2.83 3.6-4.98 6.72-4.98z"/>
-                </svg>
-              </button>
-            </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleGoogleAuthClick}
+                      disabled={loading}
+                      className="h-9 w-full gap-1.5 rounded-lg border-border bg-card text-sm font-medium text-foreground shadow-none hover:bg-accent"
+                    >
+                      <img src={googleIconSvg} alt="" aria-hidden="true" className="size-4 shrink-0" />
+                      <span>{t.googleAuthTitle}</span>
+                    </Button>
+                  </div>
 
-            {/* Bottom Login Switch Block */}
-            <div className="mt-8 pt-6 border-t border-slate-100 text-center">
-              <p className="text-sm text-gray-500 mb-3">{t.alreadyRegisteredText}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthView('login');
-                  setErrorMsg('');
-                  setSuccessMsg('');
-                }}
-                className="w-full h-12 bg-[#E6F6EC] hover:bg-[#DCF3E5] active:bg-[#CDEED9] active:scale-[0.99] text-[#00A859] font-bold text-base rounded-xl flex items-center justify-center transition-all cursor-pointer select-none"
-              >
-                {t.loginLinkButton}
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+                  <div className="flex items-center gap-2">
+                    <Separator className="flex-1 bg-border" />
+                    <span className="text-sm font-normal leading-5 text-muted-foreground whitespace-nowrap">
+                      {t.notRegisteredText}
+                    </span>
+                    <Separator className="flex-1 bg-border" />
+                  </div>
 
-      {/* Footer Security Badge */}
-      <div className="pb-1 pt-6 border-t border-slate-100 flex items-center justify-center gap-1.5 text-slate-400 text-xs font-medium">
-        <ShieldCheck className="w-4 h-4 text-[#00B050]" />
-        <span>{t.protectedBadge}</span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => switchView('register')}
+                    className="h-9 w-full rounded-lg bg-secondary text-sm font-medium text-secondary-foreground hover:bg-border/70 shadow-none"
+                  >
+                    {t.registerButton}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {/* ======================================================== */}
+            {/* VIEW 2: FORGOT PASSWORD                                  */}
+            {/* ======================================================== */}
+            {authView === 'forgot-password' && (
+              forgotSentSuccess ? (
+                <div className="flex flex-col items-center gap-5 py-2 text-center animate-fade-in">
+                  <div className="flex size-14 items-center justify-center rounded-full border border-primary/25 bg-primary/10 text-primary">
+                    <Check className="size-7 stroke-[2.5px]" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <p className="text-base font-bold text-foreground">{t.letterSent}</p>
+                    <p className="break-all text-sm font-medium text-muted-foreground">{forgotEmail}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    onClick={() => switchView('login')}
+                    className="h-9 w-full rounded-lg bg-primary text-sm font-medium text-primary-foreground hover:bg-auth-bg shadow-none"
+                  >
+                    {t.backToLoginBtn || 'Вернуться ко входу'}
+                  </Button>
+                </div>
+              ) : (
+                <form noValidate onSubmit={handleForgotPasswordSubmit} className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="forgot-email" className="text-sm font-medium leading-5 text-foreground">
+                      {t.emailLabel}
+                    </Label>
+                    <Input
+                      id="forgot-email"
+                      type="email"
+                      value={forgotEmail}
+                      onChange={(e) => {
+                        setForgotEmail(e.target.value);
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      placeholder={t.emailPlaceholder}
+                      required
+                      autoFocus
+                      aria-invalid={Boolean(errorMsg) || undefined}
+                      className={cn(
+                        'h-9 rounded-lg border-input bg-background px-2.5 text-sm shadow-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20',
+                        errorMsg && 'border-destructive ring-[3px] ring-destructive/20'
+                      )}
+                    />
+                  </div>
+
+                  {errorMsg && (
+                    <p role="alert" className="text-center text-sm font-medium leading-5 text-destructive">
+                      {errorMsg}
+                    </p>
+                  )}
+
+                  <div className="flex flex-col gap-4">
+                    <Button
+                      type="submit"
+                      disabled={loading}
+                      className="h-9 w-full rounded-lg bg-primary text-sm font-medium text-primary-foreground hover:bg-auth-bg shadow-none"
+                    >
+                      {loading ? (
+                        <span className="size-4 rounded-full border-2 border-primary-foreground border-t-transparent animate-spin" />
+                      ) : (
+                        t.sendLinkButton
+                      )}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => switchView('login')}
+                      className="h-9 w-full gap-1.5 rounded-lg border-border bg-card text-sm font-medium text-foreground shadow-none hover:bg-accent"
+                    >
+                      <ArrowLeft className="size-4 shrink-0" />
+                      <span>{t.backToLogin}</span>
+                    </Button>
+                  </div>
+                </form>
+              )
+            )}
+
+            {/* ======================================================== */}
+            {/* VIEW 3: REGISTRATION                                     */}
+            {/* ======================================================== */}
+            {authView === 'register' && (
+              <form noValidate onSubmit={handleRegisterSubmit} className="flex flex-col gap-6">
+                <div className="flex flex-col gap-4">
+                  <PhoneField
+                    id="reg-phone"
+                    label={t.phoneLabel}
+                    digits={regPhoneDigits}
+                    onDigitsChange={(v) => {
+                      setRegPhoneDigits(v);
+                      if (errorMsg) setErrorMsg('');
+                    }}
+                    autoFocus
+                  />
+
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="reg-email" className="text-sm font-medium leading-5 text-foreground">
+                      {t.emailLabel}
+                    </Label>
+                    <Input
+                      id="reg-email"
+                      type="email"
+                      value={regEmail}
+                      onChange={(e) => {
+                        setRegEmail(e.target.value);
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      placeholder={t.emailPlaceholder}
+                      required
+                      className="h-9 rounded-lg border-input bg-background px-2.5 text-sm shadow-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor="reg-fullname" className="text-sm font-medium leading-5 text-foreground">
+                      {t.fullNameLabel}
+                    </Label>
+                    <Input
+                      id="reg-fullname"
+                      type="text"
+                      value={regFullName}
+                      onChange={(e) => {
+                        setRegFullName(e.target.value);
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      placeholder={t.fullNamePlaceholder}
+                      required
+                      className="h-9 rounded-lg border-input bg-background px-2.5 text-sm shadow-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20"
+                    />
+                  </div>
+
+                  <PasswordField
+                    id="reg-password"
+                    label={t.passwordLabel}
+                    value={regPassword}
+                    onChange={(v) => {
+                      setRegPassword(v);
+                      if (errorMsg) setErrorMsg('');
+                    }}
+                    placeholder={t.regPasswordPlaceholder}
+                    visible={showRegPassword}
+                    onToggleVisible={() => setShowRegPassword(!showRegPassword)}
+                  />
+
+                  <PasswordField
+                    id="reg-confirm-password"
+                    label={t.confirmPasswordLabel}
+                    value={regConfirmPassword}
+                    onChange={(v) => {
+                      setRegConfirmPassword(v);
+                      if (errorMsg) setErrorMsg('');
+                    }}
+                    placeholder={t.confirmPasswordPlaceholder}
+                    visible={showRegConfirmPassword}
+                    onToggleVisible={() => setShowRegConfirmPassword(!showRegConfirmPassword)}
+                  />
+
+                  <div className="flex items-start gap-2 pt-0.5">
+                    <Checkbox
+                      id="auth-terms"
+                      checked={agreeToTerms}
+                      onCheckedChange={(checked) => {
+                        setAgreeToTerms(checked === true);
+                        if (errorMsg) setErrorMsg('');
+                      }}
+                      className="mt-0.5 size-4 rounded-[4px] border-border shadow-none"
+                    />
+                    <Label
+                      htmlFor="auth-terms"
+                      className="block text-sm font-medium leading-5 text-foreground cursor-pointer select-none"
+                    >
+                      {t.agreeTerms}{' '}
+                      <span
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }}
+                        className="text-auth-bg underline hover:text-primary"
+                      >
+                        {t.termsLink}
+                      </span>{' '}
+                      {t.agreeTermsEnd}
+                    </Label>
+                  </div>
+                </div>
+
+                {errorMsg && (
+                  <p role="alert" className="text-center text-sm font-medium leading-5 text-destructive">
+                    {errorMsg}
+                  </p>
+                )}
+
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-4">
+                    <Button
+                      type="submit"
+                      disabled={loading}
+                      className="h-9 w-full rounded-lg bg-primary text-sm font-medium text-primary-foreground hover:bg-auth-bg shadow-none"
+                    >
+                      {loading ? (
+                        <span className="size-4 rounded-full border-2 border-primary-foreground border-t-transparent animate-spin" />
+                      ) : (
+                        t.registerButton
+                      )}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleGoogleAuthClick}
+                      disabled={loading}
+                      className="h-9 w-full gap-1.5 rounded-lg border-border bg-card text-sm font-medium text-foreground shadow-none hover:bg-accent"
+                    >
+                      <img src={googleIconSvg} alt="" aria-hidden="true" className="size-4 shrink-0" />
+                      <span>{t.googleRegisterTitle || t.googleAuthTitle}</span>
+                    </Button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Separator className="flex-1 bg-border" />
+                    <span className="text-sm font-normal leading-5 text-muted-foreground whitespace-nowrap">
+                      {t.alreadyRegisteredText}
+                    </span>
+                    <Separator className="flex-1 bg-border" />
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => switchView('login')}
+                    className="h-9 w-full rounded-lg bg-secondary text-sm font-medium text-secondary-foreground hover:bg-border/70 shadow-none"
+                  >
+                    {t.loginLinkButton}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

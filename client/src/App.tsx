@@ -1529,14 +1529,12 @@ export const App: React.FC = () => {
   // Full-Screen Auth Gateway: Mandatory authentication without guest mode
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen w-full bg-slate-50 flex items-center justify-center p-3 sm:p-4">
-        <div className="w-full max-w-[420px] max-h-[95vh] bg-white rounded-3xl overflow-hidden shadow-2xl flex flex-col animate-fade-in border border-slate-100">
-          <AuthScreen
-            onSuccess={handleAuthSuccess}
-            currentLang={currentLang}
-            onLanguageChange={handleLanguageChange}
-          />
-        </div>
+      <div className="h-full w-full overflow-hidden">
+        <AuthScreen
+          onSuccess={handleAuthSuccess}
+          currentLang={currentLang}
+          onLanguageChange={handleLanguageChange}
+        />
       </div>
     );
   }

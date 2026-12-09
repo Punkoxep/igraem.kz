@@ -6,11 +6,6 @@
 import React from 'react';
 import { SportType } from '../types';
 import { Language, translations } from '../i18n/translations';
-import footballIcon from '../assets/sports/football.svg';
-import basketballIcon from '../assets/sports/basketball.svg';
-import hockeyIcon from '../assets/sports/hockey.svg';
-import tableTennisIcon from '../assets/sports/table-tennis.svg';
-import volleyballIcon from '../assets/sports/volleyball.svg';
 
 interface FilterBarProps {
   selectedSport: SportType;
@@ -29,11 +24,11 @@ type SportFilterOption = {
 };
 
 const SPORT_FILTER_OPTIONS: SportFilterOption[] = [
-  { id: 'football', labelKey: 'football', icon: footballIcon },
-  { id: 'basketball', labelKey: 'basketball', icon: basketballIcon },
-  { id: 'hockey', labelKey: 'hockey', icon: hockeyIcon },
-  { id: 'table_tennis', labelKey: 'tableTennis', icon: tableTennisIcon },
-  { id: 'volleyball', labelKey: 'volleyball', icon: volleyballIcon },
+  { id: 'football', labelKey: 'football', icon: '⚽' },
+  { id: 'basketball', labelKey: 'basketball', icon: '🏀' },
+  { id: 'hockey', labelKey: 'hockey', icon: '🏒' },
+  { id: 'table_tennis', labelKey: 'tableTennis', icon: '🏓' },
+  { id: 'volleyball', labelKey: 'volleyball', icon: '🏐' },
 ];
 
 export const FilterBar: React.FC<FilterBarProps> = ({
@@ -70,17 +65,12 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                 : 'h-9 w-9 shrink-0 rounded-[10px] bg-white hover:bg-secondary/80 border border-border shadow-sm text-foreground flex items-center justify-center transition-all duration-200 ease-out cursor-pointer pointer-events-auto'
             }
           >
-            <img
-              src={sport.icon}
-              alt=""
+            <span
               aria-hidden="true"
-              draggable={false}
-              className={
-                isActive
-                  ? 'w-4 h-4 shrink-0 brightness-0 invert'
-                  : 'w-4 h-4 shrink-0'
-              }
-            />
+              className="text-[18px] leading-none shrink-0 select-none"
+            >
+              {sport.icon}
+            </span>
             {isActive && (
               <span className="text-sm font-medium leading-5 text-white whitespace-nowrap truncate">
                 {label}

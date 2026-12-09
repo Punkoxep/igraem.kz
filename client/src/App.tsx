@@ -161,7 +161,6 @@ export const App: React.FC = () => {
   const [selectedTimeSlots, setSelectedTimeSlots] = useState<string[]>([]);
   const [groundsViewMode, setGroundsViewMode] = useState<'map' | 'list'>('map');
   const [searchQuery, setSearchQuery] = useState('');
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [isDateModalOpen, setIsDateModalOpen] = useState(false);
   const [mapTargetCenter, setMapTargetCenter] = useState<{ lat: number; lng: number; zoom?: number } | null>(null);
 
@@ -172,7 +171,6 @@ export const App: React.FC = () => {
   const [playFilterDate, setPlayFilterDate] = useState<string>('');
   const [playTimeFrom, setPlayTimeFrom] = useState<string>('');
   const [playTimeTo, setPlayTimeTo] = useState<string>('');
-  const [playOnlyAvailable, setPlayOnlyAvailable] = useState<boolean>(false);
   const [isPlayFilterOpen, setIsPlayFilterOpen] = useState<boolean>(false);
 
   // Selected Venue for Slot Modal
@@ -1075,7 +1073,6 @@ export const App: React.FC = () => {
     return venues.filter((venue) => {
       if (venue.city !== currentCity) return false;
       if (selectedSport !== 'all' && venue.sport !== selectedSport) return false;
-      if (favoritesOnly && !favoriteIds.includes(venue.id)) return false;
       if (query) {
         const hay = `${venue.title || ''} ${venue.address || ''}`.toLowerCase();
         if (!hay.includes(query)) return false;
@@ -1142,17 +1139,16 @@ export const App: React.FC = () => {
 
       return true;
     });
-  }, [venues, currentCity, selectedSport, selectedDateStr, selectedTimeSlots, favoritesOnly, favoriteIds, searchQuery]);
+  }, [venues, currentCity, selectedSport, selectedDateStr, selectedTimeSlots, searchQuery]);
 
   const hasActiveFilters = useMemo(() => {
     return (
       selectedSport !== 'all' ||
       selectedDate !== 'Сегодня' ||
       selectedTimeSlots.length > 0 ||
-      favoritesOnly ||
       searchQuery.trim().length > 0
     );
-  }, [selectedSport, selectedDate, selectedTimeSlots, favoritesOnly, searchQuery]);
+  }, [selectedSport, selectedDate, selectedTimeSlots, searchQuery]);
 
   // Deselect venue if filtered out of view
   useEffect(() => {
@@ -1774,7 +1770,6 @@ export const App: React.FC = () => {
               filterDate={playFilterDate}
               filterTimeFrom={playTimeFrom}
               filterTimeTo={playTimeTo}
-              onlyAvailable={playOnlyAvailable}
               onSelectLobby={(l) => {
                 setSelectedLobbyId(l.id);
                 setIsLobbyDetailModalOpen(true);
@@ -1837,8 +1832,6 @@ export const App: React.FC = () => {
         onSelectSport={setSelectedSport}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        favoritesOnly={favoritesOnly}
-        onToggleFavoritesOnly={setFavoritesOnly}
         currentLang={currentLang}
         onApply={(dateLabel, timeSlots, fullDateStr) => {
           setSelectedDate(dateLabel);
@@ -1941,14 +1934,12 @@ export const App: React.FC = () => {
         selectedDate={playFilterDate}
         timeFrom={playTimeFrom}
         timeTo={playTimeTo}
-        onlyAvailable={playOnlyAvailable}
         currentLang={currentLang}
-        onApply={({ sport, date, timeFrom, timeTo, onlyAvailable }) => {
+        onApply={({ sport, date, timeFrom, timeTo }) => {
           setPlaySport(sport);
           setPlayFilterDate(date);
           setPlayTimeFrom(timeFrom);
           setPlayTimeTo(timeTo);
-          setPlayOnlyAvailable(onlyAvailable);
         }}
       />
 
@@ -2198,7 +2189,7 @@ export const App: React.FC = () => {
             setIsCreateLobbyModalOpen(true);
           }}
           hasActiveFilters={Boolean(
-            playSport !== 'all' || playFilterDate || playTimeFrom || playTimeTo || playOnlyAvailable
+            playSport !== 'all' || playFilterDate || playTimeFrom || playTimeTo
           )}
           currentLang={currentLang}
         />

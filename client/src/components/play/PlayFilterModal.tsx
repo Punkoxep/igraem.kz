@@ -1,9 +1,9 @@
 /**
  * @file PlayFilterModal.tsx
- * @description Filter modal for «Сыграем» strictly matching Figma #4106:6582 (5 sports, date, time from/to, availability heart, Показать CTA).
+ * @description Filter modal for «Сыграем» strictly matching Figma #4106:6582 (5 sports, date, time from/to, Показать CTA).
  */
 import React, { useState, useEffect } from 'react';
-import { X, Heart } from 'lucide-react';
+import { X } from 'lucide-react';
 import { SportType } from '../../types';
 import { Language, translations } from '../../i18n/translations';
 import { Button } from '@/components/ui/button';
@@ -32,14 +32,12 @@ interface PlayFilterModalProps {
   selectedDate: string;
   timeFrom: string;
   timeTo: string;
-  onlyAvailable: boolean;
   currentLang: Language;
   onApply: (filters: {
     sport: SportType;
     date: string;
     timeFrom: string;
     timeTo: string;
-    onlyAvailable: boolean;
   }) => void;
 }
 
@@ -50,7 +48,6 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
   selectedDate,
   timeFrom,
   timeTo,
-  onlyAvailable,
   currentLang,
   onApply,
 }) => {
@@ -59,7 +56,6 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
   const [tempDate, setTempDate] = useState<string>(selectedDate);
   const [tempFrom, setTempFrom] = useState<string>(timeFrom);
   const [tempTo, setTempTo] = useState<string>(timeTo);
-  const [tempOnlyOpen, setTempOnlyOpen] = useState<boolean>(onlyAvailable);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -67,22 +63,19 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
     setTempDate(selectedDate);
     setTempFrom(timeFrom);
     setTempTo(timeTo);
-    setTempOnlyOpen(onlyAvailable);
-  }, [isOpen, selectedSport, selectedDate, timeFrom, timeTo, onlyAvailable]);
+  }, [isOpen, selectedSport, selectedDate, timeFrom, timeTo]);
 
   const isModified =
     tempSport !== 'all' ||
     tempDate !== '' ||
     tempFrom !== '' ||
-    tempTo !== '' ||
-    tempOnlyOpen;
+    tempTo !== '';
 
   const handleReset = () => {
     setTempSport('all');
     setTempDate('');
     setTempFrom('');
     setTempTo('');
-    setTempOnlyOpen(false);
   };
 
   const handleApply = () => {
@@ -91,7 +84,6 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
       date: tempDate,
       timeFrom: tempFrom,
       timeTo: tempTo,
-      onlyAvailable: tempOnlyOpen,
     });
     onClose();
   };
@@ -108,35 +100,17 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
             <DialogTitle className="text-lg font-bold text-foreground">
               {t.play.filterTitle}
             </DialogTitle>
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                type="button"
-                variant="secondary"
-                size="icon"
-                data-testid="play-filter-only-open"
-                onClick={() => setTempOnlyOpen((prev) => !prev)}
-                aria-pressed={tempOnlyOpen}
-                aria-label="Только со свободными местами"
-                className={`h-9 w-9 rounded-[10px] shadow-none ${
-                  tempOnlyOpen
-                    ? 'bg-mint-surface text-brand-dark hover:bg-mint-surface/80'
-                    : 'bg-secondary text-foreground hover:bg-secondary/80'
-                }`}
-              >
-                <Heart className={`w-4 h-4 ${tempOnlyOpen ? 'fill-current' : ''}`} />
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="icon"
-                data-testid="play-filter-close"
-                onClick={onClose}
-                aria-label={t.close}
-                className="h-9 w-9 rounded-[10px] bg-secondary text-foreground hover:bg-secondary/80 shadow-none"
-              >
-                <X className="w-4 h-4" />
-              </Button>
-            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon"
+              data-testid="play-filter-close"
+              onClick={onClose}
+              aria-label={t.close}
+              className="h-9 w-9 rounded-[10px] bg-secondary text-foreground hover:bg-secondary/80 shadow-none shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </Button>
           </div>
 
           {/* Вид спорта */}

@@ -7,7 +7,6 @@ import {
   X,
   Calendar as CalendarIcon,
   Clock,
-  Heart,
   ChevronLeft,
   ChevronRight,
   Search,
@@ -114,8 +113,6 @@ interface DateFilterModalProps {
   onSelectSport?: (sport: SportType) => void;
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
-  favoritesOnly?: boolean;
-  onToggleFavoritesOnly?: (val: boolean) => void;
   currentLang?: Language;
 }
 
@@ -130,8 +127,6 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
   onSelectSport,
   searchQuery = '',
   onSearchChange,
-  favoritesOnly = false,
-  onToggleFavoritesOnly,
   currentLang = 'ru',
 }) => {
   const t = translations[currentLang];
@@ -149,7 +144,6 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
   const [timeTo, setTimeTo] = useState<string>('');
   const [tempSport, setTempSport] = useState<SportType>(selectedSport);
   const [tempSearch, setTempSearch] = useState<string>(searchQuery);
-  const [tempFavOnly, setTempFavOnly] = useState<boolean>(favoritesOnly);
   const [isCalendarExpanded, setIsCalendarExpanded] = useState(false);
 
   const [calendarMonth, setCalendarMonth] = useState<{ year: number; month: number }>(() => {
@@ -193,9 +187,8 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
 
     setTempSport(selectedSport);
     setTempSearch(searchQuery);
-    setTempFavOnly(favoritesOnly);
     setIsCalendarExpanded(false);
-  }, [isOpen, selectedDate, selectedDateStr, selectedTimeSlots, selectedSport, searchQuery, favoritesOnly, upcomingDays]);
+  }, [isOpen, selectedDate, selectedDateStr, selectedTimeSlots, selectedSport, searchQuery, upcomingDays]);
 
   const calendarDays = useMemo(() => {
     const { year, month } = calendarMonth;
@@ -219,8 +212,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
     hasExplicitDate ||
     timeFrom !== '' ||
     timeTo !== '' ||
-    tempSearch.trim() !== '' ||
-    tempFavOnly;
+    tempSearch.trim() !== '';
 
   const buildSlotsFromRange = (fromStr: string, toStr: string): string[] => {
     if (!fromStr && !toStr) return [];
@@ -239,7 +231,6 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
     const computedSlots = buildSlotsFromRange(timeFrom, timeTo);
     if (onSelectSport) onSelectSport(tempSport);
     if (onSearchChange) onSearchChange(tempSearch.trim());
-    if (onToggleFavoritesOnly) onToggleFavoritesOnly(tempFavOnly);
     onApply(activeDay.displayLabel, computedSlots, activeDay.fullDateStr);
     onClose();
   };
@@ -253,10 +244,8 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
     setTimeTo('');
     setTempSport('all');
     setTempSearch('');
-    setTempFavOnly(false);
     if (onSelectSport) onSelectSport('all');
     if (onSearchChange) onSearchChange('');
-    if (onToggleFavoritesOnly) onToggleFavoritesOnly(false);
     onApply('Сегодня', [], todayFullDate);
     onClose();
   };
@@ -286,7 +275,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
         onTouchEnd={handleTouchEnd}
         data-testid="filter-sheet"
       >
-        {/* Top Row: Title + Favorite + Close matching Figma #4106:4323 */}
+        {/* Top Row: Title + Close matching Figma #4106:4323 */}
         <div className="px-4 pt-4 pb-2 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5">
             <h2 className="text-lg font-bold text-foreground leading-7">{t.filterTitle}</h2>
@@ -301,37 +290,16 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {onToggleFavoritesOnly && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="icon"
-                onClick={() => setTempFavOnly((prev) => !prev)}
-                className={`h-9 w-9 rounded-[10px] shadow-none ${
-                  tempFavOnly
-                    ? 'bg-mint-surface text-destructive hover:bg-mint-surface/80'
-                    : 'bg-secondary text-muted-foreground hover:text-foreground'
-                }`}
-                title="Только избранные"
-                aria-label="Только избранные"
-                aria-pressed={tempFavOnly}
-              >
-                <Heart className={`w-4 h-4 ${tempFavOnly ? 'fill-destructive text-destructive' : ''}`} />
-              </Button>
-            )}
-
-            <Button
-              type="button"
-              variant="secondary"
-              size="icon"
-              onClick={onClose}
-              className="h-9 w-9 rounded-[10px] bg-secondary text-muted-foreground hover:text-foreground shadow-none"
-              aria-label="Закрыть фильтры"
-            >
-              <X className="w-4 h-4" />
-            </Button>
-          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="icon"
+            onClick={onClose}
+            className="h-9 w-9 rounded-[10px] bg-secondary text-muted-foreground hover:text-foreground shadow-none"
+            aria-label="Закрыть фильтры"
+          >
+            <X className="w-4 h-4" />
+          </Button>
         </div>
 
         {/* Scrollable Filter Body */}

@@ -19,6 +19,9 @@ export const translations = {
     // Filter Bar
     football: 'Футбол',
     basketball: 'Баскетбол',
+    hockey: 'Хоккей',
+    tableTennis: 'Настольный теннис',
+    volleyball: 'Волейбол',
     today: 'Сегодня',
 
     // Map & Floating Card
@@ -252,6 +255,9 @@ export const translations = {
     // Filter Bar
     football: 'Футбол',
     basketball: 'Баскетбол',
+    hockey: 'Хоккей',
+    tableTennis: 'Үстел теннисі',
+    volleyball: 'Волейбол',
     today: 'Бүгін',
 
     // Map & Floating Card
@@ -485,6 +491,9 @@ export const translations = {
     // Filter Bar
     football: 'Football',
     basketball: 'Basketball',
+    hockey: 'Hockey',
+    tableTennis: 'Table tennis',
+    volleyball: 'Volleyball',
     today: 'Today',
 
     // Map & Floating Card

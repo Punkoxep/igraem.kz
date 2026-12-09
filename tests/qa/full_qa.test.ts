@@ -1123,8 +1123,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
         expect(scrollWidth).toBeLessThanOrEqual(390);
 
-        // 1. Проверка мобильной геометрии 5 сегментов спорта в FilterBar (⚽️, 🏀, 🏐, 🏒, 🏓)
-        const sportTitles = ['Футбол', 'Баскетбол', 'Волейбол', 'Хоккей', 'Настольный теннис'];
+        // 1. Проверка мобильной геометрии 5 плавающих кнопок спорта в FilterBar (Figma 4106:4894)
+        const sportTitles = ['Футбол', 'Баскетбол', 'Хоккей', 'Настольный теннис', 'Волейбол'];
         const sportBoxes: Array<{ x: number; y: number; width: number; height: number }> = [];
         for (const title of sportTitles) {
           const btn = page.locator(`button[title="${title}"]`).first();

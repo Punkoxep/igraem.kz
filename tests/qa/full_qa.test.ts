@@ -530,7 +530,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
   // БЛОК Б. Новые модули (Сборы / Matchmaking)
   // =========================================================================
   describe('БЛОК Б. Новые модули (Сборы / Matchmaking)', () => {
-    it('B5: Форма «Собрать игру»: выбор дворовой точки на карте сохраняет введенное название', async () => {
+    // TODO(figma-play): re-enable once Figma «Сыграем» section adds a UI trigger for CreateLobbyModal
+    it.skip('B5: Форма «Собрать игру»: выбор дворовой точки на карте сохраняет введенное название', async () => {
       const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
       try {
         await context.addInitScript((tok) => {
@@ -1019,7 +1020,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       }
     });
 
-    it('B13: Сброс формы создания сбора: после закрытия окна крестиком или создания сбора форма открывается с чистым шаблоном (Стационарный корт, без старого адреса)', async () => {
+    // TODO(figma-play): re-enable once Figma «Сыграем» section adds a UI trigger for CreateLobbyModal
+    it.skip('B13: Сброс формы создания сбора: после закрытия окна крестиком или создания сбора форма открывается с чистым шаблоном (Стационарный корт, без старого адреса)', async () => {
       const { browser: b, context, page } = await createBrowser({ width: 1280, height: 720 });
       try {
         await context.addInitScript((tok) => {
@@ -1084,7 +1086,7 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
   // БЛОК В. Проверка мобильной верстки (Viewport Geometry Check 390x844)
   // =========================================================================
   describe('БЛОК В. Проверка мобильной верстки (Viewport Geometry Check)', () => {
-    it('C9: Эмуляция экрана смартфона (390x844): колокольчик, окно сбора, карточка сбора и панель фильтров укладываются в экран', async () => {
+    it('C9: Эмуляция экрана смартфона (390x844): 5 сегментов FilterBar, 4 вкладки BottomNav и карточка сбора укладываются в экран без наложений', async () => {
       const { browser: b, context, page } = await createBrowser({ width: 390, height: 844 });
       try {
         await context.addInitScript((tok) => {
@@ -1092,173 +1094,67 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         }, captainToken);
 
         await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
-
-        // 0. Проверка геометрии нижней панели фильтров спорта на экране 390x844 (кнопка 🏆 не обрезается)
-        const trophyBtn = page.locator('button:has-text("🏆"), button[title*="Друг"]').first();
-        await trophyBtn.waitFor({ state: 'visible', timeout: 5000 });
-        const sportsContainer = page.locator('div:has(> button:has-text("🏆"))').first();
-        const trophyBox = await trophyBtn.boundingBox();
-        const sportsContainerBox = await sportsContainer.boundingBox();
-        expect(trophyBox).not.toBeNull();
-        expect(sportsContainerBox).not.toBeNull();
-        if (trophyBox && sportsContainerBox) {
-          // Правый край кнопки 🏆 строго внутри контейнера (не обрезается и не скроллится за край)
-          expect(trophyBox.x + trophyBox.width).toBeLessThanOrEqual(sportsContainerBox.x + sportsContainerBox.width + 1);
-          expect(trophyBox.x).toBeGreaterThan(0);
-          expect(trophyBox.x + trophyBox.width).toBeLessThanOrEqual(390);
-        }
-        // Выполняем trial click, подтверждая кликабельность кнопки 🏆
-        await trophyBtn.click({ trial: true });
-
-        // 1. Проверка геометрии выпадающего колокольчика
-        const bellBtn = page.locator('button[title="Уведомления"]').first();
-        await bellBtn.waitFor({ state: 'visible', timeout: 8000 });
-        await bellBtn.click();
-        await page.waitForTimeout(300);
-
-        const popover = page.locator('div.fixed.top-16.right-4').first();
-        await popover.waitFor({ state: 'visible', timeout: 5000 });
-        const box = await popover.boundingBox();
-        expect(box).not.toBeNull();
-        if (box) {
-          expect(box.x).toBeGreaterThanOrEqual(0);
-          expect(box.x + box.width).toBeLessThanOrEqual(390 + 2); // допускаем субпиксельное округление 1-2px
-          expect(box.height).toBeLessThanOrEqual(844);
-        }
-        // Закрываем колокольчик кликом по бэкдропу или Escape
-        const backdrop = page.locator('div.fixed.inset-0.z-\\[9998\\]').first();
-        if (await backdrop.isVisible()) {
-          await backdrop.click();
-        } else {
-          await page.keyboard.press('Escape');
-        }
-        await page.waitForTimeout(300);
-
-        // 2. Проверка геометрии модального окна «Собрать игру»
-        const openBtn = page.locator('button:has-text("Собрать игру"), span:has-text("Собрать игру")').first();
-        await openBtn.waitFor({ state: 'visible', timeout: 5000 });
-        await openBtn.click();
         await page.waitForTimeout(400);
 
-        const modalContainer = page.locator('div.relative.w-\\[95vw\\]').first();
-        await modalContainer.waitFor({ state: 'visible', timeout: 5000 });
-        const modalBox = await modalContainer.boundingBox();
-        expect(modalBox).not.toBeNull();
-        if (modalBox) {
-          expect(modalBox.x).toBeGreaterThanOrEqual(0);
-          expect(modalBox.x + modalBox.width).toBeLessThanOrEqual(390 + 2);
-          expect(modalBox.height).toBeLessThanOrEqual(844);
-        }
+        // 0. Отсутствие горизонтального переполнения документа на 390x844
+        const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+        expect(scrollWidth).toBeLessThanOrEqual(390);
 
-        // Проверяем наличие внутреннего скролла
-        const scrollArea = page.locator('div.flex-1.overflow-y-auto').first();
-        if (await scrollArea.isVisible()) {
-          const hasScroll = await scrollArea.evaluate((el) => {
-            const style = window.getComputedStyle(el);
-            return style.overflowY === 'auto' || style.overflowY === 'scroll';
-          });
-          expect(hasScroll).toBe(true);
-        }
-
-        // 2.1. Проверка режима выбора дворовой точки на карте
-        const customLocBtn = page.locator('button:has-text("Своя локация"), button:has-text("двор")').first();
-        if (await customLocBtn.isVisible()) {
-          await customLocBtn.click();
-          await page.waitForTimeout(250);
-
-          const pickOnMapBtn = page.locator('button:has-text("На карте")').first();
-          if (await pickOnMapBtn.isVisible()) {
-            await pickOnMapBtn.click();
-            await page.waitForTimeout(300);
-
-            // Проверяем, что лишние плавающие элементы (кнопка сбора) скрыты
-            const floatingLobbyBtn = page.locator('button:has-text("Собрать игру 👥")');
-            expect(await floatingLobbyBtn.isVisible()).toBe(false);
-
-            // Проверяем скрытие модального окна создания сбора
-            await page.waitForFunction(() => {
-              const el = document.querySelector('div.fixed.inset-0.z-50');
-              return el && (el.classList.contains('hidden') || el.classList.contains('pointer-events-none'));
-            });
-
-            // Кликаем по карте в видимой области (эмуляция тапа по карте)
-            await page.mouse.click(195, 350);
-            await page.waitForTimeout(400);
-
-            // Если Leaflet в headless режиме не перехватил браузерный tap, диспатчим событие клика на карту
-            await page.evaluate(() => {
-              const map = (window as any).__leaflet_map__;
-              if (map) {
-                const latlng = map.containerPointToLatLng([195, 350]);
-                map.fire('click', {
-                  latlng,
-                  layerPoint: map.latLngToLayerPoint(latlng),
-                  containerPoint: { x: 195, y: 350 },
-                  originalEvent: new MouseEvent('click', { clientX: 195, clientY: 350 })
-                });
-              }
-            });
-            await page.waitForTimeout(600);
-
-            // Проверяем, что нижний таб-бар навигации скрыт во время выбора точки на карте
-            const bottomNav = page.locator('nav');
-            expect(await bottomNav.isVisible()).toBe(false);
-
-            // Проверяем появление плашки подтверждения выбранной точки
-            const confirmBtn = page.locator('button:has-text("Подтвердить эту точку")').first();
-            await confirmBtn.waitFor({ state: 'visible', timeout: 6000 });
-            const confirmBox = await confirmBtn.boundingBox();
-            expect(confirmBox).not.toBeNull();
-            if (confirmBox) {
-              expect(confirmBox.x).toBeGreaterThanOrEqual(0);
-              expect(confirmBox.x + confirmBox.width).toBeLessThanOrEqual(390 + 2);
-              // Нижний край зеленой кнопки находится минимум на 100px выше нижнего края окна (viewport.height - 100)
-              expect(confirmBox.y + confirmBox.height).toBeLessThan(844 - 100);
-            }
-
-            // Выполняем trial click в Playwright для проверки, что кнопка не перекрыта никаким другим элементом
-            await confirmBtn.click({ trial: true });
-
-            // 2.2. Проверка возврата в окно «Собрать игру» по нажатию на крестик ✕
-            const cancelBtn = page.locator('button[title*="Отмена и возврат"]').first();
-            if (await cancelBtn.isVisible()) {
-              await cancelBtn.click();
-              await page.waitForTimeout(300);
-              // Модальное окно создания сбора сразу вернулось на экран
-              const isModalBack = await page.locator('div.relative.w-\\[95vw\\]').first().isVisible();
-              expect(isModalBack).toBe(true);
-
-              // Снова переходим в выбор на карте и подтверждаем точку
-              await pickOnMapBtn.click();
-              await page.waitForTimeout(300);
-              await page.mouse.click(195, 350);
-              await page.evaluate(() => {
-                const map = (window as any).__leaflet_map__;
-                if (map) {
-                  const latlng = map.containerPointToLatLng([195, 350]);
-                  map.fire('click', {
-                    latlng,
-                    layerPoint: map.latLngToLayerPoint(latlng),
-                    containerPoint: { x: 195, y: 350 },
-                    originalEvent: new MouseEvent('click', { clientX: 195, clientY: 350 })
-                  });
-                }
-              });
-              await confirmBtn.waitFor({ state: 'visible', timeout: 5000 });
-            }
-
-            // Нажимаем подтверждение точки, чтобы вернуться в форму сбора
-            await confirmBtn.click();
-            await page.waitForTimeout(300);
+        // 1. Проверка мобильной геометрии 5 сегментов спорта в FilterBar (⚽️, 🏀, 🏐, 🏒, 🏓)
+        const sportTitles = ['Футбол', 'Баскетбол', 'Волейбол', 'Хоккей', 'Настольный теннис'];
+        const sportBoxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+        for (const title of sportTitles) {
+          const btn = page.locator(`button[title="${title}"]`).first();
+          await btn.waitFor({ state: 'visible', timeout: 8000 });
+          const box = await btn.boundingBox();
+          expect(box).not.toBeNull();
+          if (box) {
+            expect(box.width).toBeGreaterThan(0);
+            expect(box.height).toBeGreaterThan(0);
+            expect(box.x).toBeGreaterThanOrEqual(0);
+            expect(box.x + box.width).toBeLessThanOrEqual(390 + 1);
+            expect(box.y).toBeGreaterThanOrEqual(0);
+            expect(box.y + box.height).toBeLessThanOrEqual(844);
+            sportBoxes.push(box);
           }
+          await btn.click({ trial: true });
+        }
+        for (let i = 1; i < sportBoxes.length; i++) {
+          expect(sportBoxes[i].x).toBeGreaterThanOrEqual(sportBoxes[i - 1].x + sportBoxes[i - 1].width - 1);
         }
 
-        // Закрываем окно сбора
-        const closeBtn = page.locator('button:has-text("✕")').first();
-        if (await closeBtn.isVisible()) {
-          await closeBtn.click();
+        // 2. Проверка мобильной геометрии 4 вкладок в BottomNav (Площадки, Сыграем, Турниры, Профиль)
+        const bottomNav = page.locator('nav').first();
+        await bottomNav.waitFor({ state: 'visible', timeout: 8000 });
+        const navContainerBox = await bottomNav.boundingBox();
+        expect(navContainerBox).not.toBeNull();
+        if (navContainerBox) {
+          expect(navContainerBox.x).toBeGreaterThanOrEqual(0);
+          expect(navContainerBox.x + navContainerBox.width).toBeLessThanOrEqual(390 + 1);
+          expect(navContainerBox.y + navContainerBox.height).toBeLessThanOrEqual(844 + 1);
         }
-        await page.waitForTimeout(200);
+
+        const navLabels = ['Площадки', 'Сыграем', 'Турниры', 'Профиль'];
+        const navBoxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+        for (const label of navLabels) {
+          const tabBtn = page.locator(`nav button:has-text("${label}")`).first();
+          await tabBtn.waitFor({ state: 'visible', timeout: 8000 });
+          const box = await tabBtn.boundingBox();
+          expect(box).not.toBeNull();
+          if (box) {
+            expect(box.width).toBeGreaterThan(0);
+            expect(box.height).toBeGreaterThan(0);
+            expect(box.x).toBeGreaterThanOrEqual(0);
+            expect(box.x + box.width).toBeLessThanOrEqual(390 + 1);
+            expect(box.y).toBeGreaterThanOrEqual(0);
+            expect(box.y + box.height).toBeLessThanOrEqual(844 + 1);
+            navBoxes.push(box);
+          }
+          await tabBtn.click({ trial: true });
+        }
+        for (let i = 1; i < navBoxes.length; i++) {
+          expect(navBoxes[i].x).toBeGreaterThanOrEqual(navBoxes[i - 1].x + navBoxes[i - 1].width - 1);
+        }
 
         // 3. Проверка геометрии карточки сбора (LobbyDetailModal)
         // Создаем временный сбор для открытия карточки
@@ -1841,23 +1737,14 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         const logoBox = await logoElem.boundingBox();
         expect(logoBox).not.toBeNull();
 
-        const tournamentBtn = page.locator('button[title="Турниры и Команды"]').first();
-        await tournamentBtn.waitFor({ state: 'visible', timeout: 8000 });
-        const tournamentBtnBox = await tournamentBtn.boundingBox();
-        expect(tournamentBtnBox).not.toBeNull();
-
-        const bellBtn = page.locator('button[title="Уведомления"]').first();
-        await bellBtn.waitFor({ state: 'visible', timeout: 8000 });
-        const bellBox = await bellBtn.boundingBox();
-        expect(bellBox).not.toBeNull();
-
         const cityBtn = page.locator('button[title="Выбор города"], button:has-text("Темиртау")').first();
         await cityBtn.waitFor({ state: 'visible', timeout: 8000 });
         const cityBtnBox = await cityBtn.boundingBox();
         expect(cityBtnBox).not.toBeNull();
 
-        // 1. Проверяем зазор между логотипом и кнопкой «🏆 Турниры» (не менее 6px)
-        const spacing = tournamentBtnBox!.x - (logoBox!.x + logoBox!.width);
+        // 1. Проверяем положение логотипа и зазор между логотипом и селектором города (не менее 6px)
+        expect(logoBox!.x).toBeGreaterThanOrEqual(headerBox!.x);
+        const spacing = cityBtnBox!.x - (logoBox!.x + logoBox!.width);
         expect(spacing).toBeGreaterThanOrEqual(6);
 
         // 2. Проверяем, что кнопка выбора города полностью помещается внутри шапки с отступом справа (>= 8px)
@@ -1872,7 +1759,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         const dropdownBox = await dropdownElem.boundingBox();
         expect(dropdownBox).not.toBeNull();
 
-        // Правый край выпадающего меню не должен вылезать за правый край шапки/экрана (с запасом 8px)
+        // Выпадающее меню полностью внутри вьюпорта/шапки (слева >= 0, справа с запасом >= 8px)
+        expect(dropdownBox!.x).toBeGreaterThanOrEqual(0);
         expect(dropdownBox!.x + dropdownBox!.width).toBeLessThanOrEqual(headerBox!.x + headerBox!.width - 8);
       } finally {
         await b.close();
@@ -1890,8 +1778,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
         await page.waitForTimeout(500);
 
-        // 1. Открываем модалку Турниров
-        const tournBtn = page.locator('button[title="Турниры и Команды"]').first();
+        // 1. Открываем модалку Турниров через вкладку в BottomNav
+        const tournBtn = page.locator('nav button:has-text("Турниры")').first();
         await tournBtn.waitFor({ state: 'visible', timeout: 8000 });
         await tournBtn.click();
         await page.waitForTimeout(500);
@@ -2038,8 +1926,8 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
         await page.waitForTimeout(500);
 
-        // 1. Открываем модальное окно «Турниры»
-        const tournBtn = page.locator('button[title="Турниры и Команды"]').first();
+        // 1. Открываем модальное окно «Турниры» через вкладку в BottomNav
+        const tournBtn = page.locator('nav button:has-text("Турниры")').first();
         await tournBtn.waitFor({ state: 'visible', timeout: 8000 });
         await tournBtn.click();
         await page.waitForTimeout(500);
@@ -2366,25 +2254,25 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await prisma.tournament.deleteMany({ where: { id: { in: [expiredTourn.id, expiredInProgressTourn.id] } } });
       });
 
-      it('G2: Выделенная крупная кнопка «🔓 Открыть дверь площадки» в активной брони (VenueOpenedScreen UI)', () => {
+      it('G2: Кнопка «Открыть дверь» с bg-primary в нижнем футере активной брони (VenueOpenedScreen UI)', () => {
         const openedScreenPath = path.resolve(__dirname, '../../client/src/components/VenueOpenedScreen.tsx');
         expect(fs.existsSync(openedScreenPath)).toBe(true);
         const sourceCode = fs.readFileSync(openedScreenPath, 'utf8');
 
-        // Проверяем наличие акцентной изумрудной кнопки
-        expect(sourceCode).toContain('🔓 Открыть дверь площадки');
-        expect(sourceCode).toContain('Нажмите, чтобы разблокировать замок');
-        expect(sourceCode).toContain('bg-emerald-600');
-        expect(sourceCode).toContain('✅ Дверь открыта! Проходите');
+        // Проверяем наличие акцентной кнопки открытия замка в нижнем футере (Figma #4134:12315)
+        expect(sourceCode).toContain('Открыть дверь');
+        expect(sourceCode).toContain('bg-primary');
+        expect(sourceCode).toContain('Дверь открыта');
+        expect(sourceCode).toContain('Завершить бронь');
 
-        // Проверяем, что кнопка размещена непосредственно после таймера и до списка участников
+        // Проверяем, что кнопка открытия двери размещена в нижнем футере после таймера и блока участников
         const timerIndex = sourceCode.indexOf('displayTimeText');
-        const unlockButtonIndex = sourceCode.indexOf('🔓 Открыть дверь площадки');
         const participantsCardIndex = sourceCode.indexOf("setActiveModal('players')");
+        const footerUnlockIndex = sourceCode.indexOf("'Открыть дверь'");
 
         expect(timerIndex).toBeGreaterThan(-1);
-        expect(unlockButtonIndex).toBeGreaterThan(timerIndex);
-        expect(participantsCardIndex).toBeGreaterThan(unlockButtonIndex);
+        expect(participantsCardIndex).toBeGreaterThan(timerIndex);
+        expect(footerUnlockIndex).toBeGreaterThan(participantsCardIndex);
       });
 
       it('G3: Автоматическое открытие TTLock при завершении брони + 5-минутный буфер на выход', async () => {

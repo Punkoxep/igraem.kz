@@ -2,9 +2,9 @@ import { Request, Response, NextFunction } from 'express';
 
 const CSP_DIRECTIVES = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://accounts.google.com https://cdn.jsdelivr.net https://unpkg.com",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://accounts.google.com https://cdn.jsdelivr.net https://unpkg.com",
   "script-src-attr 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com https://accounts.google.com https://cdn.tailwindcss.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com https://accounts.google.com",
   "font-src 'self' data: https://fonts.gstatic.com https://fonts.googleapis.com",
   "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com https://images.unsplash.com https://lh3.googleusercontent.com https:",
   "connect-src 'self' https://nominatim.openstreetmap.org https://overpass-api.de https://accounts.google.com https://*.tile.openstreetmap.org https://cdn.jsdelivr.net https://unpkg.com",
@@ -18,7 +18,7 @@ const CSP_DIRECTIVES = [
 
 /**
  * Security headers middleware equivalent to hardened Helmet defaults with tailored CSP
- * for Leaflet/OSM tiles, Google Identity Services, Tailwind CDN, Google Fonts, and Chart.js.
+ * for Leaflet/OSM tiles, Google Identity Services, Google Fonts, and Chart.js.
  */
 export function securityHeadersMiddleware(req: Request, res: Response, next: NextFunction) {
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

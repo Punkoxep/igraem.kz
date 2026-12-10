@@ -7,6 +7,7 @@ import { parsePagination } from '../utils/pagination';
 import { normalizeBookingDate } from '../utils/dateUtils';
 import { TTLockService, TTLockCloudUnavailableError } from '../services/ttlockService';
 import { TTLockSyncService } from '../services/ttlockSyncService';
+import { extractLockLogFields, recordLockAccessLog } from '../services/lockAccessLogService';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -85,27 +86,45 @@ export class AdminController {
   public static async getTTLockLocks(req: Request, res: Response) {
     try {
       const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
-      const [{ locks, fromCache }, grounds] = await Promise.all([
+      const [{ locks, fromCache }, grounds, smartLocks] = await Promise.all([
         TTLockService.listAllLocks({ forceRefresh }),
         prisma.ground.findMany({
           where: { ttlock_lock_id: { not: null } },
-          select: { id: true, name: true, ttlock_lock_id: true },
+          select: { id: true, name: true, status: true, ttlock_lock_id: true },
+        }),
+        prisma.smartLock.findMany({
+          select: {
+            ttlock_lock_id: true,
+            wifi_online: true,
+            last_online_at: true,
+            last_checked_at: true,
+            consecutive_failures: true,
+          },
         }),
       ]);
 
-      const groundsByLockId = new Map<string, { id: string; name: string }[]>();
+      const groundsByLockId = new Map<string, { id: string; name: string; status: string }[]>();
       for (const g of grounds) {
         const lid = g.ttlock_lock_id ? String(g.ttlock_lock_id).trim() : '';
         if (!lid) continue;
         const list = groundsByLockId.get(lid) || [];
-        list.push({ id: g.id, name: g.name });
+        list.push({ id: g.id, name: g.name, status: g.status || 'ACTIVE' });
         groundsByLockId.set(lid, list);
       }
 
-      const data = locks.map((lock) => ({
-        ...lock,
-        boundGrounds: groundsByLockId.get(lock.lockId) || [],
-      }));
+      const smartByLockId = new Map(smartLocks.map((s) => [s.ttlock_lock_id, s]));
+
+      const data = locks.map((lock) => {
+        const smart = smartByLockId.get(lock.lockId);
+        return {
+          ...lock,
+          boundGrounds: groundsByLockId.get(lock.lockId) || [],
+          wifi_online: smart?.wifi_online ?? null,
+          last_online_at: smart?.last_online_at ?? null,
+          last_checked_at: smart?.last_checked_at ?? null,
+          consecutive_failures: smart?.consecutive_failures ?? 0,
+        };
+      });
 
       return res.json({
         success: true,
@@ -194,6 +213,76 @@ export class AdminController {
       return res.status(500).json({
         success: false,
         message: error?.message || 'Ошибка проверки связи с замком',
+      });
+    }
+  }
+
+  /**
+   * Стендовый тестовый щелчок замка TTLock (в том числе до привязки к площадке)
+   * @route POST /api/admin/ttlock/locks/:lockId/test-unlock
+   */
+  public static async testUnlockTTLockLock(req: Request, res: Response) {
+    try {
+      const lockId = String(req.params.lockId || '').trim();
+      if (!lockId) {
+        return res.status(400).json({ success: false, message: 'Укажите lockId для тестового открытия' });
+      }
+
+      let { locks } = await TTLockService.listAllLocks({ forceRefresh: false });
+      let found = locks.some((l) => l.lockId === lockId);
+      if (!found) {
+        ({ locks } = await TTLockService.listAllLocks({ forceRefresh: true }));
+        found = locks.some((l) => l.lockId === lockId);
+      }
+      if (!found) {
+        return res.status(400).json({
+          success: false,
+          message: `Замок с ID "${lockId}" не найден в облаке TTLock`,
+        });
+      }
+
+      const boundGround = await prisma.ground.findFirst({
+        where: { ttlock_lock_id: lockId },
+        select: { id: true, name: true },
+      });
+      const groundName = boundGround?.name || 'Стенд (до привязки)';
+      const adminUser = (req as any).user;
+
+      const unlockResult = await TTLockService.unlockLock(lockId, true, adminUser?.email || null);
+      const logFields = extractLockLogFields(unlockResult);
+
+      await recordLockAccessLog({
+        userId: adminUser?.id || null,
+        groundId: boundGround?.id || null,
+        groundName,
+        ttlockLockId: lockId,
+        trigger: 'admin_bench',
+        ...logFields,
+      });
+
+      const statusCode = logFields.doorUnlocked ? 200 : 502;
+      return res.status(statusCode).json({
+        success: logFields.doorUnlocked,
+        doorUnlocked: logFields.doorUnlocked,
+        mode: logFields.mode,
+        lockId,
+        groundName,
+        latencyMs: logFields.latencyMs,
+        errcode: logFields.errcode,
+        message: logFields.doorUnlocked
+          ? 'Замок успешно щёлкнул (стендовая проверка)'
+          : (logFields.errorMessage || 'Не удалось открыть замок'),
+      });
+    } catch (error: any) {
+      if (error instanceof TTLockCloudUnavailableError) {
+        return res.status(503).json({
+          success: false,
+          message: error.message || 'Облако TTLock временно недоступно',
+        });
+      }
+      return res.status(500).json({
+        success: false,
+        message: error?.message || 'Ошибка стендового открытия замка',
       });
     }
   }

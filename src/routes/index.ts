@@ -197,6 +197,7 @@ router.get('/admin/ttlock/locks', authenticateJwt, requireAdmin, AdminController
 router.get('/admin/ttlock/fleet', authenticateJwt, requireAdmin, AdminController.getTTLockFleet as any);
 router.post('/admin/ttlock/sync', authenticateJwt, requireAdmin, AdminController.syncTTLockFleet as any);
 router.post('/admin/ttlock/locks/:lockId/check', authenticateJwt, requireAdmin, AdminController.checkTTLockLock as any);
+router.post('/admin/ttlock/locks/:lockId/test-unlock', authenticateJwt, requireAdmin, lockRateLimiter, AdminController.testUnlockTTLockLock as any);
 router.post('/admin/locks/force-unlock', authenticateJwt, requireAdmin, LocksController.forceUnlockByAdmin as any);
 router.post('/ttlock/force-unlock', authenticateJwt, requireAdmin, LocksController.forceUnlockByAdmin as any);
 router.post('/locks/force-unlock', authenticateJwt, requireAdmin, LocksController.forceUnlockByAdmin as any);

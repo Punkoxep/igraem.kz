@@ -44,7 +44,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="/vendor/leaflet/leaflet.js"></script>
   <style>
     /* Zero-Flash RBAC Guard Styles */
     body {
@@ -498,6 +500,137 @@
       border-color: #38bdf8;
       box-shadow: 0 6px 16px rgba(56, 189, 248, 0.25);
     }
+
+    .tag-hockey { background: rgba(56, 189, 248, 0.2); color: #38bdf8; }
+    .tag-table_tennis { background: rgba(168, 85, 247, 0.2); color: #c084fc; }
+
+    .status-tab-btn {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--text-muted);
+      padding: 7px 12px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s ease;
+    }
+
+    .status-tab-btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+    }
+
+    .status-tab-btn.active {
+      background: rgba(16, 185, 129, 0.2);
+      border-color: #10b981;
+      color: #fff;
+    }
+
+    .status-count-pill {
+      background: rgba(0, 0, 0, 0.35);
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .ground-status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    .ground-status-STAGING {
+      background: rgba(245, 158, 11, 0.18);
+      color: #fbbf24;
+      border: 1px solid rgba(245, 158, 11, 0.38);
+    }
+
+    .ground-status-ACTIVE {
+      background: rgba(16, 185, 129, 0.18);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.38);
+    }
+
+    .ground-status-MAINTENANCE {
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.38);
+    }
+
+    .bench-step-card {
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+
+    .bench-step-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .admin-mini-map {
+      height: 280px;
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #0f172a;
+      z-index: 1;
+    }
+
+    .edit-mini-map {
+      height: 200px;
+    }
+
+    @media print {
+      body {
+        background: #fff !important;
+        color: #000 !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      body > *:not(#boxLabelPrintModal) {
+        display: none !important;
+      }
+      #boxLabelPrintModal {
+        display: block !important;
+        position: static !important;
+        background: #fff !important;
+        padding: 0 !important;
+        backdrop-filter: none !important;
+      }
+      #boxLabelPrintModal .no-print {
+        display: none !important;
+      }
+      #boxLabelPrintSheet {
+        box-shadow: none !important;
+        border: 2px solid #000 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 24px !important;
+        background: #fff !important;
+        color: #000 !important;
+        border-radius: 0 !important;
+      }
+    }
   </style>
 </head>
 <body>
@@ -550,6 +683,7 @@
 
       <div class="tabs">
         <button class="tab-btn active" onclick="switchTab('tab-grounds')">🏟️ Площадки & QR Двери</button>
+        <button class="tab-btn" id="tabBtnNewGround" onclick="switchTab('tab-new-ground')">➕ Новая площадка</button>
         <button class="tab-btn" onclick="switchTab('tab-iin')" style="display: none;">🪪 Валидатор ИИН РК</button>
         <button class="tab-btn" onclick="switchTab('tab-bookings')">📅 Бронирования & 15 Слотов</button>
         <button class="tab-btn" onclick="switchTab('tab-admin')">⚙️ Админ-Мониторинг</button>
@@ -562,7 +696,28 @@
       <!-- TAB 1: GROUNDS & HYBRID ENTRY -->
       <div id="tab-grounds" class="tab-content active">
         <div class="card">
-          <div class="card-title">🏟️ Спортивные площадки (Школа №11)</div>
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+            <div class="card-title" style="margin-bottom: 0;">🏟️ Спортивные площадки</div>
+            <button type="button" class="btn" style="width: auto; padding: 8px 14px; font-size: 12px;" onclick="switchTab('tab-new-ground')">➕ Новая площадка</button>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--card-border);">
+            <div id="groundStatusTabs" style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button type="button" class="status-tab-btn active" data-status-filter="ALL" onclick="setGroundStatusFilter('ALL')">Все <span class="status-count-pill" id="groundCountAll">0</span></button>
+              <button type="button" class="status-tab-btn" data-status-filter="STAGING" onclick="setGroundStatusFilter('STAGING')">📦 Сборка / В пути <span class="status-count-pill" id="groundCountStaging">0</span></button>
+              <button type="button" class="status-tab-btn" data-status-filter="ACTIVE" onclick="setGroundStatusFilter('ACTIVE')">🟢 На карте <span class="status-count-pill" id="groundCountActive">0</span></button>
+              <button type="button" class="status-tab-btn" data-status-filter="MAINTENANCE" onclick="setGroundStatusFilter('MAINTENANCE')">🛠️ На ремонте <span class="status-count-pill" id="groundCountMaintenance">0</span></button>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <select id="groundsCityFilter" onchange="onGroundsCityFilterChange()" style="min-width: 180px; width: auto; padding: 7px 10px; font-size: 12px;">
+                <option value="">🌐 Все города</option>
+              </select>
+              <button type="button" id="btnOpenAddCityModal" class="btn btn-secondary" style="width: auto; padding: 7px 12px; font-size: 12px;" onclick="openAddCityModal('filter')">➕ Добавить город</button>
+            </div>
+          </div>
+
+          <div id="groundsActionFeedback" style="display: none; margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; font-size: 12px; background: rgba(255,255,255,0.04); border: 1px solid var(--card-border);"></div>
+
           <div id="groundsGrid" class="grid-2">
             <!-- Dynamically populated grounds -->
           </div>
@@ -699,6 +854,161 @@
                 </tr>
               </tbody>
             </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: NEW GROUND BENCH WIZARD -->
+      <div id="tab-new-ground" class="tab-content">
+        <div class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px;">
+            <div>
+              <div class="card-title" style="margin-bottom: 4px;">➕ Новая площадка — стендовая сборка «под ключ»</div>
+              <div style="font-size: 13px; color: var(--text-muted);">
+                Задайте город, точку на карте, подтяните и проверьте замок TTLock на столе, затем сохраните в сборку (<code>STAGING</code>) или сразу на карту.
+              </div>
+            </div>
+            <button type="button" class="btn btn-secondary" style="width: auto; padding: 8px 14px; font-size: 12px;" onclick="switchTab('tab-grounds')">← К списку площадок</button>
+          </div>
+
+          <div id="newGroundSuccessBanner" style="display: none; margin-bottom: 18px; padding: 14px 16px; border-radius: 12px; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45);">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <div>
+                <div style="font-weight: 800; color: #34d399; font-size: 14px;" id="newGroundSuccessTitle">Площадка создана!</div>
+                <div style="font-size: 12px; color: #cbd5e1; margin-top: 2px;" id="newGroundSuccessMeta"></div>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button type="button" id="btnPrintCreatedGroundLabel" class="btn" style="width: auto; padding: 8px 14px; font-size: 12px;" onclick="openBoxLabelModal(window.lastCreatedGround)">🖨️ Распечатать бирку на ящик</button>
+                <button type="button" class="btn btn-secondary" style="width: auto; padding: 8px 14px; font-size: 12px;" onclick="switchTab('tab-grounds')">🏟️ К списку площадок</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Block 1: City & Ground Details -->
+          <div class="bench-step-card">
+            <div class="bench-step-title">
+              <span>1. Город и данные площадки</span>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+                  <label style="margin: 0;">Город</label>
+                  <button type="button" class="btn btn-secondary" style="width: auto; padding: 3px 10px; font-size: 11px;" onclick="openAddCityModal('newGround')">+ Город</button>
+                </div>
+                <select id="newGroundCitySelect" onchange="onNewGroundCityChange()"></select>
+              </div>
+              <div class="form-group">
+                <label>Название площадки *</label>
+                <input type="text" id="newGroundName" placeholder="Например: Школа №15 — Футбольное поле">
+              </div>
+              <div class="form-group">
+                <label>Адрес *</label>
+                <input type="text" id="newGroundAddress" placeholder="Например: ул. Республики, 45">
+              </div>
+              <div class="form-group">
+                <label>Вид спорта</label>
+                <select id="newGroundType">
+                  <option value="football">⚽ Футбол</option>
+                  <option value="basketball">🏀 Баскетбол</option>
+                  <option value="volleyball">🏐 Волейбол</option>
+                  <option value="hockey">🏒 Хоккей</option>
+                  <option value="table_tennis">🏓 Настольный теннис</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>Стоимость (₸/час, 0 = Бесплатно)</label>
+                <input type="number" id="newGroundCost" value="0" min="0">
+              </div>
+              <div class="form-group">
+                <label>Базовое расписание работы</label>
+                <input type="text" id="newGroundSchedule" value="08:00 - 23:00" placeholder="08:00 - 23:00">
+              </div>
+              <div class="form-group">
+                <label>Радиус геодопуска замка (м)</label>
+                <input type="number" id="newGroundRadius" value="50" min="10" max="500" oninput="syncNewGroundCircleRadius()">
+              </div>
+              <div class="form-group" style="display: flex; flex-direction: column; justify-content: flex-end;">
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; color: #fff; margin-bottom: 10px;">
+                  <input type="checkbox" id="newGroundIsSchool" checked style="width: 16px; height: 16px; accent-color: var(--accent-primary);">
+                  🏫 Школьная площадка (уроки физкультуры)
+                </label>
+                <div style="display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 6px;">
+                  <select id="newGroundSchoolDays" style="font-size: 11px; padding: 6px;">
+                    <option value="MON_FRI">Пн–Пт</option>
+                    <option value="MON_SAT">Пн–Сб</option>
+                    <option value="ALL">Все дни</option>
+                    <option value="NONE">Без уроков</option>
+                  </select>
+                  <input type="text" id="newGroundSchoolStart" value="08:00" style="font-size: 11px; padding: 6px;" title="Начало уроков">
+                  <input type="text" id="newGroundSchoolEnd" value="15:00" style="font-size: 11px; padding: 6px;" title="Конец уроков">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Block 2: Mini-Map & Coords Paste -->
+          <div class="bench-step-card">
+            <div class="bench-step-title">
+              <span>2. Точка на мини-карте и радиус допуска</span>
+              <span style="font-size: 11px; font-weight: 500; color: var(--text-muted);">Кликните по карте или перетащите маркер</span>
+            </div>
+            <div class="form-group" style="margin-bottom: 12px;">
+              <label>Вставить координаты одной строкой (из 2ГИС / Google Maps)</label>
+              <input type="text" id="newGroundCoordsPaste" placeholder="Например: 50.0604, 72.9934" oninput="handleCoordsPaste('newGround')">
+              <div id="newGroundCoordsHint" style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Поддерживаются форматы из 2ГИС и Google Maps (через запятую или пробел).</div>
+            </div>
+            <div class="grid-2" style="margin-bottom: 12px;">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>Широта (Latitude)</label>
+                <input type="text" id="newGroundLat" value="50.054900" oninput="handleManualCoordsInput('newGround')">
+              </div>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label>Долгота (Longitude)</label>
+                <input type="text" id="newGroundLon" value="72.964600" oninput="handleManualCoordsInput('newGround')">
+              </div>
+            </div>
+            <div id="newGroundMiniMap" class="admin-mini-map"></div>
+          </div>
+
+          <!-- Block 3: TTLock Bench Testing -->
+          <div class="bench-step-card">
+            <div class="bench-step-title">
+              <span>3. Стендовая настройка замка TTLock</span>
+              <button type="button" id="btnNewGroundSyncLocks" class="btn btn-secondary" style="width: auto; padding: 6px 12px; font-size: 12px;" onclick="syncCloudLocksForBench()">🔄 Подтянуть новый замок из TTLock</button>
+            </div>
+            <div class="form-group" style="margin-bottom: 10px;">
+              <label>Выбор электронного замка TTLock Cloud (свободные сверху)</label>
+              <select id="newGroundLockSelect" onchange="onNewGroundLockChange()">
+                <option value="">Без электронного замка (нет привязки)</option>
+              </select>
+              <div id="newGroundLockWarning" style="display: none; margin-top: 6px; font-size: 11px; color: #fbbf24;"></div>
+            </div>
+
+            <div id="benchLockActionsRow" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+              <button type="button" id="btnBenchCheckLock" class="btn btn-secondary" style="width: auto; padding: 9px 14px; font-size: 12px;" disabled onclick="benchCheckSelectedLock()">🔍 Проверить связь</button>
+              <button type="button" id="btnBenchTestUnlock" class="btn" style="width: auto; padding: 9px 14px; font-size: 12px; background: linear-gradient(135deg, #3b82f6, #2563eb);" disabled onclick="requestBenchTestUnlockConfirm()">🔓 Тестовый щелчок</button>
+            </div>
+
+            <div id="benchUnlockConfirmBar" style="display: none; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(59, 130, 246, 0.14); border: 1px solid rgba(59, 130, 246, 0.4); align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+              <span style="font-size: 12px; color: #dbeafe; font-weight: 600;">⚡ Отправить реальный импульс открытия на выбранный замок?</span>
+              <div style="display: flex; gap: 8px;">
+                <button type="button" id="btnBenchConfirmUnlock" class="btn" style="width: auto; padding: 6px 12px; font-size: 12px;" onclick="executeBenchTestUnlock()">✅ Да, щёлкнуть замком</button>
+                <button type="button" class="btn btn-secondary" style="width: auto; padding: 6px 12px; font-size: 12px;" onclick="cancelBenchTestUnlock()">Отмена</button>
+              </div>
+            </div>
+
+            <div id="benchLockTestResult" style="display: none; margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 12px; background: rgba(0,0,0,0.35); border: 1px solid var(--card-border);"></div>
+          </div>
+
+          <!-- Block 4: Save Actions -->
+          <div class="bench-step-card" style="margin-bottom: 0;">
+            <div class="bench-step-title">
+              <span>4. Сохранение площадки</span>
+            </div>
+            <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+              <button type="button" id="btnSaveGroundStaging" class="btn" style="flex: 1; min-width: 240px; padding: 13px 18px; font-size: 14px;" onclick="submitBenchCreateGround('STAGING')">📦 Сохранить в Сборку / В пути</button>
+              <button type="button" id="btnSaveGroundActive" class="btn btn-secondary" style="flex: 1; min-width: 220px; padding: 13px 18px; font-size: 14px; border: 1px solid rgba(16, 185, 129, 0.45); color: #34d399;" onclick="submitBenchCreateGround('ACTIVE')">🚀 Сохранить и сразу на карту</button>
+            </div>
           </div>
         </div>
       </div>
@@ -887,50 +1197,15 @@
           </div>
         </div>
 
-        <!-- New Section: Dynamic Grounds Creation -->
+        <!-- Shortcut to Bench New Ground Wizard -->
         <div class="card" style="margin-top: 24px;">
-          <div class="card-title">➕ Добавить новую площадку (Admin)</div>
-          <div class="grid-2">
-            <div class="form-group">
-              <label>Название площадки</label>
-              <input type="text" id="adminGroundName" placeholder="Например: Школа №15 - Волейбол" value="Школа №15 - Волейбол">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <div class="card-title" style="margin-bottom: 4px;">➕ Создание новой площадки перенесено в отдельный мастер</div>
+              <div style="font-size: 13px; color: var(--text-muted);">Откройте вкладку «➕ Новая площадка» для работы с мини-картой, 2ГИС-координатами и стендовым тестированием TTLock.</div>
             </div>
-            <div class="form-group">
-              <label>Адрес</label>
-              <input type="text" id="adminGroundAddress" placeholder="ул. Абая, 45" value="ул. Абая, 45">
-            </div>
-            <div class="form-group">
-              <label>Вид спорта</label>
-              <select id="adminGroundType">
-                <option value="volleyball">🏐 Волейбол</option>
-                <option value="football">⚽ Футбол</option>
-                <option value="basketball">🏀 Баскетбол</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label>Стоимость (₸/час)</label>
-              <input type="number" id="adminGroundCost" value="2500">
-            </div>
-            <div class="form-group">
-              <label>Широта (Latitude)</label>
-              <input type="text" id="adminGroundLat" value="43.238949">
-            </div>
-            <div class="form-group">
-              <label>Долгота (Longitude)</label>
-              <input type="text" id="adminGroundLon" value="76.889709">
-            </div>
-            <div class="form-group" style="grid-column: 1 / -1;">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
-                <label style="margin: 0;">Электронный замок TTLock Cloud</label>
-                <button type="button" class="btn btn-secondary" style="width: auto; padding: 4px 10px; font-size: 11px;" onclick="refreshCloudLocksForForms()">🔄 Обновить список замков</button>
-              </div>
-              <select id="adminGroundLockSelect">
-                <option value="">Без электронного замка (нет привязки)</option>
-              </select>
-              <div id="adminGroundLockWarning" style="display: none; margin-top: 6px; font-size: 11px; color: #fbbf24;"></div>
-            </div>
+            <button type="button" class="btn" style="width: auto; padding: 10px 18px;" onclick="switchTab('tab-new-ground')">➕ Открыть «Новая площадка»</button>
           </div>
-          <button class="btn" onclick="submitCreateGround()">➕ Создать площадку & Сгенерировать QR/TTLock</button>
         </div>
 
         <!-- Section: No-Show Auto-Ban Engine (Automated Background Worker) -->
@@ -1437,12 +1712,16 @@
         return;
       }
 
+      if (window.L && L.Icon && L.Icon.Default) {
+        L.Icon.Default.imagePath = '/vendor/leaflet/images/';
+      }
       document.getElementById('bookDate').value = new Date().toISOString().split('T')[0];
       initAdminDelegatedHandlers();
       clearAutofilledUsersSearchIfUntouched();
       setTimeout(clearAutofilledUsersSearchIfUntouched, 150);
       setTimeout(clearAutofilledUsersSearchIfUntouched, 500);
       await loadAllUsersFromDb();
+      await loadAdminCities();
       await loadGrounds();
       await loadTTLockCloudLocks(false);
       await loadLockAccessLogs();
@@ -1541,6 +1820,15 @@
       if (activeBtn) activeBtn.classList.add('active');
       const targetElem = document.getElementById(tabId);
       if (targetElem) targetElem.classList.add('active');
+      if (tabId === 'tab-new-ground') {
+        if (!Array.isArray(window.adminCitiesList) || window.adminCitiesList.length === 0) {
+          loadAdminCities();
+        } else {
+          renderCitySelectOptions();
+        }
+        populateLockSelect('newGroundLockSelect', document.getElementById('newGroundLockSelect')?.value || '', null, 'newGroundLockWarning');
+        initOrRefreshGroundMiniMap('newGround');
+      }
       if (tabId === 'tab-admin') loadAdminData();
       if (tabId === 'tab-users') {
         clearAutofilledUsersSearchIfUntouched();
@@ -1790,9 +2078,18 @@
       const groundsGrid = document.getElementById('groundsGrid');
       if (groundsGrid) {
         groundsGrid.addEventListener('click', (e) => {
-          const btn = e.target.closest('[data-action="edit-ground"]');
-          if (btn && btn.dataset.groundId) {
-            openEditGroundModal(btn.dataset.groundId);
+          const btn = e.target.closest('[data-action]');
+          if (!btn) return;
+          const action = btn.dataset.action;
+          const groundId = btn.dataset.groundId;
+          if (action === 'edit-ground' && groundId) {
+            openEditGroundModal(groundId);
+          } else if (action === 'change-ground-status' && groundId && btn.dataset.nextStatus) {
+            changeGroundStatus(groundId, btn.dataset.nextStatus, btn);
+          } else if (action === 'check-ground-lock' && btn.dataset.lockId) {
+            checkGroundLockFromCard(btn.dataset.lockId, btn);
+          } else if (action === 'print-ground-label' && groundId) {
+            openBoxLabelModal(groundId);
           }
         });
       }
@@ -2797,42 +3094,529 @@
       }
     }
 
+    window.adminCitiesList = [];
+    window.currentGroundStatusFilter = 'ALL';
+    window.currentGroundCityFilter = '';
+    window.lastCreatedGround = null;
+    let addCityTargetContext = 'filter';
+    let isBenchUnlockInFlight = false;
+
+    const SPORT_LABELS = {
+      football: '⚽ Футбол',
+      basketball: '🏀 Баскетбол',
+      volleyball: '🏐 Волейбол',
+      hockey: '🏒 Хоккей',
+      table_tennis: '🏓 Настольный теннис'
+    };
+
+    const GROUND_STATUS_META = {
+      STAGING: { label: '📦 Сборка / В пути', badgeClass: 'ground-status-STAGING' },
+      ACTIVE: { label: '🟢 На карте', badgeClass: 'ground-status-ACTIVE' },
+      MAINTENANCE: { label: '🛠️ Ремонт', badgeClass: 'ground-status-MAINTENANCE' }
+    };
+
+    const GROUND_MINI_MAPS = {
+      newGround: { map: null, marker: null, circle: null },
+      editGround: { map: null, marker: null, circle: null }
+    };
+
+    function parseCoordsPair(raw) {
+      if (!raw) return null;
+      const normalized = String(raw).trim().replace(/[;|]/g, ' ');
+      const matches = normalized.match(/-?\d{1,3}(?:[.,]\d+)?/g);
+      if (!matches || matches.length < 2) return null;
+      const lat = Number(matches[0].replace(',', '.'));
+      const lng = Number(matches[1].replace(',', '.'));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+      return { lat, lng };
+    }
+
+    function transliterateToSlug(text) {
+      const map = {
+        а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',
+        н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'ts',ч:'ch',ш:'sh',щ:'sch',
+        ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya',ә:'a',ғ:'g',қ:'q',ң:'n',ө:'o',ұ:'u',ү:'u',һ:'h',і:'i'
+      };
+      return String(text || '')
+        .trim()
+        .toLowerCase()
+        .split('')
+        .map(ch => (ch in map ? map[ch] : ch))
+        .join('')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    }
+
+    function getGroundCityDisplay(g) {
+      return (g && (g.cityRef?.name || g.city)) || 'Темиртау';
+    }
+
+    async function loadAdminCities() {
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/cities`);
+        const data = await res.json();
+        if (res.ok && data.success && Array.isArray(data.data)) {
+          window.adminCitiesList = data.data;
+          renderCitySelectOptions();
+        }
+      } catch (err) {
+        console.error('Error loading admin cities:', err);
+      }
+      return window.adminCitiesList;
+    }
+
+    function renderCitySelectOptions() {
+      const cities = Array.isArray(window.adminCitiesList) ? window.adminCitiesList : [];
+      const filterEl = document.getElementById('groundsCityFilter');
+      if (filterEl) {
+        const prev = filterEl.value;
+        filterEl.innerHTML = '<option value="">🌐 Все города</option>' +
+          cities.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${Number(c.totalCount || 0)})</option>`).join('');
+        if (prev && cities.some(c => c.id === prev)) {
+          filterEl.value = prev;
+        }
+      }
+
+      const newCityEl = document.getElementById('newGroundCitySelect');
+      if (newCityEl) {
+        const prevNew = newCityEl.value;
+        newCityEl.innerHTML = cities.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
+        if (prevNew && cities.some(c => c.id === prevNew)) {
+          newCityEl.value = prevNew;
+        } else if (cities.length > 0) {
+          const defaultCity = cities.find(c => c.slug === 'temirtau') || cities[0];
+          newCityEl.value = defaultCity.id;
+          syncNewGroundCityCenter(defaultCity, false);
+        }
+      }
+
+      const editCityEl = document.getElementById('editGroundCitySelect');
+      if (editCityEl) {
+        const prevEdit = editCityEl.value;
+        editCityEl.innerHTML = cities.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
+        if (prevEdit && cities.some(c => c.id === prevEdit)) {
+          editCityEl.value = prevEdit;
+        }
+      }
+    }
+
+    function openAddCityModal(context = 'filter') {
+      addCityTargetContext = context;
+      document.getElementById('addCityName').value = '';
+      document.getElementById('addCitySlug').value = '';
+      document.getElementById('addCityCoordsPaste').value = '';
+      document.getElementById('addCityLat').value = '';
+      document.getElementById('addCityLng').value = '';
+      document.getElementById('addCityZoom').value = '12';
+      toggleAddCityModal(true);
+    }
+
+    function toggleAddCityModal(show) {
+      const m = document.getElementById('addCityModal');
+      if (m) m.style.display = show ? 'flex' : 'none';
+    }
+
+    function autoFillCitySlug() {
+      const nameVal = document.getElementById('addCityName')?.value || '';
+      const slugInput = document.getElementById('addCitySlug');
+      if (slugInput) {
+        slugInput.value = transliterateToSlug(nameVal);
+      }
+    }
+
+    function handleAddCityCoordsPaste() {
+      const raw = document.getElementById('addCityCoordsPaste')?.value || '';
+      const parsed = parseCoordsPair(raw);
+      if (parsed) {
+        document.getElementById('addCityLat').value = parsed.lat.toFixed(6);
+        document.getElementById('addCityLng').value = parsed.lng.toFixed(6);
+      }
+    }
+
+    async function submitAddCity() {
+      const name = document.getElementById('addCityName')?.value.trim() || '';
+      const slug = document.getElementById('addCitySlug')?.value.trim() || '';
+      const center_lat = parseFloat(String(document.getElementById('addCityLat')?.value || '').replace(',', '.'));
+      const center_lng = parseFloat(String(document.getElementById('addCityLng')?.value || '').replace(',', '.'));
+      const default_zoom = parseInt(document.getElementById('addCityZoom')?.value || '12', 10);
+
+      if (!name || !slug || !Number.isFinite(center_lat) || !Number.isFinite(center_lng)) {
+        showAlert('Заполните название, slug латиницей и координаты центра города', 'error');
+        return;
+      }
+
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/cities`, {
+          method: 'POST',
+          body: JSON.stringify({ name, slug, center_lat, center_lng, default_zoom })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          toggleAddCityModal(false);
+          await loadAdminCities();
+          const newCityId = data.data?.id;
+          if (newCityId && addCityTargetContext === 'newGround') {
+            const sel = document.getElementById('newGroundCitySelect');
+            if (sel) {
+              sel.value = newCityId;
+              onNewGroundCityChange();
+            }
+          }
+          showAlert(data.message || `Город "${name}" добавлен`, 'success');
+        } else {
+          showAlert(data?.message || 'Не удалось добавить город', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка создания города: ' + err.message, 'error');
+      }
+    }
+
+    function getMapInputIds(prefix) {
+      return {
+        mapElId: `${prefix}MiniMap`,
+        latElId: `${prefix}Lat`,
+        lonElId: `${prefix}Lon`,
+        radiusElId: `${prefix}Radius`,
+        pasteElId: `${prefix}CoordsPaste`
+      };
+    }
+
+    function updateMiniMapPoint(prefix, lat, lng, options = {}) {
+      const ids = getMapInputIds(prefix);
+      const latEl = document.getElementById(ids.latElId);
+      const lonEl = document.getElementById(ids.lonElId);
+      const radiusEl = document.getElementById(ids.radiusElId);
+      const radius = Math.max(10, Number(radiusEl?.value) || 50);
+
+      if (options.updateInputs !== false) {
+        if (latEl) latEl.value = Number(lat).toFixed(6);
+        if (lonEl) lonEl.value = Number(lng).toFixed(6);
+      }
+
+      const store = GROUND_MINI_MAPS[prefix];
+      if (!store || !store.map) return;
+
+      if (store.marker) {
+        store.marker.setLatLng([lat, lng]);
+      }
+      if (store.circle) {
+        store.circle.setLatLng([lat, lng]);
+        store.circle.setRadius(radius);
+      }
+      if (options.pan) {
+        const targetZoom = Number.isFinite(options.zoom) ? options.zoom : Math.max(store.map.getZoom(), 14);
+        store.map.flyTo([lat, lng], targetZoom, { duration: 0.45 });
+      }
+    }
+
+    function initOrRefreshGroundMiniMap(prefix, zoomOverride) {
+      if (typeof L === 'undefined') return;
+      const ids = getMapInputIds(prefix);
+      const container = document.getElementById(ids.mapElId);
+      if (!container) return;
+
+      const lat = Number(String(document.getElementById(ids.latElId)?.value || '50.0549').replace(',', '.')) || 50.0549;
+      const lng = Number(String(document.getElementById(ids.lonElId)?.value || '72.9646').replace(',', '.')) || 72.9646;
+      const radius = Math.max(10, Number(document.getElementById(ids.radiusElId)?.value) || 50);
+      const zoom = Number.isFinite(zoomOverride) ? zoomOverride : 14;
+      const store = GROUND_MINI_MAPS[prefix];
+
+      if (!store.map) {
+        const map = L.map(container, { center: [lat, lng], zoom });
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap',
+          maxZoom: 19
+        }).addTo(map);
+
+        const marker = L.marker([lat, lng], { draggable: true }).addTo(map);
+        const circle = L.circle([lat, lng], {
+          radius,
+          color: '#10b981',
+          fillColor: '#10b981',
+          fillOpacity: 0.22,
+          weight: 2
+        }).addTo(map);
+
+        marker.on('dragend', () => {
+          const pos = marker.getLatLng();
+          updateMiniMapPoint(prefix, pos.lat, pos.lng, { updateInputs: true, pan: false });
+        });
+
+        map.on('click', (e) => {
+          updateMiniMapPoint(prefix, e.latlng.lat, e.latlng.lng, { updateInputs: true, pan: false });
+        });
+
+        store.map = map;
+        store.marker = marker;
+        store.circle = circle;
+      } else {
+        updateMiniMapPoint(prefix, lat, lng, { updateInputs: false, pan: true, zoom });
+      }
+
+      setTimeout(() => {
+        if (store.map) store.map.invalidateSize();
+      }, 90);
+    }
+
+    function handleCoordsPaste(prefix) {
+      const ids = getMapInputIds(prefix);
+      const raw = document.getElementById(ids.pasteElId)?.value || '';
+      const parsed = parseCoordsPair(raw);
+      const hintEl = prefix === 'newGround' ? document.getElementById('newGroundCoordsHint') : null;
+      if (!parsed) {
+        if (hintEl && raw.trim()) {
+          hintEl.style.color = '#fbbf24';
+          hintEl.innerText = '⚠️ Не распознаны 2 координаты. Пример: 50.0604, 72.9934';
+        }
+        return;
+      }
+      if (hintEl) {
+        hintEl.style.color = '#34d399';
+        hintEl.innerText = `✓ Координаты применены: ${parsed.lat.toFixed(6)}, ${parsed.lng.toFixed(6)}`;
+      }
+      updateMiniMapPoint(prefix, parsed.lat, parsed.lng, { updateInputs: true, pan: true, zoom: 16 });
+    }
+
+    function handleManualCoordsInput(prefix) {
+      const ids = getMapInputIds(prefix);
+      const lat = Number(String(document.getElementById(ids.latElId)?.value || '').replace(',', '.'));
+      const lng = Number(String(document.getElementById(ids.lonElId)?.value || '').replace(',', '.'));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+      updateMiniMapPoint(prefix, lat, lng, { updateInputs: false, pan: true });
+    }
+
+    function syncNewGroundCircleRadius() {
+      const lat = Number(String(document.getElementById('newGroundLat')?.value || '').replace(',', '.'));
+      const lng = Number(String(document.getElementById('newGroundLon')?.value || '').replace(',', '.'));
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        updateMiniMapPoint('newGround', lat, lng, { updateInputs: false, pan: false });
+      }
+    }
+
+    function syncEditGroundCircleRadius() {
+      const lat = Number(String(document.getElementById('editGroundLat')?.value || '').replace(',', '.'));
+      const lng = Number(String(document.getElementById('editGroundLon')?.value || '').replace(',', '.'));
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        updateMiniMapPoint('editGround', lat, lng, { updateInputs: false, pan: false });
+      }
+    }
+
+    function syncNewGroundCityCenter(city, shouldFly = true) {
+      if (!city) return;
+      const lat = Number(city.center_lat);
+      const lng = Number(city.center_lng);
+      const zoom = Number(city.default_zoom) || 13;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      const pasteEl = document.getElementById('newGroundCoordsPaste');
+      if (pasteEl) pasteEl.value = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+      updateMiniMapPoint('newGround', lat, lng, { updateInputs: true, pan: shouldFly, zoom });
+    }
+
+    function onNewGroundCityChange() {
+      const cityId = document.getElementById('newGroundCitySelect')?.value || '';
+      const city = (window.adminCitiesList || []).find(c => c.id === cityId);
+      if (city) {
+        syncNewGroundCityCenter(city, true);
+      }
+    }
+
+    function setGroundStatusFilter(status) {
+      window.currentGroundStatusFilter = status || 'ALL';
+      document.querySelectorAll('#groundStatusTabs .status-tab-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.statusFilter === window.currentGroundStatusFilter);
+      });
+      renderGroundsGrid();
+    }
+
+    function onGroundsCityFilterChange() {
+      window.currentGroundCityFilter = document.getElementById('groundsCityFilter')?.value || '';
+      renderGroundsGrid();
+    }
+
+    function showGroundsActionFeedback(message, isSuccess = true) {
+      const el = document.getElementById('groundsActionFeedback');
+      if (!el) return;
+      el.style.display = 'block';
+      el.style.borderColor = isSuccess ? 'rgba(52, 211, 153, 0.45)' : 'rgba(239, 68, 68, 0.45)';
+      el.style.color = isSuccess ? '#a7f3d0' : '#fecaca';
+      el.innerText = message;
+    }
+
+    function renderGroundsGrid() {
+      const grid = document.getElementById('groundsGrid');
+      if (!grid) return;
+      const allGrounds = Array.isArray(window.allGroundsData) ? window.allGroundsData : [];
+
+      const cityFiltered = window.currentGroundCityFilter
+        ? allGrounds.filter(g => g.city_id === window.currentGroundCityFilter)
+        : allGrounds;
+
+      const countAll = cityFiltered.length;
+      const countStaging = cityFiltered.filter(g => (g.status || 'ACTIVE') === 'STAGING').length;
+      const countActive = cityFiltered.filter(g => (g.status || 'ACTIVE') === 'ACTIVE').length;
+      const countMaint = cityFiltered.filter(g => (g.status || 'ACTIVE') === 'MAINTENANCE').length;
+
+      const setCount = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = String(val); };
+      setCount('groundCountAll', countAll);
+      setCount('groundCountStaging', countStaging);
+      setCount('groundCountActive', countActive);
+      setCount('groundCountMaintenance', countMaint);
+
+      const visibleGrounds = window.currentGroundStatusFilter === 'ALL'
+        ? cityFiltered
+        : cityFiltered.filter(g => (g.status || 'ACTIVE') === window.currentGroundStatusFilter);
+
+      if (visibleGrounds.length === 0) {
+        grid.innerHTML = `<div style="grid-column: 1 / -1; padding: 24px; text-align: center; color: var(--text-muted); border: 1px dashed var(--card-border); border-radius: 12px;">Нет площадок по выбранному фильтру</div>`;
+        return;
+      }
+
+      grid.innerHTML = visibleGrounds.map(g => {
+        const safeGroundId = escapeHtml(g.id);
+        const safeType = escapeHtml(g.type || '');
+        const sportDisplay = SPORT_LABELS[g.type] || safeType;
+        const st = String(g.status || 'ACTIVE').toUpperCase();
+        const stMeta = GROUND_STATUS_META[st] || GROUND_STATUS_META.ACTIVE;
+        const cityDisplay = getGroundCityDisplay(g);
+        const lockId = g.ttlock_lock_id && String(g.ttlock_lock_id).trim() ? String(g.ttlock_lock_id).trim() : '';
+        const cloudLock = lockId ? (window.cloudTTLockList || []).find(l => String(l.lockId) === lockId) : null;
+        const lockAlias = cloudLock ? (cloudLock.lockAlias || cloudLock.lockName || '') : '';
+        const lockLabel = lockId
+          ? `🔐 TTLock ID: ${escapeHtml(lockId)}${lockAlias ? ` (${escapeHtml(lockAlias)})` : ''}`
+          : '🔓 Без электронного замка';
+
+        let lifecycleButtonsHtml = '';
+        if (st === 'STAGING') {
+          lifecycleButtonsHtml += `<button type="button" class="btn" style="width: auto; padding: 5px 10px; font-size: 11px; background: linear-gradient(135deg, #10b981, #059669);" data-action="change-ground-status" data-ground-id="${safeGroundId}" data-next-status="ACTIVE">🚀 Опубликовать на карту</button>`;
+          if (lockId) {
+            lifecycleButtonsHtml += `<button type="button" class="btn btn-secondary" style="width: auto; padding: 5px 10px; font-size: 11px;" data-action="check-ground-lock" data-lock-id="${escapeHtml(lockId)}">🔍 Проверить связь</button>`;
+          }
+        } else if (st === 'ACTIVE') {
+          lifecycleButtonsHtml += `<button type="button" class="btn btn-secondary" style="width: auto; padding: 5px 10px; font-size: 11px; border: 1px solid rgba(245,158,11,0.4); color: #fbbf24;" data-action="change-ground-status" data-ground-id="${safeGroundId}" data-next-status="MAINTENANCE">🛠️ На ремонт</button>`;
+        } else if (st === 'MAINTENANCE') {
+          lifecycleButtonsHtml += `<button type="button" class="btn" style="width: auto; padding: 5px 10px; font-size: 11px; background: linear-gradient(135deg, #10b981, #059669);" data-action="change-ground-status" data-ground-id="${safeGroundId}" data-next-status="ACTIVE">🚀 Вернуть на карту</button>`;
+        }
+
+        return `
+        <div class="ground-card">
+          <div class="ground-header" style="align-items: flex-start; gap: 8px;">
+            <div>
+              <div class="ground-title">${escapeHtml(g.name)}</div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;">
+                <span class="ground-status-badge ${escapeHtml(stMeta.badgeClass)}">${escapeHtml(stMeta.label)}</span>
+                <span style="font-size: 11px; padding: 3px 8px; border-radius: 999px; background: rgba(59,130,246,0.16); color: #93c5fd; font-weight: 600;">📍 ${escapeHtml(cityDisplay)}</span>
+                <span class="tag tag-${safeType}">${escapeHtml(sportDisplay)}</span>
+              </div>
+            </div>
+          </div>
+          <div style="font-size: 13px; color: var(--text-muted); margin-top: 6px;">${escapeHtml(g.address)}</div>
+          <div style="font-size: 13px; margin-top: 6px;">
+            💰 <b>${g.cost_per_hour === 0 ? '0 ₸ (Бесплатно)' : escapeHtml(g.cost_per_hour) + ' ₸/час'}</b> | 🕒 ${escapeHtml(g.operating_schedule || '08:00 - 23:00')} | 📍 ${Number(g.latitude).toFixed(4)}, ${Number(g.longitude).toFixed(4)} (${Number(g.allowed_radius_meters) || 50}м)
+          </div>
+          <div class="qr-badge" style="margin-bottom: 10px;">${lockLabel}</div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            ${lifecycleButtonsHtml}
+            <button type="button" class="btn btn-secondary" style="width: auto; padding: 5px 10px; font-size: 11px;" data-action="print-ground-label" data-ground-id="${safeGroundId}">🖨️ Бирка на ящик</button>
+            <button type="button" class="btn btn-secondary" style="width: auto; padding: 5px 10px; font-size: 11px;" data-action="edit-ground" data-ground-id="${safeGroundId}">✏️ Редактировать</button>
+          </div>
+        </div>
+      `;
+      }).join('');
+    }
+
+    async function changeGroundStatus(groundId, nextStatus, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/grounds/${encodeURIComponent(groundId)}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showAlert(data.message || `Статус обновлён: ${nextStatus}`, 'success');
+          showGroundsActionFeedback(`✅ ${data.message || 'Статус площадки обновлён'}`, true);
+          await Promise.all([loadGrounds(), loadAdminCities(), loadTTLockCloudLocks(false), loadTTLockFleet()]);
+        } else {
+          const msg = data?.message || 'Не удалось изменить статус площадки';
+          showAlert(msg, 'error');
+          showGroundsActionFeedback(`❌ ${msg}`, false);
+        }
+      } catch (err) {
+        showAlert('Ошибка смены статуса: ' + err.message, 'error');
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    async function checkGroundLockFromCard(lockId, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/ttlock/locks/${encodeURIComponent(lockId)}/check`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          const msg = data?.message || 'Не удалось проверить замок';
+          showGroundsActionFeedback(`❌ Замок ${lockId}: ${msg}`, false);
+          showAlert(msg, 'error');
+          return;
+        }
+        const c = data.data?.check || {};
+        const connText = c.hasGateway ? (c.gatewayOnline ? 'Шлюз Онлайн' : 'Шлюз Офлайн') : 'Встроенный Wi-Fi';
+        const msg = `${c.reachable ? '✅' : '⚠️'} Замок ${c.lockId || lockId}: ${c.reachable ? 'онлайн' : 'не отвечает'} • 12/24В / заряд: ${typeof c.electricQuantity === 'number' ? c.electricQuantity + '%' : '—'} • ${connText} • задержка: ${typeof c.latencyMs === 'number' ? c.latencyMs + ' ms' : '—'}${c.errorMessage ? ' • ' + c.errorMessage : ''}`;
+        showGroundsActionFeedback(msg, Boolean(c.reachable));
+        await loadTTLockFleet();
+      } catch (err) {
+        showGroundsActionFeedback(`❌ Ошибка проверки связи: ${err.message}`, false);
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    function openBoxLabelModal(groundOrId) {
+      const g = typeof groundOrId === 'string'
+        ? (window.allGroundsData || []).find(item => item.id === groundOrId)
+        : groundOrId;
+      if (!g) return;
+
+      const lockId = g.ttlock_lock_id && String(g.ttlock_lock_id).trim() ? String(g.ttlock_lock_id).trim() : '';
+      const cloudLock = lockId ? (window.cloudTTLockList || []).find(l => String(l.lockId) === lockId) : null;
+      const lockAlias = cloudLock ? (cloudLock.lockAlias || cloudLock.lockName || 'Замок TTLock') : (lockId ? 'Замок TTLock' : 'Не привязан');
+      const st = String(g.status || 'ACTIVE').toUpperCase();
+      const stMeta = GROUND_STATUS_META[st] || GROUND_STATUS_META.ACTIVE;
+
+      document.getElementById('printLabelStatus').textContent = stMeta.label;
+      document.getElementById('printLabelCity').textContent = getGroundCityDisplay(g);
+      document.getElementById('printLabelGroundName').textContent = g.name || '—';
+      document.getElementById('printLabelAddress').textContent = g.address || '—';
+      document.getElementById('printLabelSport').textContent = SPORT_LABELS[g.type] || g.type || '—';
+      document.getElementById('printLabelDate').textContent = new Date().toLocaleDateString('ru-RU');
+      document.getElementById('printLabelLockAlias').textContent = lockAlias;
+      document.getElementById('printLabelLockId').textContent = lockId ? `Lock ID: ${lockId}` : 'Lock ID: без замка';
+
+      const modal = document.getElementById('boxLabelPrintModal');
+      if (modal) modal.style.display = 'flex';
+    }
+
+    function closeBoxLabelModal() {
+      const modal = document.getElementById('boxLabelPrintModal');
+      if (modal) modal.style.display = 'none';
+    }
+
     async function loadGrounds() {
       const res = await adminFetch(`${API_BASE}/admin/grounds`);
       const data = await res.json();
       if (!data.success) return;
 
       window.allGroundsData = data.data;
-      const grid = document.getElementById('groundsGrid');
+      renderGroundsGrid();
+
       const select = document.getElementById('bookGroundSelect');
       const qrSelect = document.getElementById('qrUnlockTokenSelect');
       const logsGroundFilter = document.getElementById('lockAccessLogsGroundFilter');
-      
-      grid.innerHTML = data.data.map(g => {
-        const safeGroundId = escapeHtml(g.id);
-        const safeType = escapeHtml(g.type || '');
-        const lockLabel = g.ttlock_lock_id && String(g.ttlock_lock_id).trim()
-          ? `🔐 TTLock ID: ${escapeHtml(g.ttlock_lock_id)}`
-          : '🔓 Без электронного замка';
-        return `
-        <div class="ground-card">
-          <div class="ground-header">
-            <span class="ground-title">${escapeHtml(g.name)}</span>
-            <div>
-              <span class="tag tag-${safeType}">${safeType}</span>
-              <button type="button" class="btn" style="width: auto; padding: 2px 8px; font-size: 11px; margin-left: 6px; background: rgba(255,255,255,0.1);" data-action="edit-ground" data-ground-id="${safeGroundId}">✏️ Редактировать</button>
-            </div>
-          </div>
-          <div style="font-size: 13px; color: var(--text-muted);">${escapeHtml(g.address)}</div>
-          <div style="font-size: 13px; margin-top: 6px;">
-            💰 Стоимость: <b>${g.cost_per_hour === 0 ? '0 ₸ (Бесплатно)' : escapeHtml(g.cost_per_hour) + ' ₸/час'}</b> | 📍 ${Number(g.latitude).toFixed(4)}, ${Number(g.longitude).toFixed(4)} (Радиус: ${Number(g.allowed_radius_meters) || 50}м)
-          </div>
-          <div class="qr-badge">🚪 QR дверного замка: ${escapeHtml(g.qr_code_token)} | ${lockLabel}</div>
-        </div>
-      `;
-      }).join('');
 
-      select.innerHTML = data.data.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join('');
+      if (select) {
+        select.innerHTML = data.data.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join('');
+      }
       const appGroundSelect = document.getElementById('appUnlockGroundSelect');
       if (appGroundSelect) {
         const currentVal = appGroundSelect.value;
@@ -2873,9 +3657,10 @@
         window.cloudTTLockError = err?.message || 'Ошибка сети при загрузке замков TTLock Cloud';
       }
 
-      const createSelect = document.getElementById('adminGroundLockSelect');
-      if (createSelect) {
-        populateLockSelect('adminGroundLockSelect', createSelect.value || '', null, 'adminGroundLockWarning');
+      const newLockSelect = document.getElementById('newGroundLockSelect');
+      if (newLockSelect) {
+        populateLockSelect('newGroundLockSelect', newLockSelect.value || '', null, 'newGroundLockWarning');
+        onNewGroundLockChange();
       }
       const editModal = document.getElementById('editGroundModal');
       if (editModal && editModal.style.display === 'flex') {
@@ -2885,6 +3670,7 @@
           populateLockSelect('editGroundLockSelect', editSelect.value || '', editId, 'editGroundLockWarning');
         }
       }
+      renderGroundsGrid();
       return window.cloudTTLockList;
     }
 
@@ -2903,15 +3689,33 @@
         optionsHtml += `<option value="${escapeHtml(normalizedSelected)}">⚠️ ${escapeHtml(normalizedSelected)} — Не найден в TTLock Cloud</option>`;
       }
 
+      const freeLocks = [];
+      const boundLocks = [];
       for (const l of locks) {
-        const displayName = (l.lockAlias || l.lockName || `Замок ${l.lockId}`).trim();
-        const connText = l.hasGateway ? 'Шлюз: есть' : 'Встроенный Wi-Fi';
         const otherGrounds = Array.isArray(l.boundGrounds)
-          ? l.boundGrounds.filter(bg => !currentGroundId || bg.id !== currentGroundId).map(bg => bg.name)
+          ? l.boundGrounds.filter(bg => !currentGroundId || bg.id !== currentGroundId)
           : [];
-        const boundText = otherGrounds.length > 0 ? ` • привязан к: ${otherGrounds.join(', ')}` : '';
+        if (otherGrounds.length === 0) {
+          freeLocks.push({ lock: l, otherGrounds });
+        } else {
+          boundLocks.push({ lock: l, otherGrounds });
+        }
+      }
+
+      const formatLockOption = ({ lock: l, otherGrounds }) => {
+        const displayName = (l.lockAlias || l.lockName || `Замок ${l.lockId}`).trim();
+        const connText = l.hasGateway ? 'Шлюз' : 'Wi-Fi';
+        const boundNames = otherGrounds.map(bg => bg.status && bg.status !== 'ACTIVE' ? `${bg.name} [${bg.status}]` : bg.name);
+        const boundText = boundNames.length > 0 ? ` • привязан к: ${boundNames.join(', ')}` : '';
         const label = `${displayName} (ID: ${l.lockId} • 🔋 ${l.electricQuantity}% • ${connText}${boundText})`;
-        optionsHtml += `<option value="${escapeHtml(l.lockId)}">${escapeHtml(label)}</option>`;
+        return `<option value="${escapeHtml(l.lockId)}">${escapeHtml(label)}</option>`;
+      };
+
+      if (freeLocks.length > 0) {
+        optionsHtml += `<optgroup label="🆕 Свободные (не привязаны)">${freeLocks.map(formatLockOption).join('')}</optgroup>`;
+      }
+      if (boundLocks.length > 0) {
+        optionsHtml += `<optgroup label="🔗 Уже привязанные к площадкам">${boundLocks.map(formatLockOption).join('')}</optgroup>`;
       }
 
       selectEl.innerHTML = optionsHtml;
@@ -2940,6 +3744,193 @@
       }
     }
 
+    async function syncCloudLocksForBench() {
+      const btn = document.getElementById('btnNewGroundSyncLocks');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/ttlock/sync`, { method: 'POST' });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          renderTTLockFleet(data.data);
+          await loadTTLockCloudLocks(true);
+          showAlert(`Замки подтянуты из TTLock Cloud (${window.cloudTTLockList.length} шт.)`, 'success');
+        } else {
+          await loadTTLockCloudLocks(true);
+          showAlert(data?.message || 'Не удалось выполнить синк с TTLock Cloud', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка синхронизации с TTLock: ' + err.message, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function onNewGroundLockChange() {
+      const lockId = (document.getElementById('newGroundLockSelect')?.value || '').trim();
+      const checkBtn = document.getElementById('btnBenchCheckLock');
+      const unlockBtn = document.getElementById('btnBenchTestUnlock');
+      const hasLock = Boolean(lockId);
+      if (checkBtn) checkBtn.disabled = !hasLock;
+      if (unlockBtn) unlockBtn.disabled = !hasLock;
+      cancelBenchTestUnlock();
+      const resBox = document.getElementById('benchLockTestResult');
+      if (resBox && !hasLock) {
+        resBox.style.display = 'none';
+        resBox.innerText = '';
+      }
+    }
+
+    function showBenchLockResult(text, ok = true) {
+      const box = document.getElementById('benchLockTestResult');
+      if (!box) return;
+      box.style.display = 'block';
+      box.style.borderColor = ok ? 'rgba(52, 211, 153, 0.45)' : 'rgba(239, 68, 68, 0.45)';
+      box.style.color = ok ? '#a7f3d0' : '#fecaca';
+      box.innerText = text;
+    }
+
+    async function benchCheckSelectedLock() {
+      const lockId = (document.getElementById('newGroundLockSelect')?.value || '').trim();
+      if (!lockId) return;
+      const btn = document.getElementById('btnBenchCheckLock');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/ttlock/locks/${encodeURIComponent(lockId)}/check`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          showBenchLockResult(`❌ Проверка связи (${lockId}): ${data?.message || 'ошибка запроса'}`, false);
+          return;
+        }
+        const c = data.data?.check || {};
+        const connText = c.hasGateway ? (c.gatewayOnline ? 'Шлюз Онлайн' : 'Шлюз Офлайн') : 'Встроенный Wi-Fi';
+        const statusWord = c.reachable ? '✅ Онлайн' : '⚠️ Офлайн / Нет ответа';
+        showBenchLockResult(
+          `${statusWord} | Lock ID: ${c.lockId || lockId} | Состояние: ${c.lockState || 'UNKNOWN'} | Питание 12/24В: ${typeof c.electricQuantity === 'number' ? c.electricQuantity + '%' : '—'} | ${connText} | Задержка: ${typeof c.latencyMs === 'number' ? c.latencyMs + ' ms' : '—'}${c.errorMessage ? ' | ' + c.errorMessage : ''}`,
+          Boolean(c.reachable)
+        );
+        await loadTTLockFleet();
+      } catch (err) {
+        showBenchLockResult(`❌ Ошибка сети: ${err.message}`, false);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function requestBenchTestUnlockConfirm() {
+      const lockId = (document.getElementById('newGroundLockSelect')?.value || '').trim();
+      if (!lockId || isBenchUnlockInFlight) return;
+      const bar = document.getElementById('benchUnlockConfirmBar');
+      if (bar) bar.style.display = 'flex';
+    }
+
+    function cancelBenchTestUnlock() {
+      const bar = document.getElementById('benchUnlockConfirmBar');
+      if (bar) bar.style.display = 'none';
+    }
+
+    async function executeBenchTestUnlock() {
+      const lockId = (document.getElementById('newGroundLockSelect')?.value || '').trim();
+      if (!lockId || isBenchUnlockInFlight) return;
+      isBenchUnlockInFlight = true;
+      cancelBenchTestUnlock();
+      const btnConfirm = document.getElementById('btnBenchConfirmUnlock');
+      const btnTrigger = document.getElementById('btnBenchTestUnlock');
+      if (btnConfirm) btnConfirm.disabled = true;
+      if (btnTrigger) btnTrigger.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/ttlock/locks/${encodeURIComponent(lockId)}/test-unlock`, {
+          method: 'POST',
+          body: JSON.stringify({})
+        });
+        const data = await res.json();
+        const latencyPart = typeof data?.latencyMs === 'number' ? ` (${data.latencyMs} ms)` : '';
+        if (res.ok && data?.success) {
+          showBenchLockResult(`🔓 Тестовый щелчок успешен! Замок ${lockId}${latencyPart}: ${data.message || 'дверь открыта'}`, true);
+        } else {
+          showBenchLockResult(`❌ Тестовый щелчок (${lockId})${latencyPart}: ${data?.message || 'ошибка открытия'}`, false);
+        }
+        await loadLockAccessLogs();
+      } catch (err) {
+        showBenchLockResult(`❌ Ошибка стендового открытия: ${err.message}`, false);
+      } finally {
+        isBenchUnlockInFlight = false;
+        if (btnConfirm) btnConfirm.disabled = false;
+        if (btnTrigger) btnTrigger.disabled = !((document.getElementById('newGroundLockSelect')?.value || '').trim());
+      }
+    }
+
+    async function submitBenchCreateGround(targetStatus = 'STAGING') {
+      const city_id = document.getElementById('newGroundCitySelect')?.value || '';
+      const name = document.getElementById('newGroundName')?.value.trim() || '';
+      const address = document.getElementById('newGroundAddress')?.value.trim() || '';
+      const type = document.getElementById('newGroundType')?.value || 'football';
+      const cost_per_hour = document.getElementById('newGroundCost')?.value ?? '0';
+      const operating_schedule = document.getElementById('newGroundSchedule')?.value.trim() || '08:00 - 23:00';
+      const allowed_radius_meters = document.getElementById('newGroundRadius')?.value || '50';
+      const latitude = String(document.getElementById('newGroundLat')?.value || '').trim().replace(',', '.');
+      const longitude = String(document.getElementById('newGroundLon')?.value || '').trim().replace(',', '.');
+      const is_school_court = Boolean(document.getElementById('newGroundIsSchool')?.checked);
+      const school_days = document.getElementById('newGroundSchoolDays')?.value || 'MON_FRI';
+      const school_hours_start = document.getElementById('newGroundSchoolStart')?.value.trim() || '08:00';
+      const school_hours_end = document.getElementById('newGroundSchoolEnd')?.value.trim() || '15:00';
+      const rawLockId = document.getElementById('newGroundLockSelect')?.value || '';
+      const ttlock_lock_id = rawLockId.trim() ? rawLockId.trim() : null;
+
+      if (!name || !address) {
+        showAlert('Заполните название и адрес площадки', 'error');
+        return;
+      }
+
+      const btnSt = document.getElementById('btnSaveGroundStaging');
+      const btnAc = document.getElementById('btnSaveGroundActive');
+      if (btnSt) btnSt.disabled = true;
+      if (btnAc) btnAc.disabled = true;
+
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/grounds`, {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            address,
+            city_id: city_id || undefined,
+            status: targetStatus,
+            type,
+            cost_per_hour,
+            operating_schedule,
+            latitude,
+            longitude,
+            allowed_radius_meters,
+            is_school_court,
+            school_days,
+            school_hours_start,
+            school_hours_end,
+            ttlock_lock_id
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          window.lastCreatedGround = data.data;
+          const banner = document.getElementById('newGroundSuccessBanner');
+          const titleEl = document.getElementById('newGroundSuccessTitle');
+          const metaEl = document.getElementById('newGroundSuccessMeta');
+          const stMeta = GROUND_STATUS_META[targetStatus] || GROUND_STATUS_META.STAGING;
+          if (titleEl) titleEl.innerText = `✅ Площадка «${name}» сохранена (${stMeta.label})`;
+          if (metaEl) metaEl.innerText = `Город: ${getGroundCityDisplay(data.data)} • Адрес: ${address}${ttlock_lock_id ? ` • Замок ID: ${ttlock_lock_id}` : ''}`;
+          if (banner) banner.style.display = 'block';
+
+          showAlert(`Площадка "${name}" создана (${targetStatus})!`, 'success');
+          await Promise.all([loadGrounds(), loadAdminCities(), loadTTLockCloudLocks(false), loadTTLockFleet()]);
+        } else {
+          showAlert(data?.message || 'Ошибка создания площадки', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка создания площадки: ' + err.message, 'error');
+      } finally {
+        if (btnSt) btnSt.disabled = false;
+        if (btnAc) btnAc.disabled = false;
+      }
+    }
+
     async function loadLockAccessLogs() {
       const tbody = document.getElementById('lockAccessLogsTableBody');
       if (!tbody) return;
@@ -2963,6 +3954,7 @@
           booking: 'booking',
           qr: 'qr',
           admin: 'admin',
+          admin_bench: 'Стенд (admin_bench)',
           simulator: 'simulator'
         };
 
@@ -3376,37 +4368,7 @@
     }
 
     async function submitCreateGround() {
-      const name = document.getElementById('adminGroundName').value.trim();
-      const address = document.getElementById('adminGroundAddress').value.trim();
-      const type = document.getElementById('adminGroundType').value;
-      const cost_per_hour = document.getElementById('adminGroundCost').value;
-      const latitude = document.getElementById('adminGroundLat').value;
-      const longitude = document.getElementById('adminGroundLon').value;
-      const rawLockId = document.getElementById('adminGroundLockSelect')?.value || '';
-      const ttlock_lock_id = rawLockId.trim() ? rawLockId.trim() : null;
-
-      if (!name || !address) {
-        showAlert('Заполните название и адрес площадки', 'error');
-        return;
-      }
-
-      try {
-        const res = await adminFetch(`${API_BASE}/admin/grounds`, {
-          method: 'POST',
-          body: JSON.stringify({ name, address, type, cost_per_hour, latitude, longitude, allowed_radius_meters: 50, ttlock_lock_id })
-        });
-        const data = await res.json();
-        if (data.success) {
-          showAlert(`Площадка "${name}" успешно создана!`, 'success');
-          await loadGrounds();
-          await loadTTLockCloudLocks(false);
-          await loadGateways();
-        } else {
-          showAlert(data.message, 'error');
-        }
-      } catch (err) {
-        showAlert('Ошибка создания площадки: ' + err.message, 'error');
-      }
+      return submitBenchCreateGround('STAGING');
     }
 
     async function triggerCheckNoShows() {
@@ -4137,11 +5099,27 @@
       const g = (window.allGroundsData || []).find(item => item.id === groundId);
       if (!g) return;
 
+      if (!Array.isArray(window.adminCitiesList) || window.adminCitiesList.length === 0) {
+        await loadAdminCities();
+      } else {
+        renderCitySelectOptions();
+      }
+
       document.getElementById('editGroundId').value = g.id;
+      const editCityEl = document.getElementById('editGroundCitySelect');
+      if (editCityEl) {
+        const matchedCity = g.city_id
+          ? (window.adminCitiesList || []).find(c => c.id === g.city_id)
+          : (window.adminCitiesList || []).find(c => c.name === g.city || c.slug === String(g.city || '').toLowerCase());
+        if (matchedCity) editCityEl.value = matchedCity.id;
+      }
+      document.getElementById('editGroundStatusSelect').value = (g.status || 'ACTIVE').toUpperCase();
       document.getElementById('editGroundName').value = g.name;
       document.getElementById('editGroundAddress').value = g.address;
       document.getElementById('editGroundType').value = g.type;
       document.getElementById('editGroundCost').value = g.cost_per_hour;
+      document.getElementById('editGroundSchedule').value = g.operating_schedule || '08:00 - 23:00';
+      document.getElementById('editGroundCoordsPaste').value = `${Number(g.latitude).toFixed(6)}, ${Number(g.longitude).toFixed(6)}`;
       document.getElementById('editGroundLat').value = g.latitude;
       document.getElementById('editGroundLon').value = g.longitude;
       document.getElementById('editGroundRadius').value = g.allowed_radius_meters || 50;
@@ -4475,16 +5453,22 @@
     function toggleEditGroundModal(show) {
       const modal = document.getElementById('editGroundModal');
       if (modal) modal.style.display = show ? 'flex' : 'none';
+      if (show) {
+        initOrRefreshGroundMiniMap('editGround', 15);
+      }
     }
 
     async function submitUpdateGround() {
       const id = document.getElementById('editGroundId').value;
+      const city_id = document.getElementById('editGroundCitySelect')?.value || '';
+      const status = document.getElementById('editGroundStatusSelect')?.value || 'ACTIVE';
       const name = document.getElementById('editGroundName').value.trim();
       const address = document.getElementById('editGroundAddress').value.trim();
       const type = document.getElementById('editGroundType').value;
       const pricePerHour = document.getElementById('editGroundCost').value;
-      const latitude = document.getElementById('editGroundLat').value;
-      const longitude = document.getElementById('editGroundLon').value;
+      const operating_schedule = document.getElementById('editGroundSchedule')?.value.trim() || '08:00 - 23:00';
+      const latitude = String(document.getElementById('editGroundLat').value || '').trim().replace(',', '.');
+      const longitude = String(document.getElementById('editGroundLon').value || '').trim().replace(',', '.');
       const allowed_radius_meters = document.getElementById('editGroundRadius').value;
       const isSchoolCourt = document.getElementById('editGroundIsSchool').checked;
       const schoolHoursStart = document.getElementById('editGroundSchoolStart').value.trim();
@@ -4501,14 +5485,29 @@
       try {
         const res = await adminFetch(`${API_BASE}/admin/grounds/${id}`, {
           method: 'PUT',
-          body: JSON.stringify({ name, address, type, pricePerHour, latitude, longitude, allowed_radius_meters, ttlock_lock_id, isSchoolCourt, schoolHoursStart, schoolHoursEnd, schoolDays })
+          body: JSON.stringify({
+            name,
+            address,
+            city_id: city_id || undefined,
+            status,
+            type,
+            pricePerHour,
+            operating_schedule,
+            latitude,
+            longitude,
+            allowed_radius_meters,
+            ttlock_lock_id,
+            isSchoolCourt,
+            schoolHoursStart,
+            schoolHoursEnd,
+            schoolDays
+          })
         });
         const data = await res.json();
         if (data.success) {
           showAlert(`Площадка "${name}" успешно обновлена!`, 'success');
           toggleEditGroundModal(false);
-          await loadGrounds();
-          await loadTTLockCloudLocks(false);
+          await Promise.all([loadGrounds(), loadAdminCities(), loadTTLockCloudLocks(false), loadTTLockFleet()]);
           if (typeof loadAdminAnalytics === 'function') await loadAdminAnalytics();
           if (typeof loadAkimatDashboard === 'function') await loadAkimatDashboard();
         } else {
@@ -5159,14 +6158,29 @@
   </div>
 
   <!-- Modal for editing existing venue/ground -->
-  <div id="editGroundModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.75); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(4px);">
-    <div style="background: var(--card-bg); border: 1px solid var(--card-border); width: 90%; max-width: 480px; border-radius: 16px; padding: 24px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
+  <div id="editGroundModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.75); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(4px); padding: 16px;">
+    <div style="background: #111827; border: 1px solid var(--card-border); width: 100%; max-width: 640px; max-height: 92vh; overflow-y: auto; border-radius: 16px; padding: 24px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
         <h3 style="font-size: 16px; color: #fff; margin: 0;">✏️ Редактирование площадки</h3>
         <button onclick="toggleEditGroundModal(false)" style="background: none; border: none; color: var(--text-muted); font-size: 20px; cursor: pointer;">✕</button>
       </div>
 
       <input type="hidden" id="editGroundId">
+
+      <div class="grid-2" style="margin-bottom: 10px;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label>Город</label>
+          <select id="editGroundCitySelect"></select>
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label>Статус площадки</label>
+          <select id="editGroundStatusSelect">
+            <option value="STAGING">📦 Сборка / В пути (STAGING)</option>
+            <option value="ACTIVE">🟢 На карте (ACTIVE)</option>
+            <option value="MAINTENANCE">🛠️ На ремонте (MAINTENANCE)</option>
+          </select>
+        </div>
+      </div>
 
       <div class="form-group" style="margin-bottom: 10px;">
         <label>Название площадки</label>
@@ -5179,35 +6193,50 @@
       </div>
 
       <div class="grid-2" style="margin-bottom: 10px;">
-        <div class="form-group">
+        <div class="form-group" style="margin-bottom: 0;">
           <label>Вид спорта</label>
           <select id="editGroundType">
             <option value="football">⚽ Футбол</option>
             <option value="basketball">🏀 Баскетбол</option>
             <option value="volleyball">🏐 Волейбол</option>
+            <option value="hockey">🏒 Хоккей</option>
+            <option value="table_tennis">🏓 Настольный теннис</option>
           </select>
         </div>
-        <div class="form-group">
+        <div class="form-group" style="margin-bottom: 0;">
           <label>Стоимость в час (₸, 0 = бесплатно)</label>
           <input type="number" id="editGroundCost" min="0" placeholder="0">
         </div>
       </div>
 
       <div class="grid-2" style="margin-bottom: 10px;">
-        <div class="form-group">
-          <label>Широта (Latitude)</label>
-          <input type="text" id="editGroundLat">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label>Расписание работы</label>
+          <input type="text" id="editGroundSchedule" value="08:00 - 23:00">
         </div>
-        <div class="form-group">
-          <label>Долгота (Longitude)</label>
-          <input type="text" id="editGroundLon">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label>Допустимый радиус GPS (м)</label>
+          <input type="number" id="editGroundRadius" value="50" oninput="syncEditGroundCircleRadius()">
         </div>
       </div>
 
-      <div class="form-group" style="margin-bottom: 10px;">
-        <label>Допустимый радиус GPS (в метрах)</label>
-        <input type="number" id="editGroundRadius" value="50">
+      <div class="form-group" style="margin-bottom: 8px;">
+        <label>Вставить координаты одной строкой (из 2ГИС / Google Maps)</label>
+        <input type="text" id="editGroundCoordsPaste" placeholder="Например: 50.0604, 72.9934" oninput="handleCoordsPaste('editGround')">
       </div>
+
+      <div class="grid-2" style="margin-bottom: 10px;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label>Широта (Latitude)</label>
+          <input type="text" id="editGroundLat" oninput="handleManualCoordsInput('editGround')">
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label>Долгота (Longitude)</label>
+          <input type="text" id="editGroundLon" oninput="handleManualCoordsInput('editGround')">
+        </div>
+      </div>
+
+      <div id="editGroundMiniMap" class="admin-mini-map edit-mini-map" style="margin-bottom: 12px;"></div>
 
       <div class="form-group" style="margin-bottom: 12px;">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
@@ -5626,6 +6655,101 @@
       <div style="display: flex; gap: 10px;">
         <button class="btn" onclick="submitAdminIssueReply()" style="flex: 1; background: #00B050; color: #fff; font-weight: 700;">📨 Отправить ответ пользователю</button>
         <button class="btn btn-secondary" onclick="toggleIssueReplyModal(false)" style="width: auto;">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add City -->
+  <div id="addCityModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(4px); padding: 16px;">
+    <div style="background: #111827; border: 1px solid rgba(255,255,255,0.14); width: 100%; max-width: 460px; border-radius: 16px; padding: 24px; box-shadow: 0 25px 60px rgba(0,0,0,0.7);">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <h3 style="font-size: 16px; color: #fff; margin: 0;">🏙️ Добавить город в справочник</h3>
+        <button type="button" onclick="toggleAddCityModal(false)" style="background: none; border: none; color: var(--text-muted); font-size: 20px; cursor: pointer;">✕</button>
+      </div>
+      <div class="form-group" style="margin-bottom: 10px;">
+        <label>Название города *</label>
+        <input type="text" id="addCityName" placeholder="Например: Павлодар" oninput="autoFillCitySlug()">
+      </div>
+      <div class="form-group" style="margin-bottom: 10px;">
+        <label>Slug (латиницей) *</label>
+        <input type="text" id="addCitySlug" placeholder="Например: pavlodar">
+      </div>
+      <div class="form-group" style="margin-bottom: 10px;">
+        <label>Вставить координаты центра (из 2ГИС / Google Maps)</label>
+        <input type="text" id="addCityCoordsPaste" placeholder="52.2873, 76.9674" oninput="handleAddCityCoordsPaste()">
+      </div>
+      <div class="grid-2" style="margin-bottom: 12px;">
+        <div class="form-group" style="margin-bottom: 0;">
+          <label>Центр (Latitude) *</label>
+          <input type="text" id="addCityLat" placeholder="52.2873">
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+          <label>Центр (Longitude) *</label>
+          <input type="text" id="addCityLng" placeholder="76.9674">
+        </div>
+      </div>
+      <div class="form-group" style="margin-bottom: 18px;">
+        <label>Zoom по умолчанию</label>
+        <input type="number" id="addCityZoom" value="12" min="8" max="17">
+      </div>
+      <div style="display: flex; gap: 10px;">
+        <button type="button" class="btn" style="flex: 1;" onclick="submitAddCity()">💾 Добавить город</button>
+        <button type="button" class="btn btn-secondary" style="width: auto;" onclick="toggleAddCityModal(false)">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Printable Box Label (Бирка на ящик A5/A4) -->
+  <div id="boxLabelPrintModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.85); z-index: 10000; align-items: center; justify-content: center; backdrop-filter: blur(4px); padding: 20px; overflow-y: auto;">
+    <div style="width: 100%; max-width: 680px; margin: auto;">
+      <div class="no-print" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 10px; flex-wrap: wrap;">
+        <span style="color: #fff; font-weight: 700; font-size: 14px;">🖨️ Печатная бирка на электрощит / ящик (A5 / A4)</span>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" id="btnPrintBoxLabelNow" class="btn" style="width: auto; padding: 8px 16px;" onclick="window.print()">🖨️ Печатать (A5 / A4)</button>
+          <button type="button" class="btn btn-secondary" style="width: auto; padding: 8px 14px;" onclick="closeBoxLabelModal()">Закрыть</button>
+        </div>
+      </div>
+
+      <div id="boxLabelPrintSheet" style="background: #ffffff; color: #111827; border-radius: 14px; padding: 28px 30px; box-shadow: 0 25px 60px rgba(0,0,0,0.6); font-family: 'Plus Jakarta Sans', Arial, sans-serif; border: 2px solid #111827;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #111827; padding-bottom: 14px; margin-bottom: 18px;">
+          <div>
+            <div style="font-size: 28px; font-weight: 900; letter-spacing: 0.5px; color: #059669;">IGRAEM.KZ</div>
+            <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #4b5563;">ПАСПОРТ СБОРКИ ШКАФА УПРАВЛЕНИЯ</div>
+          </div>
+          <div id="printLabelStatus" style="font-size: 14px; font-weight: 800; padding: 6px 12px; border: 2px solid #111827; border-radius: 8px;">STAGING</div>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <div style="font-size: 12px; text-transform: uppercase; font-weight: 700; color: #4b5563;">Город</div>
+          <div id="printLabelCity" style="font-size: 22px; font-weight: 800; color: #111827;">—</div>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <div style="font-size: 12px; text-transform: uppercase; font-weight: 700; color: #4b5563;">Площадка</div>
+          <div id="printLabelGroundName" style="font-size: 26px; font-weight: 900; line-height: 1.2; color: #111827;">—</div>
+        </div>
+
+        <div style="margin-bottom: 16px;">
+          <div style="font-size: 12px; text-transform: uppercase; font-weight: 700; color: #4b5563;">Адрес установки</div>
+          <div id="printLabelAddress" style="font-size: 18px; font-weight: 600; color: #1f2937;">—</div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 18px; padding-top: 12px; border-top: 1px dashed #9ca3af;">
+          <div>
+            <div style="font-size: 12px; text-transform: uppercase; font-weight: 700; color: #4b5563;">Вид спорта</div>
+            <div id="printLabelSport" style="font-size: 18px; font-weight: 700; color: #111827;">—</div>
+          </div>
+          <div>
+            <div style="font-size: 12px; text-transform: uppercase; font-weight: 700; color: #4b5563;">Дата сборки / печати</div>
+            <div id="printLabelDate" style="font-size: 18px; font-weight: 700; color: #111827;">—</div>
+          </div>
+        </div>
+
+        <div style="background: #f3f4f6; border: 2px solid #111827; border-radius: 10px; padding: 14px 16px;">
+          <div style="font-size: 12px; text-transform: uppercase; font-weight: 800; color: #374151; margin-bottom: 4px;">Контроллер / Замок TTLock</div>
+          <div id="printLabelLockAlias" style="font-size: 20px; font-weight: 800; color: #111827;">—</div>
+          <div id="printLabelLockId" style="font-size: 16px; font-weight: 700; font-family: monospace; color: #111827; margin-top: 2px;">Lock ID: —</div>
+        </div>
       </div>
     </div>
   </div>

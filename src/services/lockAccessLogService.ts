@@ -1,7 +1,7 @@
 import { prisma } from '../config/prisma';
 import { TTLockUnlockResponse } from './ttlockService';
 
-export type LockAccessTrigger = 'booking' | 'qr' | 'admin' | 'simulator';
+export type LockAccessTrigger = 'booking' | 'qr' | 'admin' | 'simulator' | 'admin_bench';
 export type LockAccessMode = 'cloud' | 'offline_passcode' | 'error';
 
 export interface RecordLockAccessLogInput {

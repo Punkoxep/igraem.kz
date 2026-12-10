@@ -1,4 +1,6 @@
+import crypto from 'crypto';
 import { ENV } from '../config/env';
+import { prisma } from '../config/prisma';
 
 export interface TTLockUnlockResponse {
   success: boolean;
@@ -21,6 +23,31 @@ export interface TTLockCloudLock {
   hasGateway: number;
 }
 
+export interface TTLockCloudGateway {
+  gatewayId: string;
+  gatewayName: string;
+  isOnline: boolean;
+  lockNum: number;
+}
+
+export interface TTLockGatewayLockItem {
+  lockId: string;
+  rssi: number | null;
+}
+
+export interface TTLockHealthCheckResult {
+  lockId: string;
+  reachable: boolean;
+  lockState: 'LOCKED' | 'UNLOCKED' | 'UNKNOWN';
+  electricQuantity: number | null;
+  hasGateway: boolean;
+  gatewayOnline: boolean | null;
+  gatewayName: string | null;
+  errcode: number | null;
+  errorMessage: string | null;
+  latencyMs: number;
+}
+
 export class TTLockCloudUnavailableError extends Error {
   public readonly statusCode: number = 503;
   constructor(message: string) {
@@ -39,16 +66,132 @@ export interface GatewayStatusResult {
 export class TTLockService {
   private static readonly PROACTIVE_REFRESH_BUFFER_MS = 10 * 60 * 1000;
   private static readonly LOCKS_CACHE_TTL_MS = 60 * 1000;
+  private static readonly TOKEN_PROVIDER_KEY = 'ttlock';
 
   private static cachedAccessToken: string | null = null;
   private static cachedRefreshToken: string | null = null;
   private static tokenExpiresAt: number = 0;
   private static ignoredStaticEnvToken: boolean = false;
+  private static persistedTokenLoaded: boolean = false;
   private static workingApiBaseUrl: string = 'https://api.ttlock.com';
   private static tokenFetchPromise: Promise<string | null> | null = null;
 
   private static locksCache: { locks: TTLockCloudLock[]; fetchedAt: number } | null = null;
   private static locksFetchPromise: Promise<TTLockCloudLock[]> | null = null;
+
+  private static getTokenCipherKey(): Buffer {
+    const secretMaterial = ENV.TTLOCK_CLIENT_SECRET || ENV.JWT_SECRET;
+    return crypto.createHash('sha256').update(secretMaterial).digest();
+  }
+
+  private static encryptTokenPayload(payloadObj: Record<string, any>): string {
+    const iv = crypto.randomBytes(12);
+    const key = this.getTokenCipherKey();
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const plaintext = Buffer.from(JSON.stringify(payloadObj), 'utf8');
+    const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `v1:${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+  }
+
+  private static decryptTokenPayload(blob: string): any | null {
+    const parts = String(blob || '').split(':');
+    if (parts.length !== 4 || parts[0] !== 'v1') return null;
+    const iv = Buffer.from(parts[1], 'base64');
+    const tag = Buffer.from(parts[2], 'base64');
+    const ct = Buffer.from(parts[3], 'base64');
+    const key = this.getTokenCipherKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
+    return JSON.parse(decrypted);
+  }
+
+  private static async loadPersistedTokenOnce(): Promise<void> {
+    if (this.persistedTokenLoaded || ENV.TTLOCK_MOCK || process.env.NODE_ENV === 'test') {
+      this.persistedTokenLoaded = true;
+      return;
+    }
+    this.persistedTokenLoaded = true;
+    try {
+      const record = await prisma.integrationToken.findUnique({
+        where: { provider: this.TOKEN_PROVIDER_KEY },
+      });
+      if (!record?.encrypted_payload) return;
+      const parsed = this.decryptTokenPayload(record.encrypted_payload);
+      if (parsed && typeof parsed.access_token === 'string' && parsed.access_token) {
+        const expMs = typeof parsed.expires_at === 'number' ? parsed.expires_at : 0;
+        if (expMs === 0 || Date.now() < expMs - this.PROACTIVE_REFRESH_BUFFER_MS) {
+          this.cachedAccessToken = parsed.access_token;
+          this.cachedRefreshToken = typeof parsed.refresh_token === 'string' ? parsed.refresh_token : null;
+          this.tokenExpiresAt = expMs;
+          if (typeof parsed.working_api_base_url === 'string' && parsed.working_api_base_url) {
+            this.workingApiBaseUrl = parsed.working_api_base_url;
+          }
+          console.log('[TTLockService] Loaded encrypted OAuth token from integration_tokens.');
+        } else if (typeof parsed.refresh_token === 'string' && parsed.refresh_token) {
+          this.cachedRefreshToken = parsed.refresh_token;
+          if (typeof parsed.working_api_base_url === 'string' && parsed.working_api_base_url) {
+            this.workingApiBaseUrl = parsed.working_api_base_url;
+          }
+        }
+      }
+    } catch (err: any) {
+      console.warn('[TTLockService] Could not load persisted token from DB:', err?.message || err);
+    }
+  }
+
+  private static async persistTokenToDb(): Promise<void> {
+    if (ENV.TTLOCK_MOCK || process.env.NODE_ENV === 'test' || !this.cachedAccessToken) {
+      return;
+    }
+    try {
+      const encrypted_payload = this.encryptTokenPayload({
+        access_token: this.cachedAccessToken,
+        refresh_token: this.cachedRefreshToken,
+        expires_at: this.tokenExpiresAt,
+        working_api_base_url: this.workingApiBaseUrl,
+      });
+      const expires_at = this.tokenExpiresAt > 0 ? new Date(this.tokenExpiresAt) : null;
+      await prisma.integrationToken.upsert({
+        where: { provider: this.TOKEN_PROVIDER_KEY },
+        update: { encrypted_payload, expires_at },
+        create: { provider: this.TOKEN_PROVIDER_KEY, encrypted_payload, expires_at },
+      });
+    } catch (err: any) {
+      console.warn('[TTLockService] Failed to persist encrypted OAuth token to DB:', err?.message || err);
+    }
+  }
+
+  /**
+   * Безопасные метаданные токена для дашборда /admin (без возврата самого токена).
+   */
+  public static async getTokenMetadata(): Promise<{ hasToken: boolean; expiresAt: string | null }> {
+    await this.loadPersistedTokenOnce();
+    if (this.cachedAccessToken && (this.tokenExpiresAt === 0 || Date.now() < this.tokenExpiresAt)) {
+      return {
+        hasToken: true,
+        expiresAt: this.tokenExpiresAt > 0 ? new Date(this.tokenExpiresAt).toISOString() : null,
+      };
+    }
+    if (!ENV.TTLOCK_MOCK && process.env.NODE_ENV !== 'test') {
+      try {
+        const record = await prisma.integrationToken.findUnique({
+          where: { provider: this.TOKEN_PROVIDER_KEY },
+          select: { expires_at: true },
+        });
+        if (record) {
+          return {
+            hasToken: !record.expires_at || record.expires_at.getTime() > Date.now(),
+            expiresAt: record.expires_at ? record.expires_at.toISOString() : null,
+          };
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return { hasToken: false, expiresAt: null };
+  }
 
   private static hasOAuthCredentials(): boolean {
     return Boolean(
@@ -69,19 +212,16 @@ export class TTLockService {
 
   /**
    * Получение или возврат кэшированного OAuth2 Access Token от TTLock Cloud API.
-   * 
-   * Архитектурные особенности:
-   * 1. Проактивное обновление за 10 минут до истечения срока (`expires_in`).
-   * 2. Single-flight / promise mutex (`tokenFetchPromise`): при одновременных запросах
-   *    или параллельных `10003` выполняется ровно один сетевой запрос к `/oauth2/token`.
-   * 3. Автоматическое обновление по `refresh_token` и повторная авторизация через `password` (MD5),
-   *    не застревая на устаревшем статическом `TTLOCK_ACCESS_TOKEN`.
-   * 4. Отказоустойчивый перебор региональных эндпоинтов (глобальный `api.ttlock.com`,
-   *    европейский `euapi.ttlock.com`, китайский `cnapi.ttlock.com`).
+   * Загружает сохранённый токен из `integration_tokens` при старте контейнера и обновляется
+   * через single-flight mutex.
    */
   public static async getAccessToken(forceRefresh: boolean = false): Promise<string | null> {
     if (ENV.TTLOCK_MOCK) {
       return 'MOCK_ACCESS_TOKEN';
+    }
+
+    if (!forceRefresh) {
+      await this.loadPersistedTokenOnce();
     }
 
     // Deduplicate concurrent token requests via single-flight promise mutex
@@ -173,6 +313,7 @@ export class TTLockService {
           this.tokenExpiresAt = Date.now() + expiresInSeconds * 1000;
           this.workingApiBaseUrl = refreshUrl.replace(/\/oauth2\/token$/, '');
           console.log(`[TTLockService] OAuth token refreshed for ${expiresInSeconds}s. Base URL: ${this.workingApiBaseUrl}`);
+          await this.persistTokenToDb();
           return this.cachedAccessToken;
         } else {
           console.warn(`[TTLockService] Refresh token failed (errcode=${data?.errcode}); falling back to password grant.`);
@@ -221,6 +362,7 @@ export class TTLockService {
           this.tokenExpiresAt = Date.now() + (expiresInSeconds * 1000);
           this.workingApiBaseUrl = url.replace(/\/oauth2\/token$/, '');
           console.log(`[TTLockService] OAuth Access Token successfully obtained & cached for ${expiresInSeconds}s! Base URL: ${this.workingApiBaseUrl}`);
+          await this.persistTokenToDb();
           return this.cachedAccessToken;
         } else {
           console.error(`[TTLockService] OAuth Token Error from ${url}: errcode=${data?.errcode}, errmsg="${data?.errmsg || data?.error}"`);
@@ -427,6 +569,261 @@ export class TTLockService {
     return { locks, fromCache: false };
   }
 
+  /**
+   * Общий helper для read-only POST запросов к TTLock v3 API с единым single-flight повтором на 10003/10004.
+   */
+  private static async postV3WithRetry(
+    endpointPath: string,
+    extraParams: Record<string, string>
+  ): Promise<any> {
+    let token = await this.getAccessToken(false);
+    if (!token) {
+      throw new TTLockCloudUnavailableError('Не удалось получить OAuth-токен TTLock Cloud');
+    }
+
+    const activeBaseUrl = (this.workingApiBaseUrl || ENV.TTLOCK_API_URL || 'https://api.ttlock.com').replace(/\/+$/, '');
+    const execPost = async (tok: string) => {
+      const body = new URLSearchParams({
+        clientId: ENV.TTLOCK_CLIENT_ID,
+        accessToken: tok,
+        date: String(Date.now()),
+        ...extraParams,
+      }).toString();
+
+      let res: globalThis.Response;
+      try {
+        res = await fetch(`${activeBaseUrl}${endpointPath}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body,
+          signal: AbortSignal.timeout(8000),
+        });
+      } catch (err: any) {
+        throw new TTLockCloudUnavailableError(`Ошибка сети TTLock Cloud: ${err?.message || 'timeout'}`);
+      }
+
+      const rawText = await res.text();
+      try {
+        return JSON.parse(rawText);
+      } catch {
+        throw new TTLockCloudUnavailableError(`Некорректный ответ TTLock Cloud (HTTP ${res.status})`);
+      }
+    };
+
+    let data = await execPost(token);
+    if (data && (data.errcode === 10003 || data.errcode === 10004)) {
+      const fresh = await this.refreshAccessTokenAfterInvalid(token);
+      if (!fresh) {
+        throw new TTLockCloudUnavailableError('Не удалось обновить OAuth-токен TTLock Cloud');
+      }
+      data = await execPost(fresh);
+    }
+    return data;
+  }
+
+  /**
+   * Полный пагинированный список Wi-Fi шлюзов аккаунта (`/v3/gateway/list`, `pageSize=100`).
+   */
+  public static async listAllGateways(): Promise<TTLockCloudGateway[]> {
+    if (ENV.TTLOCK_MOCK) {
+      return [];
+    }
+    const allGateways: TTLockCloudGateway[] = [];
+    const seenIds = new Set<string>();
+    const pageSize = 100;
+
+    for (let pageNo = 1; pageNo <= 50; pageNo++) {
+      const data = await this.postV3WithRetry('/v3/gateway/list', {
+        pageNo: String(pageNo),
+        pageSize: String(pageSize),
+      });
+
+      if (data && typeof data.errcode === 'number' && data.errcode !== 0) {
+        throw new TTLockCloudUnavailableError(
+          `TTLock Cloud вернул ошибку ${data.errcode}: ${data.errmsg || data.error || 'Unknown error'}`
+        );
+      }
+
+      const items = Array.isArray(data?.list) ? data.list : [];
+      for (const gw of items) {
+        const gatewayId = gw?.gatewayId !== undefined && gw?.gatewayId !== null ? String(gw.gatewayId) : '';
+        if (!gatewayId || seenIds.has(gatewayId)) continue;
+        seenIds.add(gatewayId);
+        allGateways.push({
+          gatewayId,
+          gatewayName: String(gw.gatewayName || gw.gatewayMac || `Gateway ${gatewayId}`),
+          isOnline: gw.isOnline === 1 || gw.isOnline === true,
+          lockNum: typeof gw.lockNum === 'number' ? gw.lockNum : Number(gw.lockNum ?? 0),
+        });
+      }
+
+      const total = typeof data?.total === 'number' ? data.total : null;
+      const pages = typeof data?.pages === 'number' ? data.pages : null;
+      if (items.length < pageSize || (pages !== null && pageNo >= pages) || (total !== null && allGateways.length >= total)) {
+        break;
+      }
+    }
+
+    return allGateways;
+  }
+
+  /**
+   * Список замков, привязанных к конкретному шлюзу (`/v3/gateway/listLock`).
+   */
+  public static async listGatewayLocks(gatewayId: string): Promise<TTLockGatewayLockItem[]> {
+    if (ENV.TTLOCK_MOCK || !gatewayId) {
+      return [];
+    }
+    const result: TTLockGatewayLockItem[] = [];
+    const pageSize = 100;
+
+    for (let pageNo = 1; pageNo <= 20; pageNo++) {
+      const data = await this.postV3WithRetry('/v3/gateway/listLock', {
+        gatewayId: String(gatewayId),
+        pageNo: String(pageNo),
+        pageSize: String(pageSize),
+      });
+
+      if (data && typeof data.errcode === 'number' && data.errcode !== 0) {
+        throw new TTLockCloudUnavailableError(
+          `TTLock Cloud вернул ошибку ${data.errcode}: ${data.errmsg || data.error || 'Unknown error'}`
+        );
+      }
+
+      const items = Array.isArray(data?.list) ? data.list : [];
+      for (const item of items) {
+        const lockId = item?.lockId !== undefined && item?.lockId !== null ? String(item.lockId) : '';
+        if (!lockId) continue;
+        result.push({
+          lockId,
+          rssi: typeof item.rssi === 'number' ? item.rssi : null,
+        });
+      }
+
+      const total = typeof data?.total === 'number' ? data.total : null;
+      const pages = typeof data?.pages === 'number' ? data.pages : null;
+      if (items.length < pageSize || (pages !== null && pageNo >= pages) || (total !== null && result.length >= total)) {
+        break;
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Read-only проверка состояния замка и шлюза без физического открытия двери (`/v3/lock/queryOpenState` + `/v3/gateway/listByLock`).
+   */
+  public static async checkLockStatus(lockId: string): Promise<TTLockHealthCheckResult> {
+    const startedAt = Date.now();
+    const cleanLockId = String(lockId || '').trim();
+    if (!cleanLockId) {
+      return {
+        lockId: cleanLockId,
+        reachable: false,
+        lockState: 'UNKNOWN',
+        electricQuantity: null,
+        hasGateway: false,
+        gatewayOnline: null,
+        gatewayName: null,
+        errcode: null,
+        errorMessage: 'Не указан ID замка',
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+
+    if (ENV.TTLOCK_MOCK) {
+      return {
+        lockId: cleanLockId,
+        reachable: true,
+        lockState: 'LOCKED',
+        electricQuantity: 100,
+        hasGateway: true,
+        gatewayOnline: true,
+        gatewayName: 'MOCK Gateway',
+        errcode: 0,
+        errorMessage: null,
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+
+    const [openStateRes, gwByLockRes] = await Promise.all([
+      this.postV3WithRetry('/v3/lock/queryOpenState', { lockId: cleanLockId }),
+      this.postV3WithRetry('/v3/gateway/listByLock', { lockId: cleanLockId }).catch(() => ({ list: [] })),
+    ]);
+
+    const gateways = Array.isArray(gwByLockRes?.list) ? gwByLockRes.list : [];
+    const primaryGw = gateways[0] || null;
+    const hasGateway = gateways.length > 0;
+    const gatewayOnline = hasGateway ? (primaryGw.isOnline === 1 || primaryGw.isOnline === true) : null;
+    const gatewayName = primaryGw ? String(primaryGw.gatewayName || primaryGw.gatewayId || 'Gateway') : null;
+
+    if (openStateRes && typeof openStateRes.errcode === 'number' && openStateRes.errcode !== 0) {
+      return {
+        lockId: cleanLockId,
+        reachable: false,
+        lockState: 'UNKNOWN',
+        electricQuantity: null,
+        hasGateway,
+        gatewayOnline,
+        gatewayName,
+        errcode: openStateRes.errcode,
+        errorMessage: String(openStateRes.errmsg || openStateRes.error || `API Error ${openStateRes.errcode}`),
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+
+    const rawState = openStateRes?.state;
+    const lockState: 'LOCKED' | 'UNLOCKED' | 'UNKNOWN' =
+      rawState === 0 ? 'LOCKED' : rawState === 1 ? 'UNLOCKED' : 'UNKNOWN';
+    const electricQuantity =
+      typeof openStateRes?.electricQuantity === 'number' ? openStateRes.electricQuantity : null;
+
+    return {
+      lockId: cleanLockId,
+      reachable: hasGateway && gatewayOnline !== false,
+      lockState,
+      electricQuantity,
+      hasGateway,
+      gatewayOnline,
+      gatewayName,
+      errcode: 0,
+      errorMessage: !hasGateway
+        ? 'К замку не привязан Wi-Fi шлюз в TTLock Cloud (удалённое открытие недоступно)'
+        : gatewayOnline === false
+        ? 'Привязанный Wi-Fi шлюз сейчас офлайн'
+        : null,
+      latencyMs: Date.now() - startedAt,
+    };
+  }
+
+  private static async updateSmartLockOutcome(
+    effectiveLockId: string,
+    succeeded: boolean,
+    errorReason: string | null
+  ): Promise<void> {
+    if (!effectiveLockId || ENV.TTLOCK_MOCK || process.env.NODE_ENV === 'test') {
+      return;
+    }
+    try {
+      if (succeeded) {
+        await prisma.smartLock.updateMany({
+          where: { ttlock_lock_id: effectiveLockId },
+          data: { consecutive_failures: 0, last_error: null },
+        });
+      } else {
+        await prisma.smartLock.updateMany({
+          where: { ttlock_lock_id: effectiveLockId },
+          data: {
+            consecutive_failures: { increment: 1 },
+            last_error: errorReason ? String(errorReason).slice(0, 500) : 'Unlock failed',
+          },
+        });
+      }
+    } catch (err: any) {
+      console.warn('[TTLockService] Could not update smart_locks outcome:', err?.message || err);
+    }
+  }
+
   public static async unlockLock(
     lockId: string | null | undefined,
     isGatewayOnline: boolean = true,
@@ -477,12 +874,14 @@ export class TTLockService {
     // If gateway is offline, trigger fallback mode directly
     if (!isGatewayOnline) {
       console.warn(`[TTLockService] Gateway is offline for lock ${effectiveLockId}. Switching to Offline Failover Mode...`);
+      await this.updateSmartLockOutcome(effectiveLockId, false, 'Gateway is offline');
       return withLatency(this.generateOfflineFallback(effectiveLockId, 'Gateway is offline', null));
     }
 
     try {
       const accessToken = await this.getAccessToken(false);
       if (!accessToken) {
+        await this.updateSmartLockOutcome(effectiveLockId, false, 'TTLock OAuth Token Error');
         return withLatency(this.generateOfflineFallback(effectiveLockId, 'TTLock OAuth Token Error', null));
       }
 
@@ -498,6 +897,7 @@ export class TTLockService {
       }
 
       if (data && data.errcode === 0) {
+        await this.updateSmartLockOutcome(effectiveLockId, true, null);
         return withLatency({
           success: true,
           mode: 'online_cloud',
@@ -510,13 +910,16 @@ export class TTLockService {
         const numericCode = typeof data?.errcode === 'number' ? data.errcode : null;
         const errCodeLabel = numericCode !== null ? numericCode : 'N/A';
         const errMsg = data?.errmsg || data?.error || 'Unknown API Error';
+        const reason = `API Error code ${errCodeLabel}: ${errMsg}`;
         console.error(`[TTLockService] TTLock API returned error code ${errCodeLabel}: "${errMsg}". Triggering offline fallback mode.`);
+        await this.updateSmartLockOutcome(effectiveLockId, false, reason);
         return withLatency(
-          this.generateOfflineFallback(effectiveLockId, `API Error code ${errCodeLabel}: ${errMsg}`, numericCode)
+          this.generateOfflineFallback(effectiveLockId, reason, numericCode)
         );
       }
     } catch (error: any) {
       console.error(`[TTLockService] Cloud unlock HTTP request failed: ${error.message}. Triggering offline mode.`);
+      await this.updateSmartLockOutcome(effectiveLockId, false, error.message);
       return withLatency(this.generateOfflineFallback(effectiveLockId, error.message, null));
     }
   }

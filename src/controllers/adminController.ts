@@ -6,6 +6,7 @@ import { InAppNotificationService } from '../services/inAppNotificationService';
 import { parsePagination } from '../utils/pagination';
 import { normalizeBookingDate } from '../utils/dateUtils';
 import { TTLockService, TTLockCloudUnavailableError } from '../services/ttlockService';
+import { TTLockSyncService } from '../services/ttlockSyncService';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -120,6 +121,80 @@ export class AdminController {
         });
       }
       return res.status(500).json({ success: false, message: error?.message || 'Ошибка загрузки замков TTLock' });
+    }
+  }
+
+  /**
+   * Сводка и список замков парка TTLock (`smart_locks`) для мониторинга в /admin
+   * @route GET /api/admin/ttlock/fleet
+   */
+  public static async getTTLockFleet(req: Request, res: Response) {
+    try {
+      const fleet = await TTLockSyncService.getFleetSnapshot();
+      return res.json({
+        success: true,
+        data: fleet,
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        message: error?.message || 'Ошибка загрузки состояния парка замков',
+      });
+    }
+  }
+
+  /**
+   * Немедленная синхронизация парка замков и шлюзов с TTLock Cloud
+   * @route POST /api/admin/ttlock/sync
+   */
+  public static async syncTTLockFleet(req: Request, res: Response) {
+    try {
+      const fleet = await TTLockSyncService.syncFleetWithCloud();
+      return res.json({
+        success: true,
+        message: 'Синхронизация парка замков с TTLock Cloud завершена',
+        data: fleet,
+      });
+    } catch (error: any) {
+      if (error instanceof TTLockCloudUnavailableError) {
+        return res.status(503).json({
+          success: false,
+          message: error.message || 'Облако TTLock временно недоступно',
+        });
+      }
+      return res.status(500).json({
+        success: false,
+        message: error?.message || 'Ошибка синхронизации парка замков',
+      });
+    }
+  }
+
+  /**
+   * Read-only проверка связи с замком без физического открытия двери
+   * @route POST /api/admin/ttlock/locks/:lockId/check
+   */
+  public static async checkTTLockLock(req: Request, res: Response) {
+    try {
+      const lockId = String(req.params.lockId || '').trim();
+      if (!lockId) {
+        return res.status(400).json({ success: false, message: 'Укажите lockId для проверки' });
+      }
+      const result = await TTLockSyncService.checkSingleLock(lockId);
+      return res.json({
+        success: true,
+        data: result,
+      });
+    } catch (error: any) {
+      if (error instanceof TTLockCloudUnavailableError) {
+        return res.status(503).json({
+          success: false,
+          message: error.message || 'Облако TTLock временно недоступно',
+        });
+      }
+      return res.status(500).json({
+        success: false,
+        message: error?.message || 'Ошибка проверки связи с замком',
+      });
     }
   }
 

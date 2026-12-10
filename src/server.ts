@@ -1,6 +1,7 @@
 import app from './app';
 import { ENV } from './config/env';
 import { CronService } from './services/cronService';
+import { TTLockSyncService } from './services/ttlockSyncService';
 
 const PORT = ENV.PORT || 3000;
 
@@ -19,4 +20,5 @@ app.listen(PORT, () => {
   CronService.initExpiredLobbiesCron();
   CronService.initExpiredTournamentsCron();
   CronService.initPassageModeCron();
+  TTLockSyncService.startBackgroundSyncScheduler();
 });

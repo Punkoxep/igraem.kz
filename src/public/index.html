@@ -644,6 +644,62 @@
             </table>
           </div>
         </div>
+
+        <!-- Section: TTLock Fleet Monitoring Dashboard (100+ grounds) -->
+        <div class="card" id="ttlockFleetCard" style="margin-top: 24px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+            <div class="card-title" style="margin-bottom: 0;">📡 Парк замков TTLock (Мониторинг)</div>
+            <button type="button" id="btnSyncTTLockFleet" class="btn" style="width: auto; padding: 8px 14px; font-size: 12px;" onclick="syncTTLockFleetNow()">🔄 Синхронизировать сейчас</button>
+          </div>
+
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 14px;">
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--card-border); border-radius: 10px; padding: 10px 12px;">
+              <div style="font-size: 11px; color: var(--text-muted);">Всего замков</div>
+              <div id="fleetTotalLocks" style="font-size: 20px; font-weight: 700; color: #fff; margin-top: 4px;">—</div>
+            </div>
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--card-border); border-radius: 10px; padding: 10px 12px;">
+              <div style="font-size: 11px; color: var(--text-muted);">Шлюзы онлайн</div>
+              <div id="fleetGatewaysOnline" style="font-size: 20px; font-weight: 700; color: #34d399; margin-top: 4px;">—</div>
+            </div>
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--card-border); border-radius: 10px; padding: 10px 12px;">
+              <div style="font-size: 11px; color: var(--text-muted);">Низкий заряд ≤20%</div>
+              <div id="fleetLowBattery" style="font-size: 20px; font-weight: 700; color: #fbbf24; margin-top: 4px;">—</div>
+            </div>
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--card-border); border-radius: 10px; padding: 10px 12px;">
+              <div style="font-size: 11px; color: var(--text-muted);">Алерты</div>
+              <div id="fleetAlertsCount" style="font-size: 20px; font-weight: 700; color: #fca5a5; margin-top: 4px;">—</div>
+            </div>
+            <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--card-border); border-radius: 10px; padding: 10px 12px;">
+              <div style="font-size: 11px; color: var(--text-muted);">Последний синк</div>
+              <div id="fleetLastSyncedAt" style="font-size: 12px; font-weight: 600; color: #fff; margin-top: 6px;">—</div>
+              <div id="fleetTokenStatus" style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Токен: —</div>
+            </div>
+          </div>
+
+          <div id="fleetCheckFeedback" style="display: none; margin-bottom: 12px; padding: 10px 12px; border-radius: 8px; font-size: 12px; background: rgba(255,255,255,0.04); border: 1px solid var(--card-border);"></div>
+
+          <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 12px; min-width: 720px;">
+              <thead>
+                <tr style="text-align: left; border-bottom: 1px solid var(--card-border); color: var(--text-muted);">
+                  <th style="padding: 8px 6px;">Замок</th>
+                  <th style="padding: 8px 6px;">Lock ID</th>
+                  <th style="padding: 8px 6px;">Привязанные площадки</th>
+                  <th style="padding: 8px 6px;">Батарея</th>
+                  <th style="padding: 8px 6px;">Шлюз</th>
+                  <th style="padding: 8px 6px;">Здоровье / Алерты</th>
+                  <th style="padding: 8px 6px;">Последняя ошибка</th>
+                  <th style="padding: 8px 6px; text-align: right;">Проверка</th>
+                </tr>
+              </thead>
+              <tbody id="ttlockFleetTableBody">
+                <tr>
+                  <td colspan="8" style="padding: 14px 6px; color: var(--text-muted); text-align: center;">Загрузка парка замков...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
 
       <!-- TAB 2: IIN VALIDATOR -->
@@ -1389,6 +1445,7 @@
       await loadGrounds();
       await loadTTLockCloudLocks(false);
       await loadLockAccessLogs();
+      await loadTTLockFleet();
       await loadGateways();
       await loadOccupiedSlots();
       await loadHostRequests();
@@ -1758,6 +1815,16 @@
           const btn = e.target.closest('[data-action="toggle-gateway"]');
           if (btn && btn.dataset.gatewayId && btn.dataset.nextStatus) {
             toggleGateway(btn.dataset.gatewayId, btn.dataset.nextStatus);
+          }
+        });
+      }
+
+      const fleetBody = document.getElementById('ttlockFleetTableBody');
+      if (fleetBody) {
+        fleetBody.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="check-fleet-lock"]');
+          if (btn && btn.dataset.lockId) {
+            checkFleetLock(btn.dataset.lockId, btn);
           }
         });
       }
@@ -2937,6 +3004,165 @@
         }).join('');
       } catch (err) {
         tbody.innerHTML = `<tr><td colspan="7" style="padding: 12px 6px; color: #fca5a5;">Ошибка сети: ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    function renderTTLockFleet(fleet) {
+      if (!fleet) return;
+      const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = val; };
+      setEl('fleetTotalLocks', String(fleet.totalLocks ?? 0));
+      setEl('fleetGatewaysOnline', String(fleet.gatewaysOnline ?? 0));
+      setEl('fleetLowBattery', String(fleet.lowBatteryCount ?? 0));
+      setEl('fleetAlertsCount', String(fleet.alertsCount ?? 0));
+      setEl('fleetLastSyncedAt', fleet.lastSyncedAt ? new Date(fleet.lastSyncedAt).toLocaleString('ru-RU') : 'Не выполнялась');
+
+      const tokText = fleet.tokenStatus?.hasToken
+        ? `Токен: активен${fleet.tokenStatus.expiresAt ? ' до ' + new Date(fleet.tokenStatus.expiresAt).toLocaleDateString('ru-RU') : ''}`
+        : 'Токен: не сохранён';
+      setEl('fleetTokenStatus', tokText);
+
+      const tbody = document.getElementById('ttlockFleetTableBody');
+      if (!tbody) return;
+      const locks = Array.isArray(fleet.locks) ? fleet.locks : [];
+      if (locks.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" style="padding: 14px 6px; color: var(--text-muted); text-align: center;">В таблице smart_locks пока нет записей — нажмите «Синхронизировать сейчас»</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = locks.map(lock => {
+        const displayName = (lock.lock_alias || lock.lock_name || 'Без названия').trim();
+        const subName = lock.lock_alias && lock.lock_name && lock.lock_alias !== lock.lock_name ? lock.lock_name : '';
+        const groundsHtml = Array.isArray(lock.boundGrounds) && lock.boundGrounds.length > 0
+          ? lock.boundGrounds.map(g => `<div style="color:#fff;">• ${escapeHtml(g.name)}</div>`).join('')
+          : '<span style="color: var(--text-muted);">Не привязан</span>';
+
+        let batHtml = '<span style="color: var(--text-muted);">—</span>';
+        if (typeof lock.battery_level === 'number') {
+          const batColor = lock.battery_level <= 20 ? '#fca5a5' : (lock.battery_level <= 35 ? '#fbbf24' : '#34d399');
+          batHtml = `<span style="color: ${batColor}; font-weight: 700;">🔋 ${escapeHtml(lock.battery_level)}%</span>`;
+        }
+
+        let gwHtml = '<span style="color: #fbbf24;">Нет шлюза</span>';
+        if (lock.has_gateway) {
+          if (lock.gateway_online === true) {
+            gwHtml = `<span style="color: #34d399; font-weight: 600;">🟢 Онлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}`;
+          } else if (lock.gateway_online === false) {
+            gwHtml = `<span style="color: #fca5a5; font-weight: 600;">🔴 Офлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}`;
+          } else {
+            gwHtml = '<span style="color: #fbbf24;">⚠️ Статус неизвестен</span>';
+          }
+        }
+
+        let statusBadge = '<span style="color: #34d399; font-weight: 600;">✅ OK</span>';
+        if (lock.status === 'critical') {
+          statusBadge = '<span style="color: #fca5a5; font-weight: 600;">🚨 Критично</span>';
+        } else if (lock.status === 'warning') {
+          statusBadge = '<span style="color: #fbbf24; font-weight: 600;">⚠️ Внимание</span>';
+        }
+
+        const alertsHtml = Array.isArray(lock.alerts) && lock.alerts.length > 0
+          ? lock.alerts.map(a => `<div style="font-size:11px; color:${a.severity === 'critical' ? '#fca5a5' : '#fbbf24'}; margin-top:2px;">• ${escapeHtml(a.message)}</div>`).join('')
+          : '';
+
+        const errText = lock.last_error ? escapeHtml(lock.last_error) : '<span style="color:var(--text-muted);">—</span>';
+
+        return `
+          <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
+            <td style="padding: 8px 6px;">
+              <div style="color: #fff; font-weight: 600;">${escapeHtml(displayName)}</div>
+              ${subName ? `<div style="font-size: 11px; color: var(--text-muted);">${escapeHtml(subName)}</div>` : ''}
+            </td>
+            <td style="padding: 8px 6px;"><code>${escapeHtml(lock.ttlock_lock_id)}</code></td>
+            <td style="padding: 8px 6px;">${groundsHtml}</td>
+            <td style="padding: 8px 6px; white-space: nowrap;">${batHtml}</td>
+            <td style="padding: 8px 6px; white-space: nowrap;">${gwHtml}</td>
+            <td style="padding: 8px 6px; max-width: 240px;">
+              ${statusBadge}
+              ${alertsHtml}
+            </td>
+            <td style="padding: 8px 6px; max-width: 220px; word-break: break-word; color: #fca5a5;">${errText}</td>
+            <td style="padding: 8px 6px; text-align: right; white-space: nowrap;">
+              <button type="button" class="btn btn-secondary" style="width: auto; padding: 5px 10px; font-size: 11px;" data-action="check-fleet-lock" data-lock-id="${escapeHtml(lock.ttlock_lock_id)}">🔍 Проверить связь</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function loadTTLockFleet() {
+      const tbody = document.getElementById('ttlockFleetTableBody');
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/ttlock/fleet`);
+        const data = await res.json();
+        if (res.ok && data.success) {
+          renderTTLockFleet(data.data);
+        } else if (tbody) {
+          tbody.innerHTML = `<tr><td colspan="8" style="padding: 12px 6px; color: #fca5a5;">${escapeHtml(data?.message || 'Ошибка загрузки парка замков')}</td></tr>`;
+        }
+      } catch (err) {
+        if (tbody) {
+          tbody.innerHTML = `<tr><td colspan="8" style="padding: 12px 6px; color: #fca5a5;">Ошибка сети: ${escapeHtml(err.message)}</td></tr>`;
+        }
+      }
+    }
+
+    async function syncTTLockFleetNow() {
+      const btn = document.getElementById('btnSyncTTLockFleet');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/ttlock/sync`, { method: 'POST' });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          renderTTLockFleet(data.data);
+          await loadTTLockCloudLocks(false);
+          showAlert(data.message || 'Синхронизация парка замков завершена', 'success');
+        } else {
+          showAlert(data?.message || 'Ошибка синхронизации с TTLock Cloud', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка синхронизации: ' + err.message, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function checkFleetLock(lockId, btnEl) {
+      const feedback = document.getElementById('fleetCheckFeedback');
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/ttlock/locks/${encodeURIComponent(lockId)}/check`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          const msg = data?.message || 'Не удалось проверить замок';
+          if (feedback) {
+            feedback.style.display = 'block';
+            feedback.style.borderColor = 'rgba(239, 68, 68, 0.4)';
+            feedback.innerText = `❌ Проверка замка ${lockId}: ${msg}`;
+          }
+          showAlert(msg, 'error');
+          return;
+        }
+
+        const c = data.data?.check || {};
+        const summary = [
+          `Замок ${c.lockId || lockId}`,
+          `состояние: ${c.lockState || 'UNKNOWN'}`,
+          `батарея: ${typeof c.electricQuantity === 'number' ? c.electricQuantity + '%' : '—'}`,
+          `шлюз: ${c.hasGateway ? (c.gatewayOnline ? 'Онлайн' : 'Офлайн') : 'нет шлюза'}`,
+          `задержка: ${typeof c.latencyMs === 'number' ? c.latencyMs + ' ms' : '—'}`,
+          c.errorMessage ? `примечание: ${c.errorMessage}` : null
+        ].filter(Boolean).join(' • ');
+
+        if (feedback) {
+          feedback.style.display = 'block';
+          feedback.style.borderColor = c.reachable ? 'rgba(52, 211, 153, 0.4)' : 'rgba(245, 158, 11, 0.45)';
+          feedback.innerText = `${c.reachable ? '✅' : '⚠️'} Read-only проверка: ${summary}`;
+        }
+        await loadTTLockFleet();
+      } catch (err) {
+        showAlert('Ошибка проверки связи: ' + err.message, 'error');
+      } finally {
+        if (btnEl) btnEl.disabled = false;
       }
     }
 

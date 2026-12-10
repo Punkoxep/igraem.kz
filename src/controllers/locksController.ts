@@ -601,23 +601,29 @@ export class LocksController {
         });
       }
 
-      if (booking) {
+      if (booking && unlockResult.success && unlockResult.mode === 'online_cloud') {
         await prisma.booking.update({
           where: { id: booking.id },
           data: { is_door_opened: true },
         });
       }
 
+      const isOnlineSuccess = unlockResult.success && unlockResult.mode === 'online_cloud';
+      const fallbackReason = unlockResult.rawResponse?.reason || unlockResult.message || 'Нет связи со шлюзом/TTLock';
+
       return res.json({
         success: unlockResult.success,
         simulated: unlockResult.simulated || false,
-        doorUnlocked: true,
-        message: isEventUnlock
-          ? `Замок успешно открыт (доступ на турнир «${activeEvent?.title}»)`
-          : (isLobbyUnlock
-              ? `Замок успешно открыт (доступ на сбор «${activeLobby?.title}»)`
-              : (unlockResult.success ? `Замок на площадке "${ground!.name}" успешно открыт` : `Ошибка открытия замка: ${unlockResult.message}`)),
+        doorUnlocked: isOnlineSuccess,
+        message: isOnlineSuccess
+          ? (isEventUnlock
+              ? `Замок успешно открыт (доступ на турнир «${activeEvent?.title}»)`
+              : (isLobbyUnlock
+                  ? `Замок успешно открыт (доступ на сбор «${activeLobby?.title}»)`
+                  : `Замок на площадке "${ground!.name}" успешно открыт`))
+          : `Замок на площадке "${ground!.name}" НЕ открыт физически: ${fallbackReason}`,
         mode: unlockResult.mode,
+        reason: isOnlineSuccess ? undefined : fallbackReason,
         ground: ground!.name,
         data: {
           ...unlockResult,
@@ -839,21 +845,30 @@ export class LocksController {
         const isGatewayOnline = gateway ? gateway.status === 'online' : true;
         const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline, req.user?.email);
 
+        const isOnlineSuccess = unlockResult.success && unlockResult.mode === 'online_cloud';
+        const fallbackReason = unlockResult.rawResponse?.reason || unlockResult.message || 'Нет связи со шлюзом/TTLock';
+
         await prisma.lockLog.create({
           data: {
             user_id: req.user.id,
             ground_id: ground.id,
             method: isSchool ? 'school_qr_unlock' : 'admin_qr_unlock',
             unlock_type: unlockResult.mode,
-            success: unlockResult.success,
-            details: `Открытие по QR (${userRole}): ${req.user.full_name} на площадке "${ground.name}"`,
+            success: isOnlineSuccess,
+            details: isOnlineSuccess
+              ? `Открытие по QR (${userRole}): ${req.user.full_name} на площадке "${ground.name}"`
+              : `Неудачное открытие по QR (${userRole}): ${req.user.full_name} на площадке "${ground.name}" — ${fallbackReason}`,
           },
         });
 
         return res.json({
           success: unlockResult.success,
-          doorUnlocked: true,
-          message: unlockResult.message || `Замок на площадке "${ground.name}" открыт`,
+          doorUnlocked: isOnlineSuccess,
+          mode: unlockResult.mode,
+          reason: isOnlineSuccess ? undefined : fallbackReason,
+          message: isOnlineSuccess
+            ? (unlockResult.message || `Замок на площадке "${ground.name}" открыт`)
+            : `Замок на площадке "${ground.name}" НЕ открыт физически: ${fallbackReason}`,
           data: unlockResult,
         });
       }
@@ -1064,7 +1079,9 @@ export class LocksController {
       const gateway = ground.gateways[0];
       const isGatewayOnline = gateway ? gateway.status === 'online' : true;
 
-      const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline);
+      const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline, req.user?.email);
+      const isOnlineSuccess = unlockResult.success && unlockResult.mode === 'online_cloud';
+      const fallbackReason = unlockResult.rawResponse?.reason || unlockResult.message || 'Нет связи со шлюзом/TTLock';
 
       // Audit log entry
       await prisma.lockLog.create({
@@ -1073,20 +1090,24 @@ export class LocksController {
           ground_id: ground.id,
           method: isSchool ? 'school_force_unlock' : 'admin_force_unlock',
           unlock_type: unlockResult.mode,
-          success: unlockResult.success,
-          details: isSchool
-            ? `Прямое открытие замка школой: ${req.user.full_name} (${req.user.phone_number || req.user.iin}) на площадке "${ground.name}"`
-            : `Экстренное принудительное открытие замка администратором: ${req.user.full_name} (${req.user.phone_number || req.user.iin}) на площадке "${ground.name}"`,
+          success: isOnlineSuccess,
+          details: isOnlineSuccess
+            ? (isSchool
+                ? `Прямое открытие замка школой: ${req.user.full_name} (${req.user.phone_number || req.user.iin}) на площадке "${ground.name}"`
+                : `Экстренное принудительное открытие замка администратором: ${req.user.full_name} (${req.user.phone_number || req.user.iin}) на площадке "${ground.name}"`)
+            : `Сбой открытия замка (${isSchool ? 'SCHOOL' : 'ADMIN'}): ${req.user.full_name} на площадке "${ground.name}" — ${fallbackReason}`,
         },
       });
 
       return res.json({
         success: unlockResult.success,
         simulated: unlockResult.simulated || false,
-        doorUnlocked: true,
-        message: unlockResult.success
+        doorUnlocked: isOnlineSuccess,
+        mode: unlockResult.mode,
+        reason: isOnlineSuccess ? undefined : fallbackReason,
+        message: isOnlineSuccess
           ? (isSchool ? `Замок на площадке "${ground.name}" успешно открыт` : `Замок на площадке "${ground.name}" успешно открыт администратором`)
-          : `Ошибка открытия замка: ${unlockResult.message}`,
+          : `Замок на площадке "${ground.name}" НЕ открыт физически: ${fallbackReason}`,
         data: {
           groundId: ground.id,
           groundName: ground.name,

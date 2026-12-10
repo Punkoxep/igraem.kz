@@ -589,7 +589,10 @@
           <div class="grid-2">
             <div>
               <label>Способ А: Кнопка "Открыть дверь" в приложении (1-Click)</label>
-              <input type="text" id="appUnlockBookingId" placeholder="Оставьте пустым для 1-Click автоопределения">
+              <select id="appUnlockGroundSelect" style="margin-bottom: 8px;">
+                <option value="">Автоопределение (по активной брони)</option>
+              </select>
+              <input type="text" id="appUnlockBookingId" placeholder="ID брони (необязательно, если выбрана площадка)">
               <button class="btn" style="margin-top: 10px;" onclick="unlockAppButton()">🔓 Открыть дверным замком (Кнопка)</button>
             </div>
 
@@ -2713,6 +2716,15 @@
       }).join('');
 
       select.innerHTML = data.data.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join('');
+      const appGroundSelect = document.getElementById('appUnlockGroundSelect');
+      if (appGroundSelect) {
+        const currentVal = appGroundSelect.value;
+        appGroundSelect.innerHTML = '<option value="">Автоопределение (по активной брони)</option>' +
+          data.data.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)} (${escapeHtml(g.type || '')})</option>`).join('');
+        if (currentVal && data.data.some(g => g.id === currentVal)) {
+          appGroundSelect.value = currentVal;
+        }
+      }
       if (qrSelect) {
         qrSelect.innerHTML = data.data.map(g => `<option value="${escapeHtml(g.qr_code_token)}">${escapeHtml(g.qr_code_token)} (${escapeHtml(g.name)})</option>`).join('');
       }
@@ -2964,10 +2976,20 @@
       return {};
     }
 
+    function isPhysicalDoorUnlockSuccess(data) {
+      const mode = data?.mode || data?.data?.mode;
+      return Boolean(data?.success) && data?.doorUnlocked !== false && mode !== 'offline_passcode';
+    }
+
     async function unlockAppButton() {
       const booking_id = document.getElementById('appUnlockBookingId').value.trim();
+      const ground_id = document.getElementById('appUnlockGroundSelect')?.value || '';
       const gps = getSimulatedGps();
-      const bodyObj = booking_id ? { booking_id, ...gps } : { ...gps };
+      const bodyObj = {
+        ...gps,
+        ...(booking_id ? { booking_id } : {}),
+        ...(ground_id ? { ground_id } : {}),
+      };
 
       try {
         const res = await fetch(`${API_BASE}/locks/unlock-button`, {
@@ -2980,10 +3002,10 @@
         });
         const data = await res.json();
         document.getElementById('lockResponseLog').innerText = JSON.stringify(data, null, 2);
-        if (data.success) {
+        if (isPhysicalDoorUnlockSuccess(data)) {
           showAlert(data.message || 'Дверь успешно разблокирована!', 'success');
         } else {
-          showAlert(data.message, 'error');
+          showAlert(data.message || data.reason || 'Замок не открыт физически', 'error');
         }
       } catch (err) {
         showAlert('Ошибка разблокировки: ' + err.message, 'error');
@@ -2993,20 +3015,24 @@
     async function unlockQrCode() {
       const qr_code_token = document.getElementById('qrUnlockTokenSelect').value;
       const gps = getSimulatedGps();
-      const res = await fetch(`${API_BASE}/locks/unlock-qr`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${currentUserToken}`
-        },
-        body: JSON.stringify({ qr_code_token, ...gps })
-      });
-      const data = await res.json();
-      document.getElementById('lockResponseLog').innerText = JSON.stringify(data, null, 2);
-      if (data.success) {
-        showAlert(data.message || 'Дверь успешно разблокирована!', 'success');
-      } else {
-        showAlert(data.message, 'error');
+      try {
+        const res = await fetch(`${API_BASE}/locks/unlock-qr`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${currentUserToken}`
+          },
+          body: JSON.stringify({ qr_code_token, ...gps })
+        });
+        const data = await res.json();
+        document.getElementById('lockResponseLog').innerText = JSON.stringify(data, null, 2);
+        if (isPhysicalDoorUnlockSuccess(data)) {
+          showAlert(data.message || 'Дверь успешно разблокирована!', 'success');
+        } else {
+          showAlert(data.message || data.reason || 'Замок не открыт физически', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка разблокировки по QR: ' + err.message, 'error');
       }
     }
 
@@ -3110,31 +3136,6 @@
       }
     }
 
-    async function unlockAppButton() {
-      const booking_id = document.getElementById('appUnlockBookingId').value.trim();
-      const bodyObj = booking_id ? { booking_id } : {};
-
-      try {
-        const res = await fetch(`${API_BASE}/locks/unlock-button`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${currentUserToken}`
-          },
-          body: JSON.stringify(bodyObj)
-        });
-        const data = await res.json();
-        document.getElementById('lockResponseLog').innerText = JSON.stringify(data, null, 2);
-        if (data.success) {
-          showAlert(data.message || 'Дверь успешно разблокирована!', 'success');
-        } else {
-          showAlert(data.message, 'error');
-        }
-      } catch (err) {
-        showAlert('Ошибка разблокировки: ' + err.message, 'error');
-      }
-    }
-
     async function loadActiveAccess() {
       const banner = document.getElementById('activeAccessBanner');
       if (!banner) return;
@@ -3171,20 +3172,6 @@
       } catch (err) {
         banner.innerHTML = `<div>⚪ Статус доступа не определен</div>`;
       }
-    }
-
-    async function unlockQrCode() {
-      const qr_code_token = document.getElementById('qrUnlockTokenSelect').value;
-      const res = await fetch(`${API_BASE}/locks/unlock-qr`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${currentUserToken}`
-        },
-        body: JSON.stringify({ qr_code_token })
-      });
-      const data = await res.json();
-      document.getElementById('lockResponseLog').innerText = JSON.stringify(data, null, 2);
     }
 
     async function loadAdminData() {
@@ -3255,11 +3242,12 @@
           body: JSON.stringify({ groundId })
         });
         const data = await res.json();
-        if (data.success) {
+        if (isPhysicalDoorUnlockSuccess(data)) {
           showAlert(data.message || 'Замок успешно открыт!', 'success');
           await loadAdminData();
         } else {
-          showAlert(data.message || 'Ошибка принудительного открытия', 'error');
+          showAlert(data.message || data.reason || 'Ошибка принудительного открытия (замок не открыт)', 'error');
+          await loadAdminData();
         }
       } catch (err) {
         showAlert('Ошибка сети: ' + err.message, 'error');

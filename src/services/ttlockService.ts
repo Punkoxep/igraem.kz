@@ -19,9 +19,20 @@ export interface GatewayStatusResult {
 
 export class TTLockService {
   private static cachedAccessToken: string | null = null;
+  private static cachedRefreshToken: string | null = null;
   private static tokenExpiresAt: number = 0;
+  private static ignoredStaticEnvToken: boolean = false;
   private static workingApiBaseUrl: string = 'https://api.ttlock.com';
   private static tokenFetchPromise: Promise<string | null> | null = null;
+
+  private static hasOAuthCredentials(): boolean {
+    return Boolean(
+      ENV.TTLOCK_CLIENT_ID &&
+      ENV.TTLOCK_CLIENT_SECRET &&
+      ENV.TTLOCK_USERNAME &&
+      ENV.TTLOCK_PASSWORD_MD5
+    );
+  }
 
   /**
    * Получение или возврат кэшированного OAuth2 Access Token от TTLock Cloud API.
@@ -30,7 +41,9 @@ export class TTLockService {
    * 1. Кэширование в памяти с защитным буфером в 5 минут до истечения срока (`expires_in`).
    * 2. Дедупликация конкурентных запросов (`tokenFetchPromise`): при одновременных вызовах
    *    выполняется ровно один сетевой запрос, предотвращая исчерпание лимитов квоты API.
-   * 3. Отказоустойчивый перебор региональных эндпоинтов (глобальный `api.ttlock.com`,
+   * 3. Автоматическое обновление по `refresh_token` и повторная авторизация через `password` (MD5),
+   *    не застревая на устаревшем статическом `TTLOCK_ACCESS_TOKEN`.
+   * 4. Отказоустойчивый перебор региональных эндпоинтов (глобальный `api.ttlock.com`,
    *    европейский `euapi.ttlock.com`, китайский `cnapi.ttlock.com`).
    * 
    * @param forceRefresh - Принудительно инвалидировать кэш и запросить свежий токен
@@ -45,15 +58,23 @@ export class TTLockService {
     if (forceRefresh) {
       this.cachedAccessToken = null;
       this.tokenExpiresAt = 0;
+      this.ignoredStaticEnvToken = true;
     }
 
-    // If static token provided in ENV and not forced refresh, use it
-    if (!forceRefresh && ENV.TTLOCK_ACCESS_TOKEN && !this.cachedAccessToken) {
+    const hasOAuth = this.hasOAuthCredentials();
+
+    // Use static ENV.TTLOCK_ACCESS_TOKEN ONLY when OAuth credentials are not configured
+    if (!forceRefresh && !this.ignoredStaticEnvToken && !hasOAuth && ENV.TTLOCK_ACCESS_TOKEN && !this.cachedAccessToken) {
       this.cachedAccessToken = ENV.TTLOCK_ACCESS_TOKEN;
     }
 
     // Return cached token if valid for at least another 5 minutes (300 000 ms)
-    if (!forceRefresh && this.cachedAccessToken && (this.tokenExpiresAt === 0 || Date.now() < this.tokenExpiresAt - 300000)) {
+    if (
+      !forceRefresh &&
+      this.cachedAccessToken &&
+      ((this.tokenExpiresAt > 0 && Date.now() < this.tokenExpiresAt - 300000) ||
+        (!hasOAuth && this.tokenExpiresAt === 0))
+    ) {
       console.log(`[TTLockService] Using cached OAuth access token.`);
       return this.cachedAccessToken;
     }
@@ -63,7 +84,7 @@ export class TTLockService {
       return this.tokenFetchPromise;
     }
 
-    this.tokenFetchPromise = this.requestNewAccessToken();
+    this.tokenFetchPromise = this.requestNewAccessToken(forceRefresh);
     try {
       const token = await this.tokenFetchPromise;
       return token;
@@ -72,7 +93,55 @@ export class TTLockService {
     }
   }
 
-  private static async requestNewAccessToken(): Promise<string | null> {
+  private static async requestNewAccessToken(forcePasswordGrant: boolean = false): Promise<string | null> {
+    const basePrimary = (ENV.TTLOCK_API_URL || 'https://api.ttlock.com').replace(/\/+$/, '');
+    const endpoints = Array.from(new Set([
+      `${basePrimary}/oauth2/token`,
+      'https://api.ttlock.com/oauth2/token',
+      'https://euapi.ttlock.com/oauth2/token',
+      'https://cnapi.ttlock.com/oauth2/token',
+    ]));
+
+    // 1. Try refresh_token grant first when available and not forcing password grant
+    if (!forcePasswordGrant && this.cachedRefreshToken && ENV.TTLOCK_CLIENT_ID && ENV.TTLOCK_CLIENT_SECRET) {
+      const refreshUrl = `${(this.workingApiBaseUrl || basePrimary).replace(/\/+$/, '')}/oauth2/token`;
+      try {
+        const refreshBody = new URLSearchParams({
+          client_id: ENV.TTLOCK_CLIENT_ID,
+          client_secret: ENV.TTLOCK_CLIENT_SECRET,
+          grant_type: 'refresh_token',
+          refresh_token: this.cachedRefreshToken,
+        }).toString();
+
+        console.log(`[TTLockService] Refreshing OAuth access token via refresh_token at: ${refreshUrl}`);
+        const response = await fetch(refreshUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: refreshBody,
+          signal: AbortSignal.timeout(8000),
+        });
+        const data: any = await response.json().catch(() => ({}));
+        if (data && data.access_token) {
+          this.cachedAccessToken = data.access_token;
+          if (data.refresh_token) {
+            this.cachedRefreshToken = data.refresh_token;
+          }
+          const expiresInSeconds = typeof data.expires_in === 'number' ? data.expires_in : 7200;
+          this.tokenExpiresAt = Date.now() + expiresInSeconds * 1000;
+          this.workingApiBaseUrl = refreshUrl.replace(/\/oauth2\/token$/, '');
+          console.log(`[TTLockService] OAuth token refreshed for ${expiresInSeconds}s. Base URL: ${this.workingApiBaseUrl}`);
+          return this.cachedAccessToken;
+        } else {
+          console.warn(`[TTLockService] Refresh token failed (errcode=${data?.errcode}); falling back to password grant.`);
+          this.cachedRefreshToken = null;
+        }
+      } catch (err: any) {
+        console.warn(`[TTLockService] Refresh token network error: ${err.message}; falling back to password grant.`);
+        this.cachedRefreshToken = null;
+      }
+    }
+
+    // 2. Password grant (MD5) across regional endpoints
     const body = new URLSearchParams({
       client_id: ENV.TTLOCK_CLIENT_ID,
       client_secret: ENV.TTLOCK_CLIENT_SECRET,
@@ -80,14 +149,6 @@ export class TTLockService {
       password: ENV.TTLOCK_PASSWORD_MD5,
       grant_type: 'password',
     }).toString();
-
-    const basePrimary = ENV.TTLOCK_API_URL || 'https://api.ttlock.com';
-    const endpoints = Array.from(new Set([
-      `${basePrimary}/oauth2/token`,
-      'https://api.ttlock.com/oauth2/token',
-      'https://euapi.ttlock.com/oauth2/token',
-      'https://cnapi.ttlock.com/oauth2/token',
-    ]));
 
     for (const url of endpoints) {
       try {
@@ -112,6 +173,7 @@ export class TTLockService {
 
         if (data && data.access_token) {
           this.cachedAccessToken = data.access_token;
+          this.cachedRefreshToken = data.refresh_token || null;
           const expiresInSeconds = typeof data.expires_in === 'number' ? data.expires_in : 7200;
           this.tokenExpiresAt = Date.now() + (expiresInSeconds * 1000);
           this.workingApiBaseUrl = url.replace(/\/oauth2\/token$/, '');
@@ -126,6 +188,43 @@ export class TTLockService {
     }
 
     return null;
+  }
+
+  private static async postUnlockRequest(
+    effectiveLockId: string,
+    accessToken: string
+  ): Promise<{ status: number; data: any }> {
+    const params = new URLSearchParams({
+      clientId: ENV.TTLOCK_CLIENT_ID,
+      accessToken,
+      lockId: effectiveLockId,
+      date: Date.now().toString(),
+    });
+
+    const activeBaseUrl = (this.workingApiBaseUrl || ENV.TTLOCK_API_URL || 'https://api.ttlock.com').replace(/\/+$/, '');
+    const unlockUrl = `${activeBaseUrl}/v3/lock/unlock`;
+
+    console.log(`[TTLockService] Sending POST ${unlockUrl} for lockId: ${effectiveLockId}`);
+
+    const response = await fetch(unlockUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: params.toString(),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    const rawText = await response.text();
+    let data: any = {};
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { errcode: response.status, errmsg: rawText.slice(0, 200) || 'Invalid JSON response' };
+    }
+
+    console.log(`[TTLockService] Unlock response status=${response.status}, errcode=${data?.errcode ?? 'N/A'}`);
+    return { status: response.status, data };
   }
 
   /**
@@ -148,7 +247,8 @@ export class TTLockService {
     isGatewayOnline: boolean = true,
     userEmail?: string | null
   ): Promise<TTLockUnlockResponse> {
-    const effectiveLockId = (lockId && !lockId.includes('ВАШ')) ? lockId : ENV.TTLOCK_LOCK_ID;
+    const trimmedLockId = (lockId || '').trim();
+    const effectiveLockId = (trimmedLockId && !trimmedLockId.includes('ВАШ')) ? trimmedLockId : '';
 
     // QA Test Safety Fuse: Only active during automated test runs for qa_test_ accounts
     if (process.env.NODE_ENV === 'test' && userEmail && userEmail.toLowerCase().startsWith('qa_test_')) {
@@ -158,12 +258,12 @@ export class TTLockService {
         simulated: true,
         mode: 'online_cloud',
         message: 'Замок успешно разблокирован (Симуляция для QA-тестов)',
-        rawResponse: { errcode: 0, errmsg: 'QA Test Simulated Success', lockId: effectiveLockId },
+        rawResponse: { errcode: 0, errmsg: 'QA Test Simulated Success', lockId: effectiveLockId || 'QA_SIMULATED_LOCK' },
       };
     }
 
     if (!effectiveLockId) {
-      return this.generateOfflineFallback('UNCONFIGURED', 'Missing TTLock lockId configuration');
+      return this.generateOfflineFallback('UNCONFIGURED', 'Замок TTLock не привязан к этой площадке');
     }
 
     console.log(`[TTLockService] Attempting unlock for lockId: ${effectiveLockId}, Gateway Online: ${isGatewayOnline}, TTLOCK_MOCK: ${ENV.TTLOCK_MOCK}`);
@@ -184,36 +284,24 @@ export class TTLockService {
     }
 
     try {
-      const accessToken = await this.getAccessToken();
+      const accessToken = await this.getAccessToken(false);
       if (!accessToken) {
         return this.generateOfflineFallback(effectiveLockId, 'TTLock OAuth Token Error');
       }
 
-      const dateNow = Date.now().toString();
-      const params = new URLSearchParams({
-        clientId: ENV.TTLOCK_CLIENT_ID,
-        accessToken: accessToken,
-        lockId: effectiveLockId,
-        date: dateNow,
-      });
+      let { data } = await this.postUnlockRequest(effectiveLockId, accessToken);
 
-      const activeBaseUrl = this.workingApiBaseUrl || ENV.TTLOCK_API_URL || 'https://api.ttlock.com';
-      const unlockUrl = `${activeBaseUrl}/v3/lock/unlock`;
-
-      console.log(`[TTLockService] Sending POST ${unlockUrl} for lockId: ${effectiveLockId}`);
-
-      const response = await fetch(unlockUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: params.toString(),
-        signal: AbortSignal.timeout(8000),
-      });
-
-      const data: any = await response.json();
-
-      console.log(`[TTLockService] Unlock response status=${response.status}, errcode=${data?.errcode ?? 'N/A'}`);
+      // On 10003 (invalid token) or 10004 (expired token), clear cache, obtain fresh token via OAuth2, and retry once
+      if (data && (data.errcode === 10003 || data.errcode === 10004)) {
+        console.warn(`[TTLockService] Received errcode=${data.errcode} (invalid/expired token). Refreshing OAuth token and retrying unlock once...`);
+        this.cachedAccessToken = null;
+        this.tokenExpiresAt = 0;
+        this.ignoredStaticEnvToken = true;
+        const freshToken = await this.getAccessToken(true);
+        if (freshToken) {
+          ({ data } = await this.postUnlockRequest(effectiveLockId, freshToken));
+        }
+      }
 
       if (data && data.errcode === 0) {
         return {

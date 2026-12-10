@@ -475,7 +475,15 @@ class ApiService {
     });
   }
 
-  public async adminForceUnlock(payload?: { groundId?: string }): Promise<{ success: boolean; message?: string; data?: any }> {
+  public async adminForceUnlock(payload?: { groundId?: string }): Promise<{
+    success: boolean;
+    message?: string;
+    doorUnlocked?: boolean;
+    mode?: string;
+    reason?: string;
+    simulated?: boolean;
+    data?: any;
+  }> {
     return this.request('/admin/locks/force-unlock', {
       method: 'POST',
       body: JSON.stringify(payload || {}),

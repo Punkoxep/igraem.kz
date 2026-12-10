@@ -117,6 +117,8 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   const [isForceUnlockModalOpen, setIsForceUnlockModalOpen] = useState(false);
   const [selectedGroundId, setSelectedGroundId] = useState<string>('');
   const [isForceUnlocking, setIsForceUnlocking] = useState(false);
+  const [forceUnlockError, setForceUnlockError] = useState<string | null>(null);
+  const [forceUnlockBanner, setForceUnlockBanner] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [isAdminEventsModalOpen, setIsAdminEventsModalOpen] = useState(false);
   const [newIssuesCount, setNewIssuesCount] = useState<number>(0);
@@ -144,9 +146,9 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     }
   }, [userProfile]);
 
-  // Default selected venue for force unlock
+  // Default selected venue for force unlock (resync if venues reload)
   useEffect(() => {
-    if (venues && venues.length > 0 && !selectedGroundId) {
+    if (venues && venues.length > 0 && (!selectedGroundId || !venues.some((v) => v.id === selectedGroundId))) {
       setSelectedGroundId(venues[0].id);
     }
   }, [venues, selectedGroundId]);
@@ -173,17 +175,35 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   };
 
   const handleConfirmForceUnlock = async () => {
+    const groundIdToUnlock = selectedGroundId || venues[0]?.id || undefined;
     setIsForceUnlocking(true);
+    setForceUnlockError(null);
     try {
-      const res = await api.adminForceUnlock({ groundId: selectedGroundId || undefined });
-      if (res.success) {
+      const res = await api.adminForceUnlock({ groundId: groundIdToUnlock });
+      const mode = res?.data?.mode || res?.mode;
+      const isPhysicallyUnlocked = Boolean(res?.success) && res?.doorUnlocked !== false && mode !== 'offline_passcode';
+
+      if (isPhysicallyUnlocked) {
+        const okMsg = res.message || 'Замок успешно открыт в принудительном режиме!';
         setIsForceUnlockModalOpen(false);
-        showToast(res.message || 'Замок успешно открыт в принудительном режиме!', 'success');
+        setForceUnlockBanner({ text: okMsg, type: 'success' });
+        showToast(okMsg, 'success');
       } else {
-        showToast(res.message || 'Ошибка при открытии замка', 'error');
+        const reason =
+          res?.reason ||
+          res?.data?.rawResponse?.reason ||
+          res?.message ||
+          'Нет связи со шлюзом или замком TTLock';
+        const errMsg = `Замок НЕ открыт физически: ${reason}`;
+        setForceUnlockError(errMsg);
+        setForceUnlockBanner({ text: errMsg, type: 'error' });
+        showToast(errMsg, 'error');
       }
     } catch (err: any) {
-      showToast(err.message || 'Ошибка сети при экстренном открытии замка', 'error');
+      const errMsg = err?.message || 'Ошибка сети при экстренном открытии замка';
+      setForceUnlockError(errMsg);
+      setForceUnlockBanner({ text: errMsg, type: 'error' });
+      showToast(errMsg, 'error');
     } finally {
       setIsForceUnlocking(false);
     }
@@ -554,9 +574,31 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               ? 'Открыть замок для проведения урока или секции'
               : 'Принудительное открытие замка через Wi-Fi шлюз TTLock (Cloud API)'}
           </p>
+          {forceUnlockBanner && (
+            <Alert
+              role={forceUnlockBanner.type === 'success' ? 'status' : 'alert'}
+              data-testid="profile-force-unlock-banner"
+              className={
+                forceUnlockBanner.type === 'success'
+                  ? 'bg-mint-surface border-primary/25 text-brand-dark rounded-[10px]'
+                  : 'bg-destructive-soft border-destructive/25 text-destructive rounded-[10px]'
+              }
+            >
+              {forceUnlockBanner.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-primary" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-destructive" />
+              )}
+              <AlertDescription className="text-xs font-medium">{forceUnlockBanner.text}</AlertDescription>
+            </Alert>
+          )}
           <Button
             type="button"
-            onClick={() => setIsForceUnlockModalOpen(true)}
+            data-testid="profile-admin-unlock-btn"
+            onClick={() => {
+              setForceUnlockError(null);
+              setIsForceUnlockModalOpen(true);
+            }}
             className="w-full h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium gap-2 shadow-none"
           >
             <Unlock className="w-4 h-4" />
@@ -649,9 +691,14 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       {/* Dialog: Force Unlock (Admin / School) */}
       <Dialog
         open={isForceUnlockModalOpen}
-        onOpenChange={(open) => !isForceUnlocking && setIsForceUnlockModalOpen(open)}
+        onOpenChange={(open) => {
+          if (!isForceUnlocking) {
+            if (!open) setForceUnlockError(null);
+            setIsForceUnlockModalOpen(open);
+          }
+        }}
       >
-        <DialogContent className="max-w-[380px] rounded-[14px]">
+        <DialogContent data-testid="profile-force-unlock-dialog" className="max-w-[380px] rounded-[14px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <Unlock className="w-4 h-4 text-primary" />
@@ -661,21 +708,37 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               Вы собираетесь открыть замок на площадке «{targetVenue.title}».
             </DialogDescription>
           </DialogHeader>
+          {forceUnlockError && (
+            <Alert variant="destructive" data-testid="profile-force-unlock-alert" className="rounded-[10px]">
+              <AlertCircle className="w-4 h-4" />
+              <AlertDescription className="text-xs leading-relaxed break-words">
+                {forceUnlockError}
+              </AlertDescription>
+            </Alert>
+          )}
           <div className="space-y-2 py-1">
             <Label className="text-xs font-medium text-muted-foreground">
               Выберите площадку
             </Label>
             <select
+              data-testid="profile-force-unlock-select"
               value={selectedGroundId}
-              onChange={(e) => setSelectedGroundId(e.target.value)}
-              disabled={isForceUnlocking}
+              onChange={(e) => {
+                setSelectedGroundId(e.target.value);
+                setForceUnlockError(null);
+              }}
+              disabled={isForceUnlocking || venues.length === 0}
               className="w-full h-9 px-3 rounded-[10px] bg-secondary border border-border text-xs font-medium text-foreground outline-none focus:border-primary"
             >
-              {venues.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.title} ({v.sport === 'football' ? 'Футбол' : v.sport === 'basketball' ? 'Баскетбол' : v.sport})
-                </option>
-              ))}
+              {venues.length === 0 ? (
+                <option value="">Площадки не загружены</option>
+              ) : (
+                venues.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.title} ({v.sport === 'football' ? 'Футбол' : v.sport === 'basketball' ? 'Баскетбол' : v.sport})
+                  </option>
+                ))
+              )}
             </select>
           </div>
           <DialogFooter className="flex-row gap-2">
@@ -683,14 +746,18 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               type="button"
               variant="outline"
               disabled={isForceUnlocking}
-              onClick={() => setIsForceUnlockModalOpen(false)}
+              onClick={() => {
+                setForceUnlockError(null);
+                setIsForceUnlockModalOpen(false);
+              }}
               className="flex-1 h-9 rounded-[10px]"
             >
               {t.cancel}
             </Button>
             <Button
               type="button"
-              disabled={isForceUnlocking}
+              data-testid="profile-force-unlock-confirm"
+              disabled={isForceUnlocking || venues.length === 0}
               onClick={handleConfirmForceUnlock}
               className="flex-1 h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5"
             >

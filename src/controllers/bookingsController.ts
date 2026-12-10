@@ -21,6 +21,7 @@ import { calculateDistanceMeters, extractCoords } from '../utils/geoUtils';
 import { NotificationService } from '../services/notificationService';
 import { InAppNotificationService } from '../services/inAppNotificationService';
 import { TTLockService } from '../services/ttlockService';
+import { extractLockLogFields, recordLockAccessLog } from '../services/lockAccessLogService';
 import { sanitizePublicGround } from '../utils/dtoSanitizer';
 import { parsePagination } from '../utils/pagination';
 import { acquireAdvisoryLock, acquireAdvisoryLocks } from '../utils/dbLock';
@@ -880,6 +881,14 @@ export class BookingsController {
               isGatewayOnline,
               req.user?.email
             );
+            await recordLockAccessLog({
+              userId: req.user.id,
+              groundId: booking.ground_id,
+              groundName: booking.ground?.name || null,
+              ttlockLockId: targetLockId,
+              trigger: 'booking',
+              ...extractLockLogFields(unlockRes),
+            });
             if (unlockRes && unlockRes.success) {
               doorUnlocked = true;
             }
@@ -949,6 +958,14 @@ export class BookingsController {
             isGatewayOnline,
             req.user?.email
           );
+          await recordLockAccessLog({
+            userId: req.user.id,
+            groundId: booking.ground_id,
+            groundName: booking.ground?.name || null,
+            ttlockLockId: targetLockId,
+            trigger: 'booking',
+            ...extractLockLogFields(unlockRes),
+          });
           if (unlockRes && unlockRes.success) {
             doorUnlocked = true;
           }
@@ -2903,6 +2920,14 @@ export class BookingsController {
               const gateway = booking.ground.gateways?.[0];
               const isGatewayOnline = gateway ? gateway.status === 'online' : true;
               const unlockRes = await TTLockService.unlockLock(booking.ground.ttlock_lock_id, isGatewayOnline, req.user.email);
+              await recordLockAccessLog({
+                userId: req.user.id,
+                groundId: booking.ground.id,
+                groundName: booking.ground.name,
+                ttlockLockId: booking.ground.ttlock_lock_id,
+                trigger: 'qr',
+                ...extractLockLogFields(unlockRes),
+              });
               if (unlockRes && unlockRes.success) {
                 doorUnlocked = true;
               }

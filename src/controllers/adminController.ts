@@ -5,6 +5,7 @@ import { prisma } from '../config/prisma';
 import { InAppNotificationService } from '../services/inAppNotificationService';
 import { parsePagination } from '../utils/pagination';
 import { normalizeBookingDate } from '../utils/dateUtils';
+import { TTLockService, TTLockCloudUnavailableError } from '../services/ttlockService';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -77,19 +78,68 @@ export class AdminController {
   }
 
   /**
-   * Get Lock Access Audit Logs
+   * Список всех замков TTLock Cloud с информацией о привязанных площадках в БД
+   * @route GET /api/v1/admin/ttlock/locks?refresh=1
+   */
+  public static async getTTLockLocks(req: Request, res: Response) {
+    try {
+      const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const [{ locks, fromCache }, grounds] = await Promise.all([
+        TTLockService.listAllLocks({ forceRefresh }),
+        prisma.ground.findMany({
+          where: { ttlock_lock_id: { not: null } },
+          select: { id: true, name: true, ttlock_lock_id: true },
+        }),
+      ]);
+
+      const groundsByLockId = new Map<string, { id: string; name: string }[]>();
+      for (const g of grounds) {
+        const lid = g.ttlock_lock_id ? String(g.ttlock_lock_id).trim() : '';
+        if (!lid) continue;
+        const list = groundsByLockId.get(lid) || [];
+        list.push({ id: g.id, name: g.name });
+        groundsByLockId.set(lid, list);
+      }
+
+      const data = locks.map((lock) => ({
+        ...lock,
+        boundGrounds: groundsByLockId.get(lock.lockId) || [],
+      }));
+
+      return res.json({
+        success: true,
+        total: data.length,
+        fromCache,
+        data,
+      });
+    } catch (error: any) {
+      if (error instanceof TTLockCloudUnavailableError) {
+        return res.status(503).json({
+          success: false,
+          message: 'Облако TTLock временно недоступно. Попробуйте обновить список позже.',
+        });
+      }
+      return res.status(500).json({ success: false, message: error?.message || 'Ошибка загрузки замков TTLock' });
+    }
+  }
+
+  /**
+   * Get Lock Access Audit Logs (`lock_access_logs`)
+   * @route GET /api/v1/admin/lock-logs?limit=50&groundId=...
    */
   public static async getLockLogs(req: Request, res: Response) {
     try {
       const { page, limit, skip, take } = parsePagination(req.query, 50, 100);
+      const groundId = typeof req.query.groundId === 'string' ? req.query.groundId.trim() : '';
+      const where: Prisma.LockAccessLogWhereInput = groundId ? { ground_id: groundId } : {};
 
       const [total, logs] = await Promise.all([
-        prisma.lockLog.count(),
-        prisma.lockLog.findMany({
+        prisma.lockAccessLog.count({ where }),
+        prisma.lockAccessLog.findMany({
+          where,
           include: {
-            user: { select: { id: true, full_name: true, phone_number: true, iin: true } },
+            user: { select: { id: true, full_name: true, phone_number: true } },
             ground: { select: { id: true, name: true } },
-            booking: true,
           },
           orderBy: { created_at: 'desc' },
           skip,

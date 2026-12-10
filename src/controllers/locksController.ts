@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../config/prisma';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { TTLockService } from '../services/ttlockService';
+import { extractLockLogFields, recordLockAccessLog } from '../services/lockAccessLogService';
 import { getLocalNow, getLocalDateString, getLocalDayBounds, normalizeBookingDate, parseDateInLocalTime } from '../utils/dateUtils';
 import { calculateDistanceMeters, extractCoords } from '../utils/geoUtils';
 import { ENV } from '../config/env';
@@ -571,6 +572,16 @@ export class LocksController {
         req.user?.email
       );
 
+      const appAccessFields = extractLockLogFields(unlockResult);
+      await recordLockAccessLog({
+        userId: req.user.id,
+        groundId: ground!.id,
+        groundName: ground!.name,
+        ttlockLockId: ground!.ttlock_lock_id,
+        trigger: req.body?.source === 'simulator' ? 'simulator' : (isPrivileged && !booking && !activeEvent && !activeLobby ? 'admin' : 'booking'),
+        ...appAccessFields,
+      });
+
       await prisma.lockLog.create({
         data: {
           booking_id: booking?.id || null,
@@ -844,6 +855,15 @@ export class LocksController {
         const gateway = ground.gateways[0];
         const isGatewayOnline = gateway ? gateway.status === 'online' : true;
         const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline, req.user?.email);
+        const qrPrivFields = extractLockLogFields(unlockResult);
+        await recordLockAccessLog({
+          userId: req.user.id,
+          groundId: ground.id,
+          groundName: ground.name,
+          ttlockLockId: ground.ttlock_lock_id,
+          trigger: req.body?.source === 'simulator' ? 'simulator' : 'qr',
+          ...qrPrivFields,
+        });
 
         const isOnlineSuccess = unlockResult.success && unlockResult.mode === 'online_cloud';
         const fallbackReason = unlockResult.rawResponse?.reason || unlockResult.message || 'Нет связи со шлюзом/TTLock';
@@ -956,6 +976,18 @@ export class LocksController {
         const gateway = ground.gateways[0];
         const isGatewayOnline = gateway ? gateway.status === 'online' : true;
         const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline, req.user?.email);
+        const qrPlayerFields = extractLockLogFields(unlockResult);
+        const isOnlineSuccess = unlockResult.success && unlockResult.mode === 'online_cloud';
+        const fallbackReason = unlockResult.rawResponse?.reason || unlockResult.message || 'Нет связи со шлюзом/TTLock';
+
+        await recordLockAccessLog({
+          userId: currentUser.id,
+          groundId: ground.id,
+          groundName: ground.name,
+          ttlockLockId: ground.ttlock_lock_id,
+          trigger: req.body?.source === 'simulator' ? 'simulator' : 'qr',
+          ...qrPlayerFields,
+        });
 
         await prisma.lockLog.create({
           data: {
@@ -964,21 +996,27 @@ export class LocksController {
             ground_id: ground.id,
             method: 'qr_scan_authorized',
             unlock_type: unlockResult.mode,
-            success: unlockResult.success,
+            success: isOnlineSuccess,
             details: unlockResult.message,
           },
         });
 
-        // Mark booking as door opened
-        await prisma.booking.update({
-          where: { id: currentBooking.id },
-          data: { is_door_opened: true },
-        });
+        // Mark booking as door opened only when actually unlocked
+        if (isOnlineSuccess) {
+          await prisma.booking.update({
+            where: { id: currentBooking.id },
+            data: { is_door_opened: true },
+          });
+        }
 
         return res.json({
           success: unlockResult.success,
-          doorUnlocked: true,
-          message: unlockResult.message,
+          doorUnlocked: isOnlineSuccess,
+          mode: unlockResult.mode,
+          reason: isOnlineSuccess ? undefined : fallbackReason,
+          message: isOnlineSuccess
+            ? unlockResult.message
+            : `Замок на площадке "${ground.name}" НЕ открыт физически: ${fallbackReason}`,
           data: unlockResult,
         });
       }
@@ -1082,6 +1120,16 @@ export class LocksController {
       const unlockResult = await TTLockService.unlockLock(ground.ttlock_lock_id, isGatewayOnline, req.user?.email);
       const isOnlineSuccess = unlockResult.success && unlockResult.mode === 'online_cloud';
       const fallbackReason = unlockResult.rawResponse?.reason || unlockResult.message || 'Нет связи со шлюзом/TTLock';
+      const forceFields = extractLockLogFields(unlockResult);
+
+      await recordLockAccessLog({
+        userId: req.user.id,
+        groundId: ground.id,
+        groundName: ground.name,
+        ttlockLockId: ground.ttlock_lock_id,
+        trigger: req.body?.source === 'simulator' ? 'simulator' : 'admin',
+        ...forceFields,
+      });
 
       // Audit log entry
       await prisma.lockLog.create({

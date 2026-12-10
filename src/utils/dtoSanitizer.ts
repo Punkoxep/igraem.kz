@@ -14,7 +14,7 @@ export function sanitizePublicGround<T extends Record<string, any> | null | unde
 
   const sanitized: Record<string, any> = {
     ...rest,
-    has_smart_lock: Boolean(ttlock_lock_id),
+    has_smart_lock: Boolean(ttlock_lock_id && String(ttlock_lock_id).trim()),
   };
 
   if (Array.isArray(gateways)) {

@@ -2291,11 +2291,13 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       });
 
       it('G3: Автоматическое открытие TTLock при завершении брони + 5-минутный буфер на выход', async () => {
-        // Убедимся, что у testGround привязан ttlock_lock_id
-        await prisma.ground.update({
-          where: { id: testGround.id },
-          data: { ttlock_lock_id: '887766' },
-        });
+        // Убедимся, что у testGround привязан ttlock_lock_id (не перезаписывая реальный ID в БД)
+        if (!testGround.ttlock_lock_id) {
+          await prisma.ground.update({
+            where: { id: testGround.id },
+            data: { ttlock_lock_id: '887766' },
+          });
+        }
 
         const { dateStr: todayStr, timeStr: nowTimeStr } = getLocalNow();
         const [curH, curM] = nowTimeStr.split(':').map(Number);
@@ -3061,10 +3063,12 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       const fmt = (mins: number) =>
         `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 
-      await prisma.ground.update({
-        where: { id: testGround.id },
-        data: { ttlock_lock_id: '887766' },
-      });
+      if (!testGround.ttlock_lock_id) {
+        await prisma.ground.update({
+          where: { id: testGround.id },
+          data: { ttlock_lock_id: '887766' },
+        });
+      }
 
       const activeBooking = await prisma.booking.create({
         data: {
@@ -3189,10 +3193,12 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
       const tomorrowStr = tomorrow.toLocaleDateString('sv-SE', { timeZone: process.env.TZ || 'Asia/Almaty' });
 
-      await prisma.ground.update({
-        where: { id: testGround.id },
-        data: { ttlock_lock_id: '887766' },
-      });
+      if (!testGround.ttlock_lock_id) {
+        await prisma.ground.update({
+          where: { id: testGround.id },
+          data: { ttlock_lock_id: '887766' },
+        });
+      }
 
       const futureBooking = await prisma.booking.create({
         data: {

@@ -51,6 +51,7 @@ model User {
   captainTeams         Team[]             @relation("CaptainTeams")
   teamRosters          TeamRoster[]       @relation("UserTeamRosters")
   refereeMatches       TournamentMatch[]  @relation("RefereeMatches")
+  lockAccessLogs       LockAccessLog[]
 
   @@index([reset_password_token])
   @@map("users")
@@ -67,7 +68,7 @@ model Ground {
   longitude             Float      @default(72.993374)
   allowed_radius_meters Int        @default(50)
   qr_code_token         String     @unique
-  ttlock_lock_id        String
+  ttlock_lock_id        String?
   ttlock_mac_address    String?
   is_school_court       Boolean    @default(true)
   school_hours_start    String     @default("08:00")
@@ -79,6 +80,7 @@ model Ground {
   gateways   Gateway[]
   bookings   Booking[]
   lockLogs   LockLog[]
+  lockAccessLogs LockAccessLog[]
   dailyStats VenueDailyStats[]
   userBans   UserBan[]
   reviews    Review[]
@@ -187,6 +189,27 @@ model LockLog {
   @@index([ground_id, created_at])
   @@index([user_id, created_at])
   @@map("lock_logs")
+}
+
+model LockAccessLog {
+  id             String   @id @default(uuid())
+  created_at     DateTime @default(now())
+  user_id        String?
+  user           User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  ground_id      String?
+  ground         Ground?  @relation(fields: [ground_id], references: [id], onDelete: SetNull)
+  ground_name    String?
+  ttlock_lock_id String?
+  trigger        String   // "booking" | "qr" | "admin" | "simulator"
+  door_unlocked  Boolean
+  mode           String   // "cloud" | "offline_passcode" | "error"
+  errcode        Int?
+  error_message  String?
+  latency_ms     Int?
+
+  @@index([created_at])
+  @@index([ground_id, created_at])
+  @@map("lock_access_logs")
 }
 
 model GatewayStatusLog {

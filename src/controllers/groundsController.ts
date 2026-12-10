@@ -9,6 +9,7 @@ import {
 } from '../utils/dateUtils';
 import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { sanitizePublicGround } from '../utils/dtoSanitizer';
+import { TTLockService, TTLockCloudUnavailableError } from '../services/ttlockService';
 
 export class GroundsController {
   /**
@@ -507,6 +508,56 @@ export class GroundsController {
    * @param {Response} res - Express-ответ с созданной площадкой
    * @returns {Promise<Response>} JSON объект созданной площадки
    */
+  /**
+   * Нормализация и облачная валидация `ttlock_lock_id` (пустая строка -> null,
+   * непустой изменившийся ID проверяется через `/v3/lock/list` TTLock Cloud).
+   */
+  private static async validateAndNormalizeLockId(
+    rawLockId: unknown,
+    currentLockId?: string | null
+  ): Promise<{ ok: true; lockId: string | null } | { ok: false; status: number; message: string }> {
+    if (rawLockId === undefined) {
+      const existing = currentLockId && String(currentLockId).trim() ? String(currentLockId).trim() : null;
+      return { ok: true, lockId: existing };
+    }
+
+    const trimmed = rawLockId === null ? '' : String(rawLockId).trim();
+    if (!trimmed) {
+      return { ok: true, lockId: null };
+    }
+
+    const normalizedCurrent = currentLockId ? String(currentLockId).trim() : '';
+    if (normalizedCurrent && trimmed === normalizedCurrent) {
+      return { ok: true, lockId: trimmed };
+    }
+
+    try {
+      let { locks } = await TTLockService.listAllLocks({ forceRefresh: false });
+      let found = locks.some((l) => l.lockId === trimmed);
+
+      if (!found) {
+        ({ locks } = await TTLockService.listAllLocks({ forceRefresh: true }));
+        found = locks.some((l) => l.lockId === trimmed);
+      }
+
+      if (!found) {
+        return {
+          ok: false,
+          status: 400,
+          message: `Замок с ID "${trimmed}" не найден в аккаунте TTLock`,
+        };
+      }
+
+      return { ok: true, lockId: trimmed };
+    } catch (err: any) {
+      const msg =
+        err instanceof TTLockCloudUnavailableError
+          ? 'Облако TTLock временно недоступно — не удалось проверить ID замка. Повторите попытку позже.'
+          : (err?.message || 'Ошибка проверки ID замка в TTLock Cloud');
+      return { ok: false, status: 503, message: msg };
+    }
+  }
+
   public static async createGround(req: Request, res: Response) {
     try {
       const { name, type, address, operating_schedule, cost_per_hour, latitude, longitude, allowed_radius_meters, ttlock_lock_id, ttlock_mac_address, isSchoolCourt, is_school_court, schoolHoursStart, school_hours_start, schoolHoursEnd, school_hours_end, schoolDays, school_days } = req.body;
@@ -518,10 +569,17 @@ export class GroundsController {
         });
       }
 
+      const lockCheck = await GroundsController.validateAndNormalizeLockId(ttlock_lock_id, null);
+      if (!lockCheck.ok) {
+        return res.status(lockCheck.status).json({
+          success: false,
+          message: lockCheck.message,
+        });
+      }
+
       const uid = uuidv4().substring(0, 8).toUpperCase();
       const sportType = (type || 'football').toLowerCase();
       const qr_code_token = `QR_${sportType.toUpperCase()}_${uid}`;
-      const lockId = ttlock_lock_id || `LOCK_${sportType.toUpperCase()}_${uid}`;
 
       const ground = await prisma.ground.create({
         data: {
@@ -534,8 +592,8 @@ export class GroundsController {
           longitude: longitude !== undefined ? parseFloat(longitude) : 76.889709,
           allowed_radius_meters: allowed_radius_meters !== undefined ? parseInt(allowed_radius_meters) : 50,
           qr_code_token,
-          ttlock_lock_id: lockId,
-          ttlock_mac_address: ttlock_mac_address || `C4:4E:AC:${uid.substring(0, 2)}:${uid.substring(2, 4)}:${uid.substring(4, 6)}`,
+          ttlock_lock_id: lockCheck.lockId,
+          ttlock_mac_address: ttlock_mac_address ? String(ttlock_mac_address).trim() : null,
           is_school_court: isSchoolCourt !== undefined ? Boolean(isSchoolCourt) : (is_school_court !== undefined ? Boolean(is_school_court) : true),
           school_hours_start: schoolHoursStart || school_hours_start || '08:00',
           school_hours_end: schoolHoursEnd || school_hours_end || '15:00',
@@ -576,11 +634,19 @@ export class GroundsController {
   public static async updateGround(req: Request, res: Response) {
     try {
       const { id } = req.params;
-      const { name, address, type, cost_per_hour, pricePerHour, latitude, longitude, allowed_radius_meters, isSchoolCourt, is_school_court, schoolHoursStart, school_hours_start, schoolHoursEnd, school_hours_end, schoolDays, school_days } = req.body;
+      const { name, address, type, cost_per_hour, pricePerHour, latitude, longitude, allowed_radius_meters, ttlock_lock_id, isSchoolCourt, is_school_court, schoolHoursStart, school_hours_start, schoolHoursEnd, school_hours_end, schoolDays, school_days } = req.body;
 
       const ground = await prisma.ground.findUnique({ where: { id } });
       if (!ground) {
         return res.status(404).json({ success: false, message: 'Площадка не найдена' });
+      }
+
+      const lockCheck = await GroundsController.validateAndNormalizeLockId(ttlock_lock_id, ground.ttlock_lock_id);
+      if (!lockCheck.ok) {
+        return res.status(lockCheck.status).json({
+          success: false,
+          message: lockCheck.message,
+        });
       }
 
       // Handle 0 ₸ price correctly (pricePerHour or cost_per_hour)
@@ -603,6 +669,7 @@ export class GroundsController {
           latitude: latitude !== undefined && latitude !== '' ? parseFloat(latitude) : ground.latitude,
           longitude: longitude !== undefined && longitude !== '' ? parseFloat(longitude) : ground.longitude,
           allowed_radius_meters: allowed_radius_meters !== undefined && allowed_radius_meters !== '' ? parseInt(allowed_radius_meters) : ground.allowed_radius_meters,
+          ttlock_lock_id: lockCheck.lockId,
           is_school_court: schoolCourtFlag,
           school_hours_start: schoolHoursStart || school_hours_start || ground.school_hours_start,
           school_hours_end: schoolHoursEnd || school_hours_end || ground.school_hours_end,

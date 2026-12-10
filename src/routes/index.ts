@@ -189,6 +189,7 @@ router.delete('/admin/events/:id/participants/:userId', authenticateJwt, require
 // --- Admin & Gateway Health Monitoring Routes (Strict RBAC Protected) ---
 router.get('/admin/locks/status', authenticateJwt, requireAdmin, LocksController.getLockStatus as any);
 router.get('/admin/locks/:lockId/status', authenticateJwt, requireAdmin, LocksController.getLockStatus as any);
+router.get('/admin/ttlock/locks', authenticateJwt, requireAdmin, AdminController.getTTLockLocks as any);
 router.post('/admin/locks/force-unlock', authenticateJwt, requireAdmin, LocksController.forceUnlockByAdmin as any);
 router.post('/ttlock/force-unlock', authenticateJwt, requireAdmin, LocksController.forceUnlockByAdmin as any);
 router.post('/locks/force-unlock', authenticateJwt, requireAdmin, LocksController.forceUnlockByAdmin as any);

@@ -578,6 +578,9 @@ model SmartLock {
   gateway_name         String?
   is_present_in_cloud  Boolean   @default(true)
   consecutive_failures Int       @default(0)
+  wifi_online          Boolean?
+  last_online_at       DateTime?
+  last_checked_at      DateTime?
   last_synced_at       DateTime?
   last_error           String?
   created_at           DateTime  @default(now())

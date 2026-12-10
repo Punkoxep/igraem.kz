@@ -32,6 +32,8 @@ export const ENV = {
   TTLOCK_PASSWORD_MD5: passwordMd5,
   TTLOCK_API_URL: process.env.TTLOCK_API_URL || 'https://api.ttlock.com',
   TTLOCK_SYNC_INTERVAL_MIN: Math.max(1, parseInt(process.env.TTLOCK_SYNC_INTERVAL_MIN || '15', 10) || 15),
+  TTLOCK_PING_INTERVAL_MIN: Math.max(5, parseInt(process.env.TTLOCK_PING_INTERVAL_MIN || '180', 10) || 180),
+  TTLOCK_PING_QUIET_HOURS: (process.env.TTLOCK_PING_QUIET_HOURS || '00:00-07:00').trim(),
   CRON_GATEWAY_MONITOR: process.env.CRON_GATEWAY_MONITOR || '*/3 * * * *',
   VAPID_PUBLIC_KEY: process.env.VAPID_PUBLIC_KEY || '',
   VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || '',

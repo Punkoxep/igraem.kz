@@ -808,16 +808,29 @@ export class TTLockService {
     }
     try {
       if (succeeded) {
-        await prisma.smartLock.updateMany({
-          where: { ttlock_lock_id: effectiveLockId },
-          data: { consecutive_failures: 0, last_error: null },
-        });
-      } else {
+        const now = new Date();
         await prisma.smartLock.updateMany({
           where: { ttlock_lock_id: effectiveLockId },
           data: {
-            consecutive_failures: { increment: 1 },
+            wifi_online: true,
+            last_online_at: now,
+            consecutive_failures: 0,
+            last_error: null,
+          },
+        });
+      } else {
+        const existing = await prisma.smartLock.findUnique({
+          where: { ttlock_lock_id: effectiveLockId },
+          select: { consecutive_failures: true },
+        });
+        if (!existing) return;
+        const nextFailures = (existing.consecutive_failures || 0) + 1;
+        await prisma.smartLock.update({
+          where: { ttlock_lock_id: effectiveLockId },
+          data: {
+            consecutive_failures: nextFailures,
             last_error: errorReason ? String(errorReason).slice(0, 500) : 'Unlock failed',
+            ...(nextFailures >= 2 ? { wifi_online: false } : {}),
           },
         });
       }

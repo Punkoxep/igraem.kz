@@ -686,8 +686,8 @@
                   <th style="padding: 8px 6px;">Замок</th>
                   <th style="padding: 8px 6px;">Lock ID</th>
                   <th style="padding: 8px 6px;">Привязанные площадки</th>
-                  <th style="padding: 8px 6px;">Батарея</th>
-                  <th style="padding: 8px 6px;">Подключение / Шлюз</th>
+                  <th style="padding: 8px 6px;">Питание / Заряд</th>
+                  <th style="padding: 8px 6px;">Подключение / Wi-Fi</th>
                   <th style="padding: 8px 6px;">Здоровье / Алерты</th>
                   <th style="padding: 8px 6px;">Последняя ошибка</th>
                   <th style="padding: 8px 6px; text-align: right;">Проверка</th>
@@ -3040,21 +3040,33 @@
           ? lock.boundGrounds.map(g => `<div style="color:#fff;">• ${escapeHtml(g.name)}</div>`).join('')
           : '<span style="color: var(--text-muted);">Не привязан</span>';
 
-        let batHtml = '<span style="color: var(--text-muted);">—</span>';
+        let batHtml = '<span style="color: #9ca3af;">⚡ 12/24В</span>';
         if (typeof lock.battery_level === 'number') {
-          const batColor = lock.battery_level <= 20 ? '#fca5a5' : (lock.battery_level <= 35 ? '#fbbf24' : '#34d399');
-          batHtml = `<span style="color: ${batColor}; font-weight: 700;">🔋 ${escapeHtml(lock.battery_level)}%</span>`;
+          if (lock.battery_level === 100) {
+            batHtml = '<span style="color: #34d399; font-weight: 700;">⚡ 12/24В (100%)</span>';
+          } else {
+            const batColor = lock.battery_level <= 20 ? '#fca5a5' : (lock.battery_level <= 35 ? '#fbbf24' : '#34d399');
+            batHtml = `<span style="color: ${batColor}; font-weight: 700;">⚡ ${escapeHtml(lock.battery_level)}%</span>`;
+          }
         }
 
-        let gwHtml = '<span style="color: #34d399; font-weight: 600;">📶 Встроенный Wi-Fi</span>';
+        const lastOnlineHtml = lock.last_online_at
+          ? `<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">Ответ: ${escapeHtml(new Date(lock.last_online_at).toLocaleString('ru-RU'))}</div>`
+          : '';
+
+        let gwHtml = `<span style="color: var(--text-muted); font-weight: 600;">📶 Wi-Fi: не проверялся</span>${lastOnlineHtml}`;
         if (lock.has_gateway) {
           if (lock.gateway_online === true) {
-            gwHtml = `<span style="color: #34d399; font-weight: 600;">🟢 Шлюз: Онлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}`;
+            gwHtml = `<span style="color: #34d399; font-weight: 600;">🟢 Шлюз: Онлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}${lastOnlineHtml}`;
           } else if (lock.gateway_online === false) {
-            gwHtml = `<span style="color: #fca5a5; font-weight: 600;">🔴 Шлюз: Офлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}`;
+            gwHtml = `<span style="color: #fca5a5; font-weight: 600;">🔴 Шлюз: Офлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}${lastOnlineHtml}`;
           } else {
-            gwHtml = '<span style="color: #fbbf24;">⚠️ Шлюз: статус неизвестен</span>';
+            gwHtml = `<span style="color: #fbbf24;">⚠️ Шлюз: статус неизвестен</span>${lastOnlineHtml}`;
           }
+        } else if (lock.wifi_online === true) {
+          gwHtml = `<span style="color: #34d399; font-weight: 600;">🟢 Wi-Fi: Онлайн</span>${lastOnlineHtml}`;
+        } else if (lock.wifi_online === false) {
+          gwHtml = `<span style="color: #fca5a5; font-weight: 600;">🔴 Wi-Fi: Офлайн</span>${lastOnlineHtml}`;
         }
 
         let statusBadge = '<span style="color: #34d399; font-weight: 600;">✅ OK</span>';

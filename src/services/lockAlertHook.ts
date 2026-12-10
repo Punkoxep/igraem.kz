@@ -1,5 +1,6 @@
 export type LockAlertCode =
   | 'LOW_BATTERY'
+  | 'LOCK_OFFLINE'
   | 'GATEWAY_OFFLINE'
   | 'MISSING_IN_CLOUD'
   | 'CONSECUTIVE_FAILURES';

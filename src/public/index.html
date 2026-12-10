@@ -3037,7 +3037,15 @@
         const displayName = (lock.lock_alias || lock.lock_name || 'Без названия').trim();
         const subName = lock.lock_alias && lock.lock_name && lock.lock_alias !== lock.lock_name ? lock.lock_name : '';
         const groundsHtml = Array.isArray(lock.boundGrounds) && lock.boundGrounds.length > 0
-          ? lock.boundGrounds.map(g => `<div style="color:#fff;">• ${escapeHtml(g.name)}</div>`).join('')
+          ? lock.boundGrounds.map(g => {
+              const st = (g.status || 'ACTIVE').toUpperCase();
+              const badge = st === 'STAGING'
+                ? ' <span style="font-size:10px;color:#fbbf24;">(📦 STAGING)</span>'
+                : st === 'MAINTENANCE'
+                ? ' <span style="font-size:10px;color:#9ca3af;">(🛠️ Ремонт)</span>'
+                : '';
+              return `<div style="color:#fff;">• ${escapeHtml(g.name)}${badge}</div>`;
+            }).join('')
           : '<span style="color: var(--text-muted);">Не привязан</span>';
 
         let batHtml = '<span style="color: #9ca3af;">⚡ 12/24В</span>';

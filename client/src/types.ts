@@ -1,4 +1,15 @@
-export type CityName = 'Темиртау' | 'Караганды' | 'Астана' | 'Алматы';
+export type CityName = string;
+
+export interface PublicCity {
+  id: string;
+  slug: string;
+  name: string;
+  center_lat: number;
+  center_lng: number;
+  default_zoom: number;
+  timezone: string;
+  activeGroundsCount: number;
+}
 
 export type SportType = 'all' | 'football' | 'basketball' | 'volleyball' | 'hockey' | 'table_tennis' | 'tennis' | 'other';
 
@@ -13,6 +24,8 @@ export interface Venue {
   title: string;
   sport: 'football' | 'basketball';
   city: CityName;
+  cityId?: string | null;
+  status?: string;
   lat: number;
   lng: number;
   address: string;

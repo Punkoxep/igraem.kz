@@ -57,6 +57,24 @@ model User {
   @@map("users")
 }
 
+model City {
+  id           String   @id @default(uuid())
+  slug         String   @unique
+  name         String
+  center_lat   Float
+  center_lng   Float
+  default_zoom Int      @default(13)
+  timezone     String   @default("Asia/Almaty")
+  is_active    Boolean  @default(true)
+  created_at   DateTime @default(now())
+  updated_at   DateTime @updatedAt
+
+  grounds      Ground[]
+
+  @@index([is_active])
+  @@map("cities")
+}
+
 model Ground {
   id                    String     @id @default(uuid())
   name                  String
@@ -70,6 +88,10 @@ model Ground {
   qr_code_token         String     @unique
   ttlock_lock_id        String?
   ttlock_mac_address    String?
+  status                String     @default("ACTIVE") // 'STAGING' | 'ACTIVE' | 'MAINTENANCE'
+  city                  String?
+  city_id               String?
+  cityRef               City?      @relation(fields: [city_id], references: [id], onDelete: SetNull)
   is_school_court       Boolean    @default(true)
   school_hours_start    String     @default("08:00")
   school_hours_end      String     @default("15:00")
@@ -89,6 +111,8 @@ model Ground {
   pickupLobbies PickupLobby[]
   tournamentMatches TournamentMatch[] @relation("TournamentMatches")
 
+  @@index([city_id, status])
+  @@index([status])
   @@map("grounds")
 }
 

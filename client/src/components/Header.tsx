@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { ChevronDown, Check } from 'lucide-react';
-import { CityName } from '../types';
+import { CityName, PublicCity } from '../types';
 import { Language, translations } from '../i18n/translations';
 import { Logo } from './Logo';
 import { Button } from '@/components/ui/button';
@@ -19,20 +19,26 @@ import {
 
 interface HeaderProps {
   currentCity: CityName;
+  cities?: PublicCity[];
   onSelectCity: (city: CityName) => void;
   currentLang: Language;
   onOpenLobby?: (lobbyId: string) => void;
   onOpenTournaments?: () => void;
 }
 
-const CITIES: CityName[] = ['Темиртау', 'Караганды', 'Астана', 'Алматы'];
+const FALLBACK_CITY_NAMES: CityName[] = ['Темиртау'];
 
 export const Header: React.FC<HeaderProps> = ({
   currentCity,
+  cities,
   onSelectCity,
   currentLang,
 }) => {
   const t = translations[currentLang];
+  const cityItems: { key: string; name: string; slug: string }[] =
+    cities && cities.length > 0
+      ? cities.map((c) => ({ key: c.id || c.slug, name: c.name, slug: c.slug }))
+      : FALLBACK_CITY_NAMES.map((name) => ({ key: name, name, slug: name.toLowerCase() }));
 
   return (
     <header className="shrink-0 w-full max-w-full relative z-30 px-3 py-3 bg-background flex items-center justify-between gap-2 box-border overflow-visible border-b border-border">
@@ -48,6 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             variant="secondary"
             size="sm"
+            data-testid="city-selector-trigger"
             className="h-7 px-2.5 rounded-[6px] text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0 bg-secondary hover:bg-secondary/80 text-foreground border-0 shadow-none"
             title="Выбор города"
           >
@@ -66,19 +73,20 @@ export const Header: React.FC<HeaderProps> = ({
             {t.selectCity}
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
-          {CITIES.map((city) => {
-            const isSelected = currentCity === city;
+          {cityItems.map((city) => {
+            const isSelected = currentCity === city.name;
             return (
               <DropdownMenuItem
-                key={city}
-                onSelect={() => onSelectCity(city)}
+                key={city.key}
+                data-testid={`city-option-${city.slug}`}
+                onSelect={() => onSelectCity(city.name)}
                 className={`flex items-center justify-between px-2.5 py-2 text-xs font-medium rounded-lg cursor-pointer ${
                   isSelected
                     ? 'bg-mint-surface text-brand-dark font-semibold focus:bg-mint-surface focus:text-brand-dark'
                     : 'text-foreground'
                 }`}
               >
-                <span>{city}</span>
+                <span>{city.name}</span>
                 {isSelected && <Check className="w-3.5 h-3.5 text-primary" />}
               </DropdownMenuItem>
             );

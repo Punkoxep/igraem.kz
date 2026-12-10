@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { AuthController } from '../controllers/authController';
 import { GroundsController } from '../controllers/groundsController';
+import { CitiesController } from '../controllers/citiesController';
 import { BookingsController } from '../controllers/bookingsController';
 import { LocksController } from '../controllers/locksController';
 import { AdminController } from '../controllers/adminController';
@@ -56,6 +57,9 @@ router.post('/iin/validate', (req, res) => {
   const result = validateIIN(iin);
   return res.json({ success: result.isValid, data: result });
 });
+
+// --- Cities Catalog Routes ---
+router.get('/cities', CitiesController.getPublicCities as any);
 
 // --- Sports Grounds Routes ---
 router.get('/grounds/available', GroundsController.getAvailableGrounds as any);
@@ -210,10 +214,14 @@ router.get('/admin/analytics/venues/:venueId/players', authenticateJwt, requireA
 router.get('/admin/grounds/:groundId/slots/:slotTime/bookings', authenticateJwt, requireAdmin, AdminController.getSlotBookings as any);
 router.get('/admin/venues/:venueId/slots/:slotTime/bookings', authenticateJwt, requireAdmin, AdminController.getSlotBookings as any);
 router.post('/admin/bookings/:id/cancel', authenticateJwt, requireAdmin, AdminController.adminCancelBooking as any);
+router.get('/admin/cities', authenticateJwt, requireAdmin, CitiesController.getAdminCities as any);
+router.post('/admin/cities', authenticateJwt, requireAdmin, CitiesController.createAdminCity as any);
+router.put('/admin/cities/:id', authenticateJwt, requireAdmin, CitiesController.updateAdminCity as any);
 router.get('/admin/grounds', authenticateJwt, requireAdmin, GroundsController.getAdminGrounds as any);
 router.post('/admin/grounds', authenticateJwt, requireAdmin, GroundsController.createGround as any);
 router.put('/admin/grounds/:id', authenticateJwt, requireAdmin, GroundsController.updateGround as any);
 router.put('/admin/courts/:id', authenticateJwt, requireAdmin, GroundsController.updateGround as any);
+router.patch('/admin/grounds/:id/status', authenticateJwt, requireAdmin, GroundsController.updateGroundStatus as any);
 router.post('/admin/bookings/check-noshows', authenticateJwt, requireAdmin, BookingsController.checkNoShows as any);
 router.get('/admin/bans', authenticateJwt, requireAdmin, AdminController.getBansList as any);
 

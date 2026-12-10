@@ -11,6 +11,25 @@ import { AuthenticatedRequest, isAdmin } from '../middlewares/authMiddleware';
 import { sanitizePublicGround } from '../utils/dtoSanitizer';
 import { TTLockService, TTLockCloudUnavailableError } from '../services/ttlockService';
 
+const VALID_GROUND_STATUSES = new Set(['STAGING', 'ACTIVE', 'MAINTENANCE']);
+
+function buildCityFilter(cleanCityId: string, cleanCity: string) {
+  if (cleanCityId) {
+    return { city_id: cleanCityId };
+  }
+  if (!cleanCity) {
+    return {};
+  }
+  return {
+    OR: [
+      { city: { contains: cleanCity, mode: 'insensitive' as const } },
+      { address: { contains: cleanCity, mode: 'insensitive' as const } },
+      { cityRef: { name: { contains: cleanCity, mode: 'insensitive' as const } } },
+      { cityRef: { slug: { contains: cleanCity, mode: 'insensitive' as const } } },
+    ],
+  };
+}
+
 export class GroundsController {
   /**
    * Получение полного каталога спортивных площадок с агрегацией рейтинга и занятых слотов.
@@ -21,17 +40,22 @@ export class GroundsController {
    */
   public static async getAllGrounds(req: Request, res: Response) {
     try {
-      const { city, sport } = req.query as { city?: string; sport?: string };
+      const { city, cityId, sport } = req.query as { city?: string; cityId?: string; sport?: string };
       const cleanCity = typeof city === 'string' ? city.trim() : '';
+      const cleanCityId = typeof cityId === 'string' ? cityId.trim() : '';
       const cleanSport = typeof sport === 'string' ? sport.trim() : '';
       const yesterdayDateStr = getLocalDateString(new Date(Date.now() - 24 * 60 * 60 * 1000));
 
       const grounds = await prisma.ground.findMany({
         where: {
+          status: 'ACTIVE',
           ...(cleanSport && cleanSport !== 'all' ? { type: { equals: cleanSport, mode: 'insensitive' } } : {}),
-          ...(cleanCity ? { address: { contains: cleanCity, mode: 'insensitive' } } : {}),
+          ...buildCityFilter(cleanCityId, cleanCity),
         },
         include: {
+          cityRef: {
+            select: { id: true, slug: true, name: true, center_lat: true, center_lng: true, default_zoom: true, timezone: true },
+          },
           gateways: true,
           reviews: true,
           bookings: {
@@ -58,6 +82,7 @@ export class GroundsController {
 
         return sanitizePublicGround({
           ...g,
+          city: g.city || g.cityRef?.name || 'Темиртау',
           rating: avgRating,
           reviews_count: totalReviews,
           occupied_slots: g.bookings || [],
@@ -74,16 +99,29 @@ export class GroundsController {
   }
 
   /**
-   * Полный каталог площадок для административной панели (включая QR и TTLock метаданные).
-   * @route GET /api/v1/admin/grounds
+   * Полный каталог площадок для административной панели (включая все статусы STAGING/ACTIVE/MAINTENANCE, QR и TTLock метаданные).
+   * @route GET /api/v1/admin/grounds?status=...&cityId=...
    * @access Private (Admin)
    */
   public static async getAdminGrounds(req: Request, res: Response) {
     try {
       const yesterdayDateStr = getLocalDateString(new Date(Date.now() - 24 * 60 * 60 * 1000));
+      const rawStatus = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : '';
+      const rawCityId = typeof req.query.cityId === 'string' ? req.query.cityId.trim() : '';
+
+      if (rawStatus && !VALID_GROUND_STATUSES.has(rawStatus)) {
+        return res.status(400).json({ success: false, message: 'Допустимые статусы: STAGING, ACTIVE, MAINTENANCE' });
+      }
 
       const grounds = await prisma.ground.findMany({
+        where: {
+          ...(rawStatus ? { status: rawStatus } : {}),
+          ...(rawCityId ? { city_id: rawCityId } : {}),
+        },
         include: {
+          cityRef: {
+            select: { id: true, slug: true, name: true, center_lat: true, center_lng: true, default_zoom: true, timezone: true },
+          },
           gateways: true,
           reviews: true,
           bookings: {
@@ -110,6 +148,7 @@ export class GroundsController {
 
         return {
           ...g,
+          city: g.city || g.cityRef?.name || 'Темиртау',
           rating: avgRating,
           reviews_count: totalReviews,
           occupied_slots: g.bookings || [],
@@ -145,11 +184,12 @@ export class GroundsController {
    */
   public static async getAvailableGrounds(req: Request, res: Response) {
     try {
-      const { date, slots, sport, city } = req.query as {
+      const { date, slots, sport, city, cityId } = req.query as {
         date?: string;
         slots?: string | string[];
         sport?: string;
         city?: string;
+        cityId?: string;
       };
 
       // 1. Normalize Date to YYYY-MM-DD
@@ -205,14 +245,19 @@ export class GroundsController {
       });
 
       const cleanCity = typeof city === 'string' ? city.trim() : '';
+      const cleanCityId = typeof cityId === 'string' ? cityId.trim() : '';
 
-      // 3. Query grounds and bookings on selected date
+      // 3. Query ONLY ACTIVE grounds and bookings on selected date
       const grounds = await prisma.ground.findMany({
         where: {
+          status: 'ACTIVE',
           ...(sport && sport !== 'all' ? { type: { equals: sport, mode: 'insensitive' } } : {}),
-          ...(cleanCity ? { address: { contains: cleanCity, mode: 'insensitive' } } : {}),
+          ...buildCityFilter(cleanCityId, cleanCity),
         },
         include: {
+          cityRef: {
+            select: { id: true, slug: true, name: true },
+          },
           gateways: true,
           reviews: true,
           bookings: {
@@ -558,15 +603,88 @@ export class GroundsController {
     }
   }
 
+  private static async resolveCityAssignment(
+    rawCityId: unknown,
+    rawCityName: unknown
+  ): Promise<{ ok: true; cityId: string | null; cityName: string | null } | { ok: false; status: number; message: string }> {
+    const cleanId = typeof rawCityId === 'string' ? rawCityId.trim() : '';
+    const cleanName = typeof rawCityName === 'string' ? rawCityName.trim() : '';
+
+    if (cleanId) {
+      const cityRecord = await prisma.city.findUnique({ where: { id: cleanId } });
+      if (!cityRecord) {
+        return { ok: false, status: 400, message: `Город с ID "${cleanId}" не найден в справочнике` };
+      }
+      return { ok: true, cityId: cityRecord.id, cityName: cityRecord.name };
+    }
+
+    if (cleanName) {
+      const matched = await prisma.city.findFirst({
+        where: {
+          OR: [
+            { name: { equals: cleanName, mode: 'insensitive' } },
+            { slug: { equals: cleanName.toLowerCase(), mode: 'insensitive' } },
+          ],
+        },
+      });
+      if (matched) {
+        return { ok: true, cityId: matched.id, cityName: matched.name };
+      }
+      return { ok: true, cityId: null, cityName: cleanName };
+    }
+
+    return { ok: true, cityId: null, cityName: null };
+  }
+
   public static async createGround(req: Request, res: Response) {
     try {
-      const { name, type, address, operating_schedule, cost_per_hour, latitude, longitude, allowed_radius_meters, ttlock_lock_id, ttlock_mac_address, isSchoolCourt, is_school_court, schoolHoursStart, school_hours_start, schoolHoursEnd, school_hours_end, schoolDays, school_days } = req.body;
+      const {
+        name,
+        type,
+        address,
+        operating_schedule,
+        cost_per_hour,
+        latitude,
+        longitude,
+        allowed_radius_meters,
+        ttlock_lock_id,
+        ttlock_mac_address,
+        status,
+        city,
+        city_id,
+        cityId,
+        qr_code,
+        qr_code_token: bodyQrToken,
+        isSchoolCourt,
+        is_school_court,
+        schoolHoursStart,
+        school_hours_start,
+        schoolHoursEnd,
+        school_hours_end,
+        schoolDays,
+        school_days,
+      } = req.body;
 
       if (!name || !address) {
         return res.status(400).json({
           success: false,
           message: 'Заполните обязательные поля: название и адрес площадки',
         });
+      }
+
+      const targetStatus = typeof status === 'string' && status.trim()
+        ? status.trim().toUpperCase()
+        : 'ACTIVE';
+      if (!VALID_GROUND_STATUSES.has(targetStatus)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Некорректный статус площадки (допустимы: STAGING, ACTIVE, MAINTENANCE)',
+        });
+      }
+
+      const cityRes = await GroundsController.resolveCityAssignment(city_id ?? cityId, city);
+      if (!cityRes.ok) {
+        return res.status(cityRes.status).json({ success: false, message: cityRes.message });
       }
 
       const lockCheck = await GroundsController.validateAndNormalizeLockId(ttlock_lock_id, null);
@@ -579,25 +697,41 @@ export class GroundsController {
 
       const uid = uuidv4().substring(0, 8).toUpperCase();
       const sportType = (type || 'football').toLowerCase();
-      const qr_code_token = `QR_${sportType.toUpperCase()}_${uid}`;
+      const rawQr = typeof (qr_code ?? bodyQrToken) === 'string' ? String(qr_code ?? bodyQrToken).trim() : '';
+      const qr_code_token = rawQr || `QR_AUTO_${uid}`;
+
+      if (rawQr) {
+        const dupQr = await prisma.ground.findUnique({ where: { qr_code_token: rawQr }, select: { id: true } });
+        if (dupQr) {
+          return res.status(400).json({ success: false, message: `QR-код "${rawQr}" уже используется другой площадкой` });
+        }
+      }
 
       const ground = await prisma.ground.create({
         data: {
-          name,
+          name: String(name).trim(),
           type: sportType,
-          address,
+          address: String(address).trim(),
           operating_schedule: operating_schedule || '08:00 - 23:00',
-          cost_per_hour: parseFloat(cost_per_hour || 2000),
+          cost_per_hour: parseFloat(cost_per_hour ?? 2000),
           latitude: latitude !== undefined ? parseFloat(latitude) : 43.238949,
           longitude: longitude !== undefined ? parseFloat(longitude) : 76.889709,
           allowed_radius_meters: allowed_radius_meters !== undefined ? parseInt(allowed_radius_meters) : 50,
           qr_code_token,
           ttlock_lock_id: lockCheck.lockId,
           ttlock_mac_address: ttlock_mac_address ? String(ttlock_mac_address).trim() : null,
+          status: targetStatus,
+          city_id: cityRes.cityId,
+          city: cityRes.cityName,
           is_school_court: isSchoolCourt !== undefined ? Boolean(isSchoolCourt) : (is_school_court !== undefined ? Boolean(is_school_court) : true),
           school_hours_start: schoolHoursStart || school_hours_start || '08:00',
           school_hours_end: schoolHoursEnd || school_hours_end || '15:00',
           school_days: schoolDays || school_days || 'MON_FRI',
+        },
+        include: {
+          cityRef: {
+            select: { id: true, slug: true, name: true },
+          },
         },
       });
 
@@ -634,11 +768,69 @@ export class GroundsController {
   public static async updateGround(req: Request, res: Response) {
     try {
       const { id } = req.params;
-      const { name, address, type, cost_per_hour, pricePerHour, latitude, longitude, allowed_radius_meters, ttlock_lock_id, isSchoolCourt, is_school_court, schoolHoursStart, school_hours_start, schoolHoursEnd, school_hours_end, schoolDays, school_days } = req.body;
+      const {
+        name,
+        address,
+        type,
+        cost_per_hour,
+        pricePerHour,
+        latitude,
+        longitude,
+        allowed_radius_meters,
+        ttlock_lock_id,
+        status,
+        city,
+        city_id,
+        cityId,
+        qr_code,
+        qr_code_token: bodyQrToken,
+        isSchoolCourt,
+        is_school_court,
+        schoolHoursStart,
+        school_hours_start,
+        schoolHoursEnd,
+        school_hours_end,
+        schoolDays,
+        school_days,
+      } = req.body;
 
       const ground = await prisma.ground.findUnique({ where: { id } });
       if (!ground) {
         return res.status(404).json({ success: false, message: 'Площадка не найдена' });
+      }
+
+      let nextStatus = ground.status || 'ACTIVE';
+      if (status !== undefined) {
+        const normalizedStatus = String(status).trim().toUpperCase();
+        if (!VALID_GROUND_STATUSES.has(normalizedStatus)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Некорректный статус площадки (допустимы: STAGING, ACTIVE, MAINTENANCE)',
+          });
+        }
+        nextStatus = normalizedStatus;
+      }
+
+      const hasCityUpdate = city_id !== undefined || cityId !== undefined || city !== undefined;
+      let nextCityId = ground.city_id;
+      let nextCityName = ground.city;
+      if (hasCityUpdate) {
+        const cityRes = await GroundsController.resolveCityAssignment(city_id ?? cityId, city);
+        if (!cityRes.ok) {
+          return res.status(cityRes.status).json({ success: false, message: cityRes.message });
+        }
+        nextCityId = cityRes.cityId;
+        nextCityName = cityRes.cityName;
+      }
+
+      const rawQr = typeof (qr_code ?? bodyQrToken) === 'string' ? String(qr_code ?? bodyQrToken).trim() : '';
+      let nextQr = ground.qr_code_token;
+      if (rawQr && rawQr !== ground.qr_code_token) {
+        const dupQr = await prisma.ground.findUnique({ where: { qr_code_token: rawQr }, select: { id: true } });
+        if (dupQr && dupQr.id !== id) {
+          return res.status(400).json({ success: false, message: `QR-код "${rawQr}" уже используется другой площадкой` });
+        }
+        nextQr = rawQr;
       }
 
       const lockCheck = await GroundsController.validateAndNormalizeLockId(ttlock_lock_id, ground.ttlock_lock_id);
@@ -670,10 +862,19 @@ export class GroundsController {
           longitude: longitude !== undefined && longitude !== '' ? parseFloat(longitude) : ground.longitude,
           allowed_radius_meters: allowed_radius_meters !== undefined && allowed_radius_meters !== '' ? parseInt(allowed_radius_meters) : ground.allowed_radius_meters,
           ttlock_lock_id: lockCheck.lockId,
+          qr_code_token: nextQr,
+          status: nextStatus,
+          city_id: nextCityId,
+          city: nextCityName,
           is_school_court: schoolCourtFlag,
           school_hours_start: schoolHoursStart || school_hours_start || ground.school_hours_start,
           school_hours_end: schoolHoursEnd || school_hours_end || ground.school_hours_end,
           school_days: schoolDays || school_days || ground.school_days,
+        },
+        include: {
+          cityRef: {
+            select: { id: true, slug: true, name: true },
+          },
         },
       });
 
@@ -684,6 +885,63 @@ export class GroundsController {
       });
     } catch (error: any) {
       console.error('[GroundsController.updateGround]', error);
+      return res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  /**
+   * Быстрая смена жизненного цикла площадки (`STAGING` ↔ `ACTIVE` ↔ `MAINTENANCE`).
+   * При переводе в `ACTIVE` проверяет базовую готовность (название, координаты, город).
+   * @route PATCH /api/admin/grounds/:id/status
+   */
+  public static async updateGroundStatus(req: Request, res: Response) {
+    try {
+      const { id } = req.params;
+      const rawStatus = typeof req.body?.status === 'string' ? req.body.status.trim().toUpperCase() : '';
+      if (!VALID_GROUND_STATUSES.has(rawStatus)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Укажите корректный статус: STAGING, ACTIVE или MAINTENANCE',
+        });
+      }
+
+      const ground = await prisma.ground.findUnique({
+        where: { id },
+        include: { cityRef: true },
+      });
+      if (!ground) {
+        return res.status(404).json({ success: false, message: 'Площадка не найдена' });
+      }
+
+      if (rawStatus === 'ACTIVE') {
+        const hasName = Boolean(ground.name && ground.name.trim());
+        const hasCoords = Number.isFinite(ground.latitude) && Number.isFinite(ground.longitude);
+        const hasCity = Boolean(ground.city_id || (ground.city && ground.city.trim()));
+        if (!hasName || !hasCoords || !hasCity) {
+          return res.status(400).json({
+            success: false,
+            message: 'Нельзя перевести площадку в статус ACTIVE: заполните название, координаты и город',
+          });
+        }
+      }
+
+      const updated = await prisma.ground.update({
+        where: { id },
+        data: { status: rawStatus },
+        include: {
+          cityRef: {
+            select: { id: true, slug: true, name: true },
+          },
+        },
+      });
+
+      return res.json({
+        success: true,
+        message: `Статус площадки "${updated.name}" изменён на ${rawStatus}`,
+        data: updated,
+      });
+    } catch (error: any) {
+      console.error('[GroundsController.updateGroundStatus]', error);
       return res.status(500).json({ success: false, message: error.message });
     }
   }

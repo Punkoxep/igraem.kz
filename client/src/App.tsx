@@ -25,8 +25,8 @@ import { BannedUserScreen } from './components/BannedUserScreen';
 import { ResetPasswordScreen } from './components/ResetPasswordScreen';
 import { BookingBlockedModal } from './components/BookingBlockedModal';
 
-import { CityName, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, InAppNotification, Tournament } from './types';
-import { INITIAL_VENUES } from './data/venuesData';
+import { CityName, PublicCity, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, InAppNotification, Tournament } from './types';
+import { INITIAL_VENUES, CITIES_CONFIG } from './data/venuesData';
 import { Language } from './i18n/translations';
 import { api, UserProfile, SportEvent } from './services/api';
 import { isFeatureEnabled } from './config/features';
@@ -151,6 +151,18 @@ export const App: React.FC = () => {
   };
 
   const [currentCity, setCurrentCity] = useState<CityName>('Темиртау');
+  const [availableCities, setAvailableCities] = useState<PublicCity[]>([
+    {
+      id: 'fallback-temirtau',
+      slug: 'temirtau',
+      name: 'Темиртау',
+      center_lat: CITIES_CONFIG['Темиртау']?.lat ?? 50.0549,
+      center_lng: CITIES_CONFIG['Темиртау']?.lng ?? 72.9646,
+      default_zoom: 13,
+      timezone: 'Asia/Almaty',
+      activeGroundsCount: 2,
+    },
+  ]);
   const [activeTab, setActiveTab] = useState<ActiveTab>(getTabFromLocation);
 
   // Filters - All sports active by default
@@ -587,16 +599,34 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Fetch grounds from API
-  const fetchGrounds = useCallback(async () => {
+  // Fetch active public cities from API (only cities that have at least 1 ACTIVE ground)
+  const fetchCities = useCallback(async () => {
     try {
-      const res = await api.getGrounds();
-      if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+      const res = await api.getCities();
+      if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+        setAvailableCities(res.data);
+        setCurrentCity((prev) => {
+          const exists = res.data.some((c) => c.name === prev);
+          return exists ? prev : res.data[0].name;
+        });
+      }
+    } catch (err) {
+      console.warn('[App] fetchCities fallback used:', err);
+    }
+  }, []);
+
+  // Fetch grounds from API
+  const fetchGrounds = useCallback(async (cityId?: string) => {
+    try {
+      const res = await api.getGrounds(cityId ? { cityId } : undefined);
+      if (res.success && Array.isArray(res.data)) {
         const mappedVenues: Venue[] = res.data.map((g: any) => ({
           id: g.id,
           title: g.name || g.title || 'Площадка',
           sport: (g.type || g.sport_type || 'football').toLowerCase() as any,
-          city: (g.city || 'Темиртау') as CityName,
+          city: (g.city || g.cityRef?.name || 'Темиртау') as CityName,
+          cityId: g.city_id || g.cityRef?.id || null,
+          status: g.status || 'ACTIVE',
           lat: g.latitude ? Number(g.latitude) : 50.060371,
           lng: g.longitude ? Number(g.longitude) : 72.993374,
           address: g.address || '',
@@ -617,7 +647,9 @@ export const App: React.FC = () => {
           schoolHoursEnd: g.school_hours_end || '17:00',
           schoolDays: g.school_days || '5-day',
         }));
-        setVenues(mappedVenues);
+        if (mappedVenues.length > 0 || cityId) {
+          setVenues(mappedVenues);
+        }
       }
     } catch (err) {
       console.warn('[App] fetchGrounds error:', err);
@@ -779,10 +811,11 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Unconditionally fetch grounds on mount for both guests and authenticated users
+  // Unconditionally fetch public cities and grounds on mount
   useEffect(() => {
+    fetchCities();
     fetchGrounds();
-  }, [fetchGrounds]);
+  }, [fetchCities, fetchGrounds]);
 
   // When authenticated, fetch fresh data and start background polling (every 5 seconds)
   useEffect(() => {
@@ -1068,9 +1101,50 @@ export const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [exitUnlockedTimer]);
 
+  const activeCityRecord = useMemo(() => {
+    return availableCities.find((c) => c.name === currentCity) || null;
+  }, [availableCities, currentCity]);
+
+  const activeCityConfig = useMemo(() => {
+    if (activeCityRecord) {
+      return {
+        lat: activeCityRecord.center_lat,
+        lng: activeCityRecord.center_lng,
+        zoom: activeCityRecord.default_zoom || 13,
+      };
+    }
+    return CITIES_CONFIG[currentCity] || CITIES_CONFIG['Темиртау'];
+  }, [activeCityRecord, currentCity]);
+
+  const handleSelectCity = useCallback(
+    (cityName: CityName) => {
+      setCurrentCity(cityName);
+      setSelectedVenue(null);
+      const cityObj = availableCities.find((c) => c.name === cityName);
+      if (cityObj) {
+        const realCityId = cityObj.id.startsWith('fallback-') ? undefined : cityObj.id;
+        fetchGrounds(realCityId);
+        setMapTargetCenter({
+          lat: cityObj.center_lat,
+          lng: cityObj.center_lng,
+          zoom: cityObj.default_zoom || 13,
+          ts: Date.now(),
+        });
+      } else {
+        fetchGrounds();
+      }
+    },
+    [availableCities, fetchGrounds]
+  );
+
   const cityVenues = useMemo(() => {
-    return venues.filter((venue) => venue.city === currentCity);
-  }, [venues, currentCity]);
+    return venues.filter((venue) => {
+      if (activeCityRecord && !activeCityRecord.id.startsWith('fallback-') && venue.cityId) {
+        return venue.cityId === activeCityRecord.id;
+      }
+      return venue.city === currentCity;
+    });
+  }, [venues, currentCity, activeCityRecord]);
 
   const applyGroundsFilter = useCallback(
     (list: Venue[], sport: SportType, query: string, dateStr: string, slots: string[]): Venue[] => {
@@ -1613,7 +1687,8 @@ export const App: React.FC = () => {
       {!(isPickingMapPoint && pickingTarget === 'LOBBY') && (
         <Header
           currentCity={currentCity}
-          onSelectCity={setCurrentCity}
+          cities={availableCities}
+          onSelectCity={handleSelectCity}
           currentLang={currentLang}
           onOpenLobby={(id) => {
             setSelectedLobbyId(id);
@@ -1652,6 +1727,7 @@ export const App: React.FC = () => {
               <>
                 <MapView
                   currentCity={currentCity}
+                  activeCityConfig={activeCityConfig}
                   venues={filteredVenues}
                   selectedVenue={selectedVenue}
                   onSelectVenue={setSelectedVenue}

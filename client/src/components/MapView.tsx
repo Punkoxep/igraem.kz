@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 
 interface MapViewProps {
   currentCity: CityName;
+  activeCityConfig?: { lat: number; lng: number; zoom: number };
   venues: Venue[];
   selectedVenue: Venue | null;
   onSelectVenue: (venue: Venue) => void;
@@ -35,6 +36,7 @@ interface MapViewProps {
 
 export const MapView: React.FC<MapViewProps> = ({
   currentCity,
+  activeCityConfig,
   venues,
   selectedVenue,
   onSelectVenue,
@@ -103,7 +105,7 @@ export const MapView: React.FC<MapViewProps> = ({
   // Map Initialization & City Switch Handler (Strictly only re-centers on real city change or 1st load)
   useEffect(() => {
     if (!containerRef.current) return;
-    const cityConfig = CITIES_CONFIG[currentCity] || CITIES_CONFIG['Темиртау'];
+    const cityConfig = activeCityConfig || CITIES_CONFIG[currentCity] || CITIES_CONFIG['Темиртау'];
 
     if (!mapRef.current) {
       const map = L.map(containerRef.current, {
@@ -160,11 +162,15 @@ export const MapView: React.FC<MapViewProps> = ({
     } else {
       // ONLY change center if user selected a DIFFERENT city from the dropdown
       if (lastCityRef.current !== currentCity && !isUserDraggingRef.current) {
-        mapRef.current.setView([cityConfig.lat, cityConfig.lng], cityConfig.zoom, { animate: true });
+        if (typeof mapRef.current.flyTo === 'function') {
+          mapRef.current.flyTo([cityConfig.lat, cityConfig.lng], cityConfig.zoom, { animate: true, duration: 0.7 });
+        } else {
+          mapRef.current.setView([cityConfig.lat, cityConfig.lng], cityConfig.zoom, { animate: true });
+        }
         lastCityRef.current = currentCity;
       }
     }
-  }, [currentCity, triggerInvalidateSize]);
+  }, [currentCity, activeCityConfig, triggerInvalidateSize]);
 
   // Programmatic map re-centering (e.g. search selection or creating a custom lobby)
   useEffect(() => {

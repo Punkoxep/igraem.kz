@@ -2,6 +2,7 @@ import app from './app';
 import { ENV } from './config/env';
 import { CronService } from './services/cronService';
 import { TTLockSyncService } from './services/ttlockSyncService';
+import { ensureDefaultCitiesAndGroundLinks } from './services/citySeedService';
 
 const PORT = ENV.PORT || 3000;
 
@@ -21,4 +22,7 @@ app.listen(PORT, () => {
   CronService.initExpiredTournamentsCron();
   CronService.initPassageModeCron();
   TTLockSyncService.startBackgroundSyncScheduler();
+  ensureDefaultCitiesAndGroundLinks().catch((err) => {
+    console.warn('[CitySeedService] Ошибка инициализации городов при старте:', err?.message || err);
+  });
 });

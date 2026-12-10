@@ -6,6 +6,7 @@ import {
   Tournament,
   TournamentMatch,
   TournamentApplication,
+  PublicCity,
 } from '../types';
 
 const API_BASE_URL = '/api/v1';
@@ -285,9 +286,17 @@ class ApiService {
     return this.request<{ success: boolean; data: UserProfile }>('/auth/me');
   }
 
-  // --- Grounds APIs ---
-  public async getGrounds(): Promise<{ success: boolean; data: any[] }> {
-    return this.request('/grounds');
+  // --- Cities & Grounds APIs ---
+  public async getCities(): Promise<{ success: boolean; data: PublicCity[] }> {
+    return this.request('/cities');
+  }
+
+  public async getGrounds(params?: { cityId?: string; city?: string }): Promise<{ success: boolean; data: any[] }> {
+    const query = new URLSearchParams();
+    if (params?.cityId) query.set('cityId', params.cityId);
+    if (params?.city) query.set('city', params.city);
+    const qs = query.toString();
+    return this.request(qs ? `/grounds?${qs}` : '/grounds');
   }
 
   public async getAvailableGrounds(params?: {

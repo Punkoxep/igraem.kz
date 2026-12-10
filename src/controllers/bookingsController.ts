@@ -128,15 +128,21 @@ export class BookingsController {
       let ground = await prisma.ground.findUnique({ where: { id: ground_id } });
       if (!ground) {
         if (ground_id === 'school-11-football' || ground_id.includes('football')) {
-          ground = await prisma.ground.findFirst({ where: { type: 'football' } });
+          ground = await prisma.ground.findFirst({ where: { type: 'football', status: 'ACTIVE' } });
         } else if (ground_id === 'school-11-basketball' || ground_id.includes('basketball')) {
-          ground = await prisma.ground.findFirst({ where: { type: 'basketball' } });
+          ground = await prisma.ground.findFirst({ where: { type: 'basketball', status: 'ACTIVE' } });
         } else {
-          ground = await prisma.ground.findFirst();
+          ground = await prisma.ground.findFirst({ where: { status: 'ACTIVE' } });
         }
       }
       if (!ground) {
         return res.status(404).json({ success: false, message: 'Площадка не найдена' });
+      }
+      if (ground.status && ground.status !== 'ACTIVE') {
+        return res.status(400).json({
+          success: false,
+          message: 'Площадка временно недоступна для бронирования (находится в сборке или на ремонте)',
+        });
       }
       const actualGroundId = ground.id;
 

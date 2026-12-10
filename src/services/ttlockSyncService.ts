@@ -22,7 +22,7 @@ export interface FleetLockView {
   last_checked_at: string | null;
   last_synced_at: string | null;
   last_error: string | null;
-  boundGrounds: { id: string; name: string }[];
+  boundGrounds: { id: string; name: string; status: string }[];
   status: FleetHealthStatus;
   alerts: LockAlert[];
 }
@@ -70,11 +70,13 @@ function computeLockHealth(
     consecutive_failures: number;
     last_error: string | null;
   },
-  boundGrounds: { id: string; name: string }[]
+  boundGrounds: { id: string; name: string; status: string }[]
 ): { status: FleetHealthStatus; alerts: LockAlert[] } {
   const alerts: LockAlert[] = [];
   const lockLabel = (lock.lock_alias || lock.lock_name || `Lock ${lock.ttlock_lock_id}`).trim();
-  const groundNames = boundGrounds.map((g) => g.name);
+  const activeBoundGrounds = boundGrounds.filter((g) => g.status === 'ACTIVE');
+  const isStagingOrMaintenanceOnly = boundGrounds.length > 0 && activeBoundGrounds.length === 0;
+  const groundNames = (activeBoundGrounds.length > 0 ? activeBoundGrounds : boundGrounds).map((g) => g.name);
 
   // Сетевое питание 12/24 В даёт 100% или null — не поднимаем LOW_BATTERY при null или 100
   if (lock.battery_level !== null && lock.battery_level !== 100 && lock.battery_level <= 20) {
@@ -88,7 +90,8 @@ function computeLockHealth(
     });
   }
 
-  if (boundGrounds.length > 0 && (lock.wifi_online === false || lock.consecutive_failures >= 2)) {
+  // Не поднимаем LOCK_OFFLINE для замков, привязанных только к STAGING / MAINTENANCE (ящик в пути/сборке)
+  if (activeBoundGrounds.length > 0 && (lock.wifi_online === false || lock.consecutive_failures >= 2)) {
     alerts.push({
       code: 'LOCK_OFFLINE',
       severity: 'critical',
@@ -99,8 +102,8 @@ function computeLockHealth(
     });
   }
 
-  // Алерт GATEWAY_OFFLINE выставляем ТОЛЬКО для замков со внешним шлюзом (has_gateway === true)
-  if (boundGrounds.length > 0 && lock.has_gateway === true && lock.gateway_online === false) {
+  // Алерт GATEWAY_OFFLINE выставляем ТОЛЬКО для замков со внешним шлюзом (has_gateway === true) на ACTIVE-площадках
+  if (activeBoundGrounds.length > 0 && lock.has_gateway === true && lock.gateway_online === false) {
     alerts.push({
       code: 'GATEWAY_OFFLINE',
       severity: 'critical',
@@ -122,7 +125,7 @@ function computeLockHealth(
     });
   }
 
-  if (lock.consecutive_failures >= 3) {
+  if (!isStagingOrMaintenanceOnly && lock.consecutive_failures >= 3) {
     alerts.push({
       code: 'CONSECUTIVE_FAILURES',
       severity: 'critical',
@@ -139,7 +142,7 @@ function computeLockHealth(
   } else if (
     alerts.length > 0 ||
     (lock.battery_level !== null && lock.battery_level !== 100 && lock.battery_level <= 35) ||
-    Boolean(lock.last_error)
+    (!isStagingOrMaintenanceOnly && Boolean(lock.last_error))
   ) {
     status = 'warning';
   }
@@ -264,17 +267,17 @@ export class TTLockSyncService {
       }),
       prisma.ground.findMany({
         where: { ttlock_lock_id: { not: null } },
-        select: { id: true, name: true, ttlock_lock_id: true },
+        select: { id: true, name: true, status: true, ttlock_lock_id: true },
       }),
       TTLockService.getTokenMetadata(),
     ]);
 
-    const groundsByLockId = new Map<string, { id: string; name: string }[]>();
+    const groundsByLockId = new Map<string, { id: string; name: string; status: string }[]>();
     for (const g of grounds) {
       const lid = g.ttlock_lock_id ? String(g.ttlock_lock_id).trim() : '';
       if (!lid) continue;
       const list = groundsByLockId.get(lid) || [];
-      list.push({ id: g.id, name: g.name });
+      list.push({ id: g.id, name: g.name, status: g.status || 'ACTIVE' });
       groundsByLockId.set(lid, list);
     }
 
@@ -422,8 +425,13 @@ export class TTLockSyncService {
         return { checked: 0, skippedFresh: 0, quietHours: true };
       }
 
+      // Пингуем ТОЛЬКО замки, привязанные хотя бы к одной площадке в статусе ACTIVE
+      // (коробки в STAGING/MAINTENANCE в дороге или на стенде не опрашиваются)
       const boundGrounds = await prisma.ground.findMany({
-        where: { ttlock_lock_id: { not: null } },
+        where: {
+          ttlock_lock_id: { not: null },
+          status: 'ACTIVE',
+        },
         select: { ttlock_lock_id: true },
       });
       const boundIds = Array.from(

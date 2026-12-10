@@ -26,6 +26,8 @@ export interface FleetLockView {
 export interface FleetSnapshot {
   totalLocks: number;
   boundLocks: number;
+  healthyLocks: number;
+  builtInWifiLocks: number;
   gatewaysOnline: number;
   lowBatteryCount: number;
   alertsCount: number;
@@ -47,6 +49,7 @@ function computeLockHealth(
     gateway_online: boolean | null;
     is_present_in_cloud: boolean;
     consecutive_failures: number;
+    last_error: string | null;
   },
   boundGrounds: { id: string; name: string }[]
 ): { status: FleetHealthStatus; alerts: LockAlert[] } {
@@ -65,16 +68,15 @@ function computeLockHealth(
     });
   }
 
-  if (boundGrounds.length > 0 && (!lock.has_gateway || lock.gateway_online === false)) {
+  // Алерт GATEWAY_OFFLINE выставляем ТОЛЬКО для замков со внешним шлюзом (has_gateway === true)
+  if (boundGrounds.length > 0 && lock.has_gateway === true && lock.gateway_online === false) {
     alerts.push({
       code: 'GATEWAY_OFFLINE',
       severity: 'critical',
       lockId: lock.ttlock_lock_id,
       lockLabel,
       boundGrounds: groundNames,
-      message: !lock.has_gateway
-        ? 'Нет привязанного Wi-Fi шлюза для активной площадки'
-        : 'Привязанный Wi-Fi шлюз офлайн',
+      message: 'Привязанный Wi-Fi шлюз офлайн',
     });
   }
 
@@ -103,7 +105,11 @@ function computeLockHealth(
   let status: FleetHealthStatus = 'ok';
   if (alerts.some((a) => a.severity === 'critical')) {
     status = 'critical';
-  } else if (alerts.length > 0 || (lock.battery_level !== null && lock.battery_level <= 35)) {
+  } else if (
+    alerts.length > 0 ||
+    (lock.battery_level !== null && lock.battery_level <= 35) ||
+    Boolean(lock.last_error)
+  ) {
     status = 'warning';
   }
 
@@ -161,7 +167,7 @@ export class TTLockSyncService {
         cloudLockIds.add(lock.lockId);
         const gwInfo = gatewayByLockId.get(lock.lockId) || null;
         const hasGateway = Boolean(lock.hasGateway) || Boolean(gwInfo);
-        const gatewayOnline = hasGateway ? (gwInfo ? gwInfo.gatewayOnline : null) : false;
+        const gatewayOnline = hasGateway ? (gwInfo ? gwInfo.gatewayOnline : null) : null;
         const gatewayName = gwInfo ? gwInfo.gatewayName : null;
 
         await prisma.smartLock.upsert({
@@ -241,6 +247,8 @@ export class TTLockSyncService {
     }
 
     let boundLocks = 0;
+    let healthyLocks = 0;
+    let builtInWifiLocks = 0;
     let lowBatteryCount = 0;
     let alertsCount = 0;
     let maxSyncedMs = 0;
@@ -249,6 +257,7 @@ export class TTLockSyncService {
     const locks: FleetLockView[] = smartLocks.map((lock) => {
       const boundGrounds = groundsByLockId.get(lock.ttlock_lock_id) || [];
       if (boundGrounds.length > 0) boundLocks++;
+      if (!lock.has_gateway) builtInWifiLocks++;
       if (lock.battery_level !== null && lock.battery_level <= 20) lowBatteryCount++;
       if (lock.has_gateway && lock.gateway_online === true) {
         uniqueOnlineGateways.add(lock.gateway_name || lock.ttlock_lock_id);
@@ -259,6 +268,7 @@ export class TTLockSyncService {
       }
 
       const { status, alerts } = computeLockHealth(lock, boundGrounds);
+      if (status === 'ok') healthyLocks++;
       alertsCount += alerts.length;
 
       return {
@@ -286,6 +296,8 @@ export class TTLockSyncService {
     return {
       totalLocks: locks.length,
       boundLocks,
+      healthyLocks,
+      builtInWifiLocks,
       gatewaysOnline,
       lowBatteryCount,
       alertsCount,
@@ -308,7 +320,7 @@ export class TTLockSyncService {
 
     const updateData: Record<string, any> = {
       has_gateway: check.hasGateway,
-      gateway_online: check.hasGateway ? check.gatewayOnline : false,
+      gateway_online: check.hasGateway ? check.gatewayOnline : null,
       gateway_name: check.gatewayName,
       last_synced_at: now,
     };
@@ -317,8 +329,11 @@ export class TTLockSyncService {
     }
     if (check.errcode !== null && check.errcode !== 0) {
       updateData.last_error = `API Error ${check.errcode}: ${check.errorMessage || 'Check failed'}`.slice(0, 500);
-    } else if (check.reachable) {
+    } else if (!check.reachable) {
+      updateData.last_error = check.errorMessage ? String(check.errorMessage).slice(0, 500) : 'Нет связи с замком';
+    } else {
       updateData.last_error = null;
+      updateData.consecutive_failures = 0;
     }
 
     await prisma.smartLock

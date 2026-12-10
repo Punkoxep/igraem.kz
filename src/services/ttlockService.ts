@@ -778,20 +778,22 @@ export class TTLockService {
     const electricQuantity =
       typeof openStateRes?.electricQuantity === 'number' ? openStateRes.electricQuantity : null;
 
+    const reachable = hasGateway ? gatewayOnline !== false : true;
+    const errorMessage =
+      hasGateway && gatewayOnline === false
+        ? 'Привязанный Wi-Fi шлюз сейчас офлайн'
+        : null;
+
     return {
       lockId: cleanLockId,
-      reachable: hasGateway && gatewayOnline !== false,
+      reachable,
       lockState,
       electricQuantity,
       hasGateway,
       gatewayOnline,
       gatewayName,
       errcode: 0,
-      errorMessage: !hasGateway
-        ? 'К замку не привязан Wi-Fi шлюз в TTLock Cloud (удалённое открытие недоступно)'
-        : gatewayOnline === false
-        ? 'Привязанный Wi-Fi шлюз сейчас офлайн'
-        : null,
+      errorMessage,
       latencyMs: Date.now() - startedAt,
     };
   }

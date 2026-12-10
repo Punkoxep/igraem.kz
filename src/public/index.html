@@ -658,8 +658,9 @@
               <div id="fleetTotalLocks" style="font-size: 20px; font-weight: 700; color: #fff; margin-top: 4px;">—</div>
             </div>
             <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--card-border); border-radius: 10px; padding: 10px 12px;">
-              <div style="font-size: 11px; color: var(--text-muted);">Шлюзы онлайн</div>
-              <div id="fleetGatewaysOnline" style="font-size: 20px; font-weight: 700; color: #34d399; margin-top: 4px;">—</div>
+              <div style="font-size: 11px; color: var(--text-muted);">Активных без ошибок</div>
+              <div id="fleetHealthyLocks" style="font-size: 20px; font-weight: 700; color: #34d399; margin-top: 4px;">—</div>
+              <div id="fleetConnSummary" style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Wi-Fi: — • Шлюзы: —</div>
             </div>
             <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--card-border); border-radius: 10px; padding: 10px 12px;">
               <div style="font-size: 11px; color: var(--text-muted);">Низкий заряд ≤20%</div>
@@ -686,7 +687,7 @@
                   <th style="padding: 8px 6px;">Lock ID</th>
                   <th style="padding: 8px 6px;">Привязанные площадки</th>
                   <th style="padding: 8px 6px;">Батарея</th>
-                  <th style="padding: 8px 6px;">Шлюз</th>
+                  <th style="padding: 8px 6px;">Подключение / Шлюз</th>
                   <th style="padding: 8px 6px;">Здоровье / Алерты</th>
                   <th style="padding: 8px 6px;">Последняя ошибка</th>
                   <th style="padding: 8px 6px; text-align: right;">Проверка</th>
@@ -2904,12 +2905,12 @@
 
       for (const l of locks) {
         const displayName = (l.lockAlias || l.lockName || `Замок ${l.lockId}`).trim();
-        const gwText = l.hasGateway ? 'есть' : 'нет';
+        const connText = l.hasGateway ? 'Шлюз: есть' : 'Встроенный Wi-Fi';
         const otherGrounds = Array.isArray(l.boundGrounds)
           ? l.boundGrounds.filter(bg => !currentGroundId || bg.id !== currentGroundId).map(bg => bg.name)
           : [];
         const boundText = otherGrounds.length > 0 ? ` • привязан к: ${otherGrounds.join(', ')}` : '';
-        const label = `${displayName} (ID: ${l.lockId} • 🔋 ${l.electricQuantity}% • Шлюз: ${gwText}${boundText})`;
+        const label = `${displayName} (ID: ${l.lockId} • 🔋 ${l.electricQuantity}% • ${connText}${boundText})`;
         optionsHtml += `<option value="${escapeHtml(l.lockId)}">${escapeHtml(label)}</option>`;
       }
 
@@ -3011,7 +3012,10 @@
       if (!fleet) return;
       const setEl = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = val; };
       setEl('fleetTotalLocks', String(fleet.totalLocks ?? 0));
-      setEl('fleetGatewaysOnline', String(fleet.gatewaysOnline ?? 0));
+      const totalLocksCount = fleet.totalLocks ?? 0;
+      const healthyCount = fleet.healthyLocks ?? 0;
+      setEl('fleetHealthyLocks', `${healthyCount} / ${totalLocksCount}`);
+      setEl('fleetConnSummary', `Wi-Fi: ${fleet.builtInWifiLocks ?? 0} • Шлюзов онлайн: ${fleet.gatewaysOnline ?? 0}`);
       setEl('fleetLowBattery', String(fleet.lowBatteryCount ?? 0));
       setEl('fleetAlertsCount', String(fleet.alertsCount ?? 0));
       setEl('fleetLastSyncedAt', fleet.lastSyncedAt ? new Date(fleet.lastSyncedAt).toLocaleString('ru-RU') : 'Не выполнялась');
@@ -3042,14 +3046,14 @@
           batHtml = `<span style="color: ${batColor}; font-weight: 700;">🔋 ${escapeHtml(lock.battery_level)}%</span>`;
         }
 
-        let gwHtml = '<span style="color: #fbbf24;">Нет шлюза</span>';
+        let gwHtml = '<span style="color: #34d399; font-weight: 600;">📶 Встроенный Wi-Fi</span>';
         if (lock.has_gateway) {
           if (lock.gateway_online === true) {
-            gwHtml = `<span style="color: #34d399; font-weight: 600;">🟢 Онлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}`;
+            gwHtml = `<span style="color: #34d399; font-weight: 600;">🟢 Шлюз: Онлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}`;
           } else if (lock.gateway_online === false) {
-            gwHtml = `<span style="color: #fca5a5; font-weight: 600;">🔴 Офлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}`;
+            gwHtml = `<span style="color: #fca5a5; font-weight: 600;">🔴 Шлюз: Офлайн</span>${lock.gateway_name ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(lock.gateway_name)}</div>` : ''}`;
           } else {
-            gwHtml = '<span style="color: #fbbf24;">⚠️ Статус неизвестен</span>';
+            gwHtml = '<span style="color: #fbbf24;">⚠️ Шлюз: статус неизвестен</span>';
           }
         }
 
@@ -3148,7 +3152,7 @@
           `Замок ${c.lockId || lockId}`,
           `состояние: ${c.lockState || 'UNKNOWN'}`,
           `батарея: ${typeof c.electricQuantity === 'number' ? c.electricQuantity + '%' : '—'}`,
-          `шлюз: ${c.hasGateway ? (c.gatewayOnline ? 'Онлайн' : 'Офлайн') : 'нет шлюза'}`,
+          `подключение: ${c.hasGateway ? (c.gatewayOnline ? 'Шлюз: Онлайн' : 'Шлюз: Офлайн') : 'Встроенный Wi-Fi'}`,
           `задержка: ${typeof c.latencyMs === 'number' ? c.latencyMs + ' ms' : '—'}`,
           c.errorMessage ? `примечание: ${c.errorMessage}` : null
         ].filter(Boolean).join(' • ');

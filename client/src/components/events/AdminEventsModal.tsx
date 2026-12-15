@@ -12,7 +12,9 @@ import {
 import { Venue } from '../../types';
 import { api, SportEvent } from '../../services/api';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { getIntlLocale, formatTemplate, localizeSportName, localizeApiError } from '../../i18n/helpers';
+import { formatTemplate, localizeSportName, localizeApiError } from '../../i18n/helpers';
+import { formatShortDate } from '../../i18n/dateFormat';
+import { LocalizedDateInput } from '../LocalizedDateInput';
 
 /**
  * Пропсы модального окна администрирования мероприятий.
@@ -448,7 +450,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                     <div className="flex flex-wrap items-center gap-y-1 gap-x-4 text-xs text-zinc-400">
                       <div className="flex items-center gap-1 text-zinc-300">
                         <Calendar size={14} className="text-emerald-400" />
-                        <span>{ev.date ? new Date(ev.date).toLocaleDateString(getIntlLocale(lang)) : ''}</span>
+                        <span>{ev.date ? formatShortDate(ev.date, lang) : ''}</span>
                       </div>
                       <div className="flex items-center gap-1 text-zinc-300">
                         <Clock size={14} className="text-emerald-400" />
@@ -599,12 +601,14 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                 {/* Date */}
                 <div className="min-w-0">
                   <label className="text-xs text-zinc-400 block mb-1">{t.eventsMod.eventDateLabel}</label>
-                  <input
-                    type="date"
+                  <LocalizedDateInput
                     value={editDate}
                     onChange={(e) => setEditDate(e.target.value)}
-                    className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-base md:text-xs text-white text-left focus:outline-none focus:border-emerald-500"
+                    currentLang={lang}
                     required
+                    className="min-h-[44px] h-auto md:h-auto md:min-h-0 bg-zinc-950 border-zinc-800 rounded-xl p-2.5 text-base md:text-xs text-white shadow-none focus-within:border-emerald-500 focus-within:ring-0"
+                    displayClassName="text-white"
+                    iconClassName="text-zinc-400"
                   />
                 </div>
 
@@ -829,7 +833,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                         </div>
                         <div className="text-[10px] text-zinc-500">
                           {formatTemplate(t.eventsMod.joinedAtDate, {
-                            date: new Date(p.joined_at).toLocaleDateString(getIntlLocale(lang)),
+                            date: formatShortDate(p.joined_at, lang),
                           })}
                         </div>
                       </div>

@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { CheckCircle2, MessageSquare, Check } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
-import { formatTemplate, getIntlLocale } from '../i18n/helpers';
+import { formatTemplate } from '../i18n/helpers';
+import { formatShortDate, formatTimeHHMM } from '../i18n/dateFormat';
 
 export interface UnreadReply {
   id: string;
@@ -40,19 +41,14 @@ export const IssueReplyModal: React.FC<IssueReplyModalProps> = ({
   const currentReply = replies[currentIndex] || replies[0];
   if (!currentReply) return null;
 
-  const locale = getIntlLocale(lang);
   const groundName = currentReply.ground?.name || t.bookingMod.defaultGroundGenitive;
   const rawDate = currentReply.created_at || currentReply.createdAt;
-  const d = rawDate ? new Date(rawDate) : null;
-  const dateStr = d && !isNaN(d.getTime())
-    ? d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
-    : '';
+  const dateStr = rawDate ? formatShortDate(rawDate, lang) : '';
 
-  const repD = currentReply.repliedAt ? new Date(currentReply.repliedAt) : null;
-  const repDateStr = repD && !isNaN(repD.getTime())
+  const repDateStr = currentReply.repliedAt
     ? formatTemplate(t.bookingMod.dateAtTime, {
-        date: repD.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' }),
-        time: repD.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }),
+        date: formatShortDate(currentReply.repliedAt, lang),
+        time: formatTimeHHMM(currentReply.repliedAt),
       })
     : '';
 

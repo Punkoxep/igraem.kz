@@ -207,11 +207,23 @@ async function main() {
       if (/'ru-RU'|"ru-RU"/.test(line)) {
         localeViolations.push(`${locKey} (hardcoded ru-RU) -> ${line.trim()}`);
       }
-      const bareLocaleCall = line.match(/\.toLocale(Date|Time)?String\(\s*(?:\)|\s*\[\])/);
+      if (/\.toLocale(Date|Time)String\s*\(|Intl\.DateTimeFormat/.test(line)) {
+        localeViolations.push(`${locKey} (OS-dependent Date/Time formatter; use i18n/dateFormat) -> ${line.trim()}`);
+      }
+      const bareLocaleCall = line.match(/\.toLocaleString\(\s*(?:\)|\s*\[\])/);
       if (bareLocaleCall) {
-        localeViolations.push(`${locKey} (bare toLocale* call) -> ${line.trim()}`);
+        localeViolations.push(`${locKey} (bare toLocaleString call) -> ${line.trim()}`);
       }
     });
+  }
+
+  // Check KK dictionary for accidental Russian month/weekday/unit abbreviations
+  const kkRussianAbbrevRe = /(?:^|[\s(\/.,-])(янв\.?|фев\.?|мар\.?|апр\.?|май|июн\.?|июл\.?|авг\.?|сен\.?|окт\.?|ноя\.?|дек\.?|Пн|Вт|Чт|Пт|Вс|чел\.?|г\.|ч\.|дн\.?|шт\.?|игр\.?|тг\.?)(?=$|[\s)\/.,!?:-])/;
+  const kkAbbrevViolations = [];
+  for (const [k, v] of kkMap.entries()) {
+    if (typeof v === 'string' && kkRussianAbbrevRe.test(v)) {
+      kkAbbrevViolations.push(`${k}: "${v}"`);
+    }
   }
 
   console.log('=== IGRAEM.KZ i18n AUDIT ===');
@@ -228,7 +240,9 @@ async function main() {
   sourceCyrillicAllowed.forEach((item) => console.log(`  - ${item}`));
   console.log(`Source Cyrillic violations outside i18n/: ${sourceCyrillicViolations.length}`);
   sourceCyrillicViolations.forEach((item) => console.log(`  ! ${item}`));
-  console.log(`Hardcoded/bare locale formatting violations: ${localeViolations.length}`);
+  console.log(`KK Russian date/unit abbreviation leaks: ${kkAbbrevViolations.length}`);
+  kkAbbrevViolations.forEach((item) => console.log(`  ! ${item}`));
+  console.log(`OS-dependent / hardcoded locale formatting violations: ${localeViolations.length}`);
   localeViolations.forEach((item) => console.log(`  ! ${item}`));
 
   const failed =
@@ -239,6 +253,7 @@ async function main() {
     emptyKeys.length > 0 ||
     enCyrillic.length > 0 ||
     sourceCyrillicViolations.length > 0 ||
+    kkAbbrevViolations.length > 0 ||
     localeViolations.length > 0;
 
   if (failed) {

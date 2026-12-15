@@ -24,7 +24,8 @@ import {
 import { PickupLobby, LobbyParticipant, LobbyMessage } from '../../types';
 import { Language } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { formatTemplate, getIntlLocale, localizeApiError } from '../../i18n/helpers';
+import { formatTemplate, localizeApiError } from '../../i18n/helpers';
+import { formatFullDate, formatTimeHHMM } from '../../i18n/dateFormat';
 import { api, UserProfile } from '../../services/api';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
 import { resolveFullLocationAddress, isGenericAddress } from '../../utils/geo';
@@ -407,17 +408,8 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
   if (!lobby) return null;
 
   const startDate = new Date(lobby.startTime);
-  const endDate = new Date(lobby.endTime);
-  const locale = getIntlLocale(lang);
-  const formattedDate = startDate.toLocaleDateString(locale, {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
-  const formattedTime = `${startDate.toLocaleTimeString(locale, {
-    hour: '2-digit',
-    minute: '2-digit',
-  })} – ${endDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}`;
+  const formattedDate = formatFullDate(lobby.startTime, lang);
+  const formattedTime = `${formatTimeHHMM(lobby.startTime)} – ${formatTimeHHMM(lobby.endTime)}`;
 
   const sportConfig = getSportConfig(lobby.sportType, lobby.customSportName, lang);
   const locationDisplay = lobby.ground
@@ -772,10 +764,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                           >
                             <span className="text-[10px] text-muted-foreground mb-0.5 px-1">
                               {m.user?.full_name || t.playMod.playerFallback} •{' '}
-                              {new Date(m.createdAt).toLocaleTimeString(locale, {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
+                              {formatTimeHHMM(m.createdAt)}
                             </span>
                             <div
                               className={`max-w-[80%] rounded-[12px] px-3 py-2 text-xs leading-relaxed ${

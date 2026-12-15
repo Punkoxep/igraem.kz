@@ -3,7 +3,7 @@ import { TournamentMatch } from '../../types';
 import { TeamEmblem } from './TeamEmblem';
 import { Trophy, Clock, MapPin, Award } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { getIntlLocale } from '../../i18n/helpers';
+import { formatTimeHHMM } from '../../i18n/dateFormat';
 
 interface BracketViewerProps {
   matches: TournamentMatch[];
@@ -111,7 +111,7 @@ export const BracketViewer: React.FC<BracketViewerProps> = ({
                         <span className="flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           {match.startTime
-                            ? new Date(match.startTime).toLocaleTimeString(getIntlLocale(lang), { hour: '2-digit', minute: '2-digit' })
+                            ? formatTimeHHMM(match.startTime)
                             : tm.bracket.timeUnassigned}
                         </span>
                         {isLive && (

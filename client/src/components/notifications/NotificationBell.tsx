@@ -9,7 +9,8 @@ import { InAppNotification } from '../../types';
 import { api } from '../../services/api';
 import { playNotificationSound, triggerVibration } from '../../utils/soundAndVibrate';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { formatTemplate, getIntlLocale } from '../../i18n/helpers';
+import { formatTemplate } from '../../i18n/helpers';
+import { formatTimeHHMM } from '../../i18n/dateFormat';
 
 interface NotificationBellProps {
   onOpenLobby?: (lobbyId: string) => void;
@@ -175,10 +176,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
                           {notif.title}
                         </span>
                         <span className="text-[10px] text-slate-400 shrink-0 ml-1">
-                          {new Date(notif.createdAt).toLocaleTimeString(getIntlLocale(lang), {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
+                          {formatTimeHHMM(notif.createdAt)}
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 leading-snug break-words">

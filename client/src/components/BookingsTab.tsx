@@ -9,7 +9,8 @@ import { EventDetailModal } from './events/EventDetailModal';
 import { getSportConfig, getSportIcon, getSportLabel } from '../config/sports';
 import { Language } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
-import { formatTemplate, getIntlLocale, localizeApiError } from '../i18n/helpers';
+import { formatTemplate, localizeApiError } from '../i18n/helpers';
+import { formatShortDate } from '../i18n/dateFormat';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -677,7 +678,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                                 {ev.ground?.name || t.app.groundDefaultTitle} {ev.ground?.address ? `• ${ev.ground.address}` : ''}
                               </p>
                               <p className="text-xs text-slate-600 font-semibold flex items-center gap-2">
-                                <span>{ev.date ? new Date(ev.date).toLocaleDateString(getIntlLocale(lang)) : ''}</span>
+                                <span>{ev.date ? formatShortDate(ev.date, lang) : ''}</span>
                                 <span>•</span>
                                 <span>{ev.start_time} — {ev.end_time}</span>
                               </p>
@@ -763,7 +764,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                                 {ev.ground?.name || t.app.groundDefaultTitle} {ev.ground?.address ? `• ${ev.ground.address}` : ''}
                               </p>
                               <p className="text-xs text-slate-600 font-semibold flex items-center gap-2">
-                                <span>{ev.date ? new Date(ev.date).toLocaleDateString(getIntlLocale(lang)) : ''}</span>
+                                <span>{ev.date ? formatShortDate(ev.date, lang) : ''}</span>
                                 <span>•</span>
                                 <span>{ev.start_time} — {ev.end_time}</span>
                               </p>

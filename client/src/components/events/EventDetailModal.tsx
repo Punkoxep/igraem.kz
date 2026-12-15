@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import { api, SportEvent, UserProfile } from '../../services/api';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { getIntlLocale, localizeApiError } from '../../i18n/helpers';
+import { localizeApiError } from '../../i18n/helpers';
+import { formatFullDateWithWeekday, formatShortDate } from '../../i18n/dateFormat';
 
 /**
  * Пропсы модального окна просмотра деталей турнира/мероприятия.
@@ -200,18 +201,8 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
     }
   };
 
-  // Date formatter
   const formatDate = (dateStr: string) => {
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString(getIntlLocale(lang), {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-      });
-    } catch {
-      return dateStr;
-    }
+    return formatFullDateWithWeekday(dateStr, lang) || dateStr;
   };
 
   return (
@@ -444,7 +435,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                               )}
                             </div>
                             <div className="text-xs text-zinc-500">
-                              {new Date(p.joined_at).toLocaleDateString(getIntlLocale(lang))}
+                              {formatShortDate(p.joined_at, lang)}
                             </div>
                           </div>
                         </div>

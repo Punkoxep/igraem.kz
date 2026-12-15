@@ -32,10 +32,11 @@ import {
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
   formatTemplate,
-  getIntlLocale,
   localizeApiError,
   localizeSportName,
 } from '../../i18n/helpers';
+import { formatShortDate } from '../../i18n/dateFormat';
+import { LocalizedDateInput } from '../LocalizedDateInput';
 
 function formatCount(
   count: number,
@@ -868,7 +869,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                         <div className="flex items-center gap-1">
                           <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
                           <span>
-                            {new Date(item.startDate).toLocaleDateString(getIntlLocale(lang))}{' '}
+                            {formatShortDate(item.startDate, lang)}{' '}
                             {item.startTime ? formatTemplate(tm.common.atTime, { time: item.startTime }) : ''}
                           </span>
                         </div>
@@ -1171,11 +1172,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               <div className="grid grid-cols-2 gap-2 min-w-0">
                 <div className="min-w-0">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.tournamentForm.startDateLabel}</label>
-                  <input
-                    type="date"
+                  <LocalizedDateInput
                     value={newTournStartDate}
                     onChange={(e) => setNewTournStartDate(e.target.value)}
-                    className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base md:text-xs text-slate-800 text-left outline-hidden"
+                    currentLang={lang}
+                    className="min-h-[44px] h-auto md:h-auto md:min-h-0 px-3 py-2 bg-slate-50 border-slate-200 rounded-xl text-base md:text-xs text-slate-800 shadow-none"
+                    displayClassName="text-slate-800"
                   />
                 </div>
                 <div className="min-w-0">
@@ -1327,7 +1329,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   <div className="flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     <span>
-                      {new Date(selectedTournament.startDate).toLocaleDateString(getIntlLocale(lang))}{' '}
+                      {formatShortDate(selectedTournament.startDate, lang)}{' '}
                       {selectedTournament.startTime
                         ? formatTemplate(tm.common.atTime, { time: selectedTournament.startTime })
                         : ''}
@@ -1820,11 +1822,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               <div className="grid grid-cols-2 gap-2 min-w-0">
                 <div className="min-w-0">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.tournamentForm.editStartDateLabel}</label>
-                  <input
-                    type="date"
+                  <LocalizedDateInput
                     value={editTournStartDate}
                     onChange={(e) => setEditTournStartDate(e.target.value)}
-                    className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base md:text-xs text-slate-800 text-left outline-hidden"
+                    currentLang={lang}
+                    className="min-h-[44px] h-auto md:h-auto md:min-h-0 px-3 py-2 bg-slate-50 border-slate-200 rounded-xl text-base md:text-xs text-slate-800 shadow-none"
+                    displayClassName="text-slate-800"
                   />
                 </div>
                 <div className="min-w-0">
@@ -2306,7 +2309,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                           <p className="text-[10px] text-slate-500 mt-0.5">
                             {getSportLabel(appItem.tournament?.sportType)} • {tm.teamDetail.startLabel}{' '}
                             {appItem.tournament?.startDate
-                              ? new Date(appItem.tournament.startDate).toLocaleDateString(getIntlLocale(lang))
+                              ? formatShortDate(appItem.tournament.startDate, lang)
                               : tm.common.soon}
                           </p>
                         </div>

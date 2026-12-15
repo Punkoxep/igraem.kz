@@ -26,7 +26,8 @@ import {
 } from '../types';
 import { Language } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
-import { getIntlLocale, localizeSportName } from '../i18n/helpers';
+import { localizeSportName } from '../i18n/helpers';
+import { formatDayMonth, formatTimeHHMM } from '../i18n/dateFormat';
 import {
   EXTRA_PLAY_SPORTS,
   getSportConfig,
@@ -94,15 +95,10 @@ function getInitials(name?: string | null, fallback = 'P'): string {
 }
 
 function formatLobbyDateTime(startIso: string, endIso: string, lang: Language): string {
-  const s = new Date(startIso);
-  const e = new Date(endIso);
-  if (isNaN(s.getTime())) return '';
-  const locale = getIntlLocale(lang);
-  const datePart = s.toLocaleDateString(locale, { day: 'numeric', month: 'long' });
-  const startTime = s.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
-  const endTime = !isNaN(e.getTime())
-    ? e.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-    : '';
+  const datePart = formatDayMonth(startIso, lang, false);
+  const startTime = formatTimeHHMM(startIso);
+  if (!datePart || !startTime) return '';
+  const endTime = formatTimeHHMM(endIso);
   return endTime ? `${datePart}, ${startTime} – ${endTime}` : `${datePart}, ${startTime}`;
 }
 

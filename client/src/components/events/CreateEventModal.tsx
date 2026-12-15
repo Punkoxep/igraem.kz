@@ -15,6 +15,7 @@ import {
 } from '../../utils/phoneMask';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { localizeSportName, localizeApiError } from '../../i18n/helpers';
+import { LocalizedDateInput } from '../LocalizedDateInput';
 
 /**
  * Пропсы модального окна подачи заявки на организацию мероприятия.
@@ -277,16 +278,16 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 {t.eventsMod.createDateLabel}
               </label>
-              <div className="relative min-w-0">
-                <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="date"
-                  required
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 pl-9 pr-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base md:text-xs font-semibold text-slate-800 text-left outline-none focus:border-[#00B050]"
-                />
-              </div>
+              <LocalizedDateInput
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                currentLang={lang}
+                leadingIcon={<Calendar className="w-4 h-4 text-slate-400" />}
+                hideIcon
+                className="min-h-[44px] h-auto md:h-auto md:min-h-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base md:text-xs font-semibold text-slate-800 shadow-none"
+                displayClassName="font-semibold text-slate-800"
+              />
             </div>
 
             <div className="min-w-0">

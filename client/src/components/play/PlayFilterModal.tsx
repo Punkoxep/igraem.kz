@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Toggle } from '@/components/ui/toggle';
+import { LocalizedDateInput } from '../LocalizedDateInput';
 import {
   Dialog,
   DialogContent,
@@ -148,12 +149,13 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
             <Label className="text-sm font-medium text-foreground">
               {t.play.dateLabel} <span className="text-destructive">*</span>
             </Label>
-            <Input
-              type="date"
+            <LocalizedDateInput
               data-testid="play-filter-date"
               value={tempDate}
               onChange={(e) => setTempDate(e.target.value)}
-              className="w-full min-w-0 max-w-full box-border appearance-none h-11 md:h-9 rounded-[10px] bg-background border-border text-base md:text-sm text-left"
+              currentLang={lang}
+              aria-label={t.play.dateLabel}
+              className="h-11 md:h-9 rounded-[10px] bg-background border-border text-base md:text-sm"
             />
           </div>
 

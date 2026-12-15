@@ -28,6 +28,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Toggle } from '@/components/ui/toggle';
+import { LocalizedDateInput } from '../LocalizedDateInput';
 
 interface CreateLobbyModalProps {
   isOpen: boolean;
@@ -411,12 +412,14 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
             <Label className="text-sm font-medium text-foreground">
               {t.play.dateLabel} <span className="text-destructive">*</span>
             </Label>
-            <Input
-              type="date"
+            <LocalizedDateInput
               min={todayStr}
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full min-w-0 max-w-full box-border appearance-none h-11 md:h-9 rounded-[10px] bg-background text-base md:text-sm text-left"
+              currentLang={lang}
+              data-testid="lobby-date-input"
+              aria-label={t.play.dateLabel}
+              className="h-11 md:h-9 rounded-[10px] bg-background text-base md:text-sm"
             />
           </div>
 

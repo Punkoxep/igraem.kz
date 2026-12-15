@@ -52,8 +52,8 @@ export const getUpcomingDays = (lang: Language = getActiveLanguage()): DayItem[]
     const dayNum = d.getDate();
     const monthShort = monthNames[d.getMonth()];
     const dayMonth = `${dayNum} ${monthShort}`;
-    const monthLower = monthShort.toLowerCase();
-    const displayLabel = i === 0 ? t.today : i === 1 ? t.tomorrow : `${dayNum} ${monthLower}`;
+    const monthDisplay = lang === 'en' ? monthShort : monthShort.toLowerCase();
+    const displayLabel = i === 0 ? t.today : i === 1 ? t.tomorrow : `${dayNum} ${monthDisplay}`;
     const fullDateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
     days.push({

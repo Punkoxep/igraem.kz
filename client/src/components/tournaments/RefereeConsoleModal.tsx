@@ -13,7 +13,8 @@ import {
   Loader2,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { formatTemplate, getIntlLocale, localizeApiError } from '../../i18n/helpers';
+import { formatTemplate, localizeApiError } from '../../i18n/helpers';
+import { formatTimeHHMM } from '../../i18n/dateFormat';
 
 function formatEventsCount(
   count: number,
@@ -640,11 +641,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         formatTemplate(ref.eventPoints, { points: event.points, team: event.team })}
                     </span>
                     <span className="text-[10px] text-slate-400">
-                      {new Date(event.time).toLocaleTimeString(getIntlLocale(lang), {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        second: '2-digit',
-                      })}
+                      {formatTimeHHMM(event.time, true)}
                     </span>
                   </div>
                 ))}

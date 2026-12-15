@@ -37,6 +37,7 @@ export const baseRu = {
   sportTitle: 'Вид спорта',
   prevMonthAria: 'Предыдущий месяц',
   nextMonthAria: 'Следующий месяц',
+  selectDatePlaceholder: 'Выберите дату',
   timeFromLabel: 'По времени от',
   anyTime: 'Любое время',
   timeToLabel: 'До',
@@ -465,14 +466,15 @@ export const baseKk: BaseLocale = {
   sportTitle: 'Спорт түрі',
   prevMonthAria: 'Алдыңғы ай',
   nextMonthAria: 'Келесі ай',
+  selectDatePlaceholder: 'Күнді таңдаңыз',
   timeFromLabel: 'Уақытынан',
   anyTime: 'Кез келген уақыт',
   timeToLabel: 'Дейін',
   clearAria: 'Тазалау',
 
   calendar: {
-    weekdaysSunFirst: ['Жс', 'Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб'],
-    weekdaysMonFirst: ['Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб', 'Жс'],
+    weekdaysSunFirst: ['Жк', 'Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб'],
+    weekdaysMonFirst: ['Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб', 'Жк'],
     monthsShort: ['Қаң', 'Ақп', 'Нау', 'Сәу', 'Мам', 'Мау', 'Шіл', 'Там', 'Қыр', 'Қаз', 'Қар', 'Жел'],
     monthsFull: [
       'Қаңтар', 'Ақпан', 'Наурыз', 'Сәуір', 'Мамыр', 'Маусым',
@@ -877,6 +879,7 @@ export const baseEn: BaseLocale = {
   sportTitle: 'Sport',
   prevMonthAria: 'Previous month',
   nextMonthAria: 'Next month',
+  selectDatePlaceholder: 'Select date',
   timeFromLabel: 'Time from',
   anyTime: 'Any time',
   timeToLabel: 'To',

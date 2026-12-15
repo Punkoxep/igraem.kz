@@ -178,7 +178,7 @@
   }
 
   /* Prevent iOS Safari WebKit intrinsic width overflow, height collapse, and auto-zoom on date/time inputs */
-  input[type="date"],
+  input[type="date"]:not([data-localized-native="true"]),
   input[type="time"],
   input[type="datetime-local"] {
     box-sizing: border-box;

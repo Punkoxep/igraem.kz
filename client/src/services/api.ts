@@ -24,6 +24,7 @@ export interface UserProfile {
   phone_number: string;
   full_name: string;
   email?: string;
+  avatar_url?: string | null;
   role: string;
   roles?: string[];
   birth_date?: string;
@@ -1100,6 +1101,17 @@ class ApiService {
         latitude: payload.latitude,
         longitude: payload.longitude,
       }),
+    });
+  }
+
+  public async updateAvatar(avatarDataUrl: string | null): Promise<{
+    success: boolean;
+    message?: string;
+    data?: { user: UserProfile };
+  }> {
+    return this.request('/user/avatar', {
+      method: 'PATCH',
+      body: JSON.stringify({ avatarDataUrl }),
     });
   }
 }

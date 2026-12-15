@@ -11,7 +11,20 @@ export interface PublicCity {
   activeGroundsCount: number;
 }
 
-export type SportType = 'all' | 'football' | 'basketball' | 'volleyball' | 'hockey' | 'table_tennis' | 'tennis' | 'other';
+export type SportType =
+  | 'all'
+  | 'football'
+  | 'basketball'
+  | 'volleyball'
+  | 'hockey'
+  | 'table_tennis'
+  | 'tennis'
+  | 'workout'
+  | 'litrbol'
+  | 'dota2'
+  | 'cs'
+  | 'other'
+  | (string & {});
 
 export interface TimeSlot {
   id: string;
@@ -100,7 +113,7 @@ export interface Booking {
   lobbyId?: string | null;
 }
 
-export type ActiveTab = 'map' | 'bookings' | 'requests' | 'favorites' | 'profile';
+export type ActiveTab = 'map' | 'bookings' | 'requests' | 'tournaments' | 'favorites' | 'profile';
 
 export type MyRequestStatus = 'pending' | 'confirmed' | 'declined';
 export type IncomingRequestStatus = 'pending' | 'accepted' | 'declined';

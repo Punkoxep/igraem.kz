@@ -6,6 +6,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { prisma } from '../config/prisma';
 import { ENV } from '../config/env';
 import { validateIIN, formatRKPhone } from '../utils/iinValidator';
+import { validateAndSanitizeFacePhoto } from '../utils/mediaSanitizer';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { sendPasswordResetEmail, sendEmailVerificationCode } from '../services/emailService';
 
@@ -960,6 +961,48 @@ export class AuthController {
     } catch (error: any) {
       console.error('[AuthController.updateIin] Error:', error);
       return res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  /**
+   * Update avatar photo for authenticated user (Canvas-sanitized WebP/JPEG)
+   * PATCH /api/v1/user/avatar or POST /api/v1/user/avatar
+   */
+  public static async updateAvatar(req: AuthenticatedRequest, res: Response) {
+    try {
+      if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
+
+      const rawAvatar = req.body?.avatarDataUrl ?? req.body?.avatar_url;
+      let sanitizedAvatar: string | null = null;
+
+      if (rawAvatar !== null && rawAvatar !== undefined && String(rawAvatar).trim() !== '') {
+        const validation = validateAndSanitizeFacePhoto(rawAvatar);
+        if (!validation.isValid) {
+          return res.status(400).json({
+            success: false,
+            message: validation.error || 'Некорректный формат изображения',
+          });
+        }
+        sanitizedAvatar = validation.sanitized;
+      }
+
+      const updatedUser = await prisma.user.update({
+        where: { id: req.user.id },
+        data: { avatar_url: sanitizedAvatar },
+      });
+
+      const { password_hash: _, ...userWithoutPassword } = updatedUser;
+
+      return res.json({
+        success: true,
+        message: sanitizedAvatar ? 'Аватар обновлён' : 'Аватар удалён',
+        data: {
+          user: userWithoutPassword,
+        },
+      });
+    } catch (error: any) {
+      console.error('[AuthController.updateAvatar] Error:', error);
+      return res.status(500).json({ success: false, message: error?.message || 'Ошибка обновления аватара' });
     }
   }
 }

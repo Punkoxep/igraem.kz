@@ -39,6 +39,7 @@ import { PlayBottomPanel } from './components/play/PlayBottomPanel';
 import { PlayFilterModal } from './components/play/PlayFilterModal';
 import { PlacePickerOverlay } from './components/play/PlacePickerOverlay';
 import { TournamentsModal } from './components/tournaments/TournamentsModal';
+import { TournamentsStubTab } from './components/tournaments/TournamentsStubTab';
 import { TeamJoinModal } from './components/tournaments/TeamJoinModal';
 import { IssueReplyModal, UnreadReply } from './components/IssueReplyModal';
 import { CheckCircle2, AlertCircle, Info, Bell, X, ChevronRight, List } from 'lucide-react';
@@ -1648,6 +1649,15 @@ export const App: React.FC = () => {
     );
   }
 
+  // Blocked User Gate
+  if (userProfile?.is_blocked) {
+    return (
+      <div className="app-container" data-testid="banned-user-container">
+        <BannedUserScreen />
+      </div>
+    );
+  }
+
   // Screen 6: Venue Opened Screen
   if (openedVenueBooking) {
     return (
@@ -1859,6 +1869,10 @@ export const App: React.FC = () => {
               initialSubTab={requestsSubTab}
             />
           </div>
+        )}
+
+        {activeTab === 'tournaments' && (
+          <TournamentsStubTab currentLang={currentLang} />
         )}
 
         {activeTab === 'favorites' && (

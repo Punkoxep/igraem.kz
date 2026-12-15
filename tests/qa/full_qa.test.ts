@@ -1801,11 +1801,9 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
         await page.waitForTimeout(500);
 
-        // 1. Открываем модалку Турниров через вкладку в BottomNav
-        const tournBtn = page.locator('nav button:has-text("Турниры")').first();
-        await tournBtn.waitFor({ state: 'visible', timeout: 8000 });
-        await tournBtn.click();
-        await page.waitForTimeout(500);
+        // 1. Открываем модалку Турниров по прямому URL /tournaments (вкладка BottomNav «Турниры» переведена на экран-заглушку Figma)
+        await page.goto('http://localhost:3000/tournaments', { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(800);
 
         // Переходим во вкладку «Мои команды»
         const myTeamsTabBtn = page.locator('button:has-text("Мои команды")').first();
@@ -1941,11 +1939,9 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         await page.goto('http://localhost:3000/', { waitUntil: 'domcontentloaded' });
         await page.waitForTimeout(500);
 
-        // 1. Открываем модальное окно «Турниры» через вкладку в BottomNav
-        const tournBtn = page.locator('nav button:has-text("Турниры")').first();
-        await tournBtn.waitFor({ state: 'visible', timeout: 8000 });
-        await tournBtn.click();
-        await page.waitForTimeout(500);
+        // 1. Открываем модальное окно «Турниры» по прямому URL /tournaments
+        await page.goto('http://localhost:3000/tournaments', { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(800);
 
         // Переходим во вкладку «Создать турнир»
         const createTournTabBtn = page.locator('button:has-text("Создать турнир")').first();

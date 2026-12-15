@@ -50,12 +50,8 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       id: 'tournaments',
       label: t.tournamentsShort,
       icon: Trophy,
-      isActive: isTournamentsOpen,
-      onClick: () => {
-        if (onOpenTournaments) {
-          onOpenTournaments();
-        }
-      },
+      isActive: activeTab === 'tournaments' || isTournamentsOpen,
+      onClick: () => onTabChange('tournaments'),
     },
     {
       id: 'profile',

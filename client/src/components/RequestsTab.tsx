@@ -14,6 +14,7 @@ import {
   Check,
   Star,
   Calendar,
+  MoreHorizontal,
 } from 'lucide-react';
 import {
   CityName,
@@ -24,10 +25,17 @@ import {
   VenueIncomingRequests,
 } from '../types';
 import { Language, translations } from '../i18n/translations';
-import { getSportConfig, getSportIcon, getSportLabel } from '../config/sports';
+import {
+  EXTRA_PLAY_SPORTS,
+  getSportConfig,
+  getSportIcon,
+  getSportLabel,
+  matchesPlaySportFilter,
+} from '../config/sports';
 import { calculateDistanceMeters } from '../utils/geo';
 import { MapView } from './MapView';
 import { FilterBar } from './FilterBar';
+import { OtherSportsSheet } from './play/OtherSportsSheet';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -146,6 +154,12 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   const t = translations[currentLang];
   const [sortBy, setSortBy] = useState<PlaySortOption>('relevance');
   const [mySubTab, setMySubTab] = useState<'active' | 'archived'>('active');
+  const [isOtherSportsOpen, setIsOtherSportsOpen] = useState(false);
+
+  const activeExtraSport = EXTRA_PLAY_SPORTS.find((item) => item.id === selectedSport);
+  const activeExtraLabel = activeExtraSport
+    ? (t.extraSports?.[activeExtraSport.labelKey] || activeExtraSport.label)
+    : null;
 
   const sortLabels: Record<PlaySortOption, string> = {
     relevance: t.play.sortRelevance,
@@ -158,10 +172,8 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
     return (lobbies || []).filter((lobby) => {
       if (lobby.status !== 'OPEN' && lobby.status !== 'FULL') return false;
 
-      if (selectedSport && selectedSport !== 'all') {
-        if ((lobby.sportType || '').toLowerCase() !== selectedSport.toLowerCase()) {
-          return false;
-        }
+      if (!matchesPlaySportFilter(lobby, selectedSport)) {
+        return false;
       }
 
       if (onlyAvailable) {
@@ -237,8 +249,8 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
     const archived: PickupLobby[] = [];
 
     const appliesToFilter = (lobby: PickupLobby) => {
-      if (selectedSport && selectedSport !== 'all') {
-        if ((lobby.sportType || '').toLowerCase() !== selectedSport.toLowerCase()) return false;
+      if (!matchesPlaySportFilter(lobby, selectedSport)) {
+        return false;
       }
       if (filterDate) {
         const d = new Date(lobby.startTime);
@@ -286,12 +298,14 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
           selectedSport={selectedSport}
         />
 
-        {/* Top Floating 5-Sport Segmented Bar */}
+        {/* Top Floating 5-Sport Segmented Bar + More Button (...) */}
         <div className="absolute top-3 left-3 right-3 z-20 pointer-events-none">
           <FilterBar
             selectedSport={selectedSport}
             onSelectSport={onSelectSport}
             currentLang={currentLang}
+            showMoreButton={true}
+            onOpenMoreSports={() => setIsOtherSportsOpen(true)}
           />
         </div>
 
@@ -308,6 +322,14 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
             <span>{t.listView}</span>
           </Button>
         </div>
+
+        <OtherSportsSheet
+          isOpen={isOtherSportsOpen}
+          onClose={() => setIsOtherSportsOpen(false)}
+          selectedSport={selectedSport}
+          onSelectSport={onSelectSport}
+          currentLang={currentLang}
+        />
       </div>
     );
   }
@@ -498,6 +520,24 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
             </button>
           );
         })}
+        <button
+          type="button"
+          data-testid="play-chip-more"
+          onClick={() => setIsOtherSportsOpen(true)}
+          aria-label={activeExtraLabel || t.moreSports || 'Другие виды спорта'}
+          aria-pressed={Boolean(activeExtraSport)}
+          className={`h-9 px-3 rounded-[10px] border text-sm font-medium shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer ${
+            activeExtraSport
+              ? 'bg-primary text-primary-foreground border-primary'
+              : 'bg-background text-foreground border-border hover:bg-secondary/60'
+          }`}
+        >
+          {activeExtraLabel ? (
+            <span>{activeExtraLabel}</span>
+          ) : (
+            <MoreHorizontal className="w-4 h-4" />
+          )}
+        </button>
       </div>
 
       {/* Scrollable Offers List (#4024:24471) */}
@@ -601,6 +641,14 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
           <span>{t.mapView}</span>
         </Button>
       </div>
+
+      <OtherSportsSheet
+        isOpen={isOtherSportsOpen}
+        onClose={() => setIsOtherSportsOpen(false)}
+        selectedSport={selectedSport}
+        onSelectSport={onSelectSport}
+        currentLang={currentLang}
+      />
     </div>
   );
 };

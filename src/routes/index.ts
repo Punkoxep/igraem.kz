@@ -50,6 +50,8 @@ router.post('/auth/send-email-verification', authRateLimiter, authenticateJwt, A
 router.post('/auth/verify-email', authRateLimiter, authenticateJwt, AuthController.verifyEmail as any);
 router.patch('/user/iin', authenticateJwt, AuthController.updateIin as any);
 router.post('/user/iin', authenticateJwt, AuthController.updateIin as any);
+router.patch('/user/avatar', authenticateJwt, AuthController.updateAvatar as any);
+router.post('/user/avatar', authenticateJwt, AuthController.updateAvatar as any);
 
 // --- IIN Validation Utility Endpoint ---
 router.post('/iin/validate', (req, res) => {

@@ -48,6 +48,7 @@ test-results/
 # Backups & Database Dumps
 _db_backup/
 scripts/backup.ps1
+tmp_*.png
 *.zip
 *.sql
 *.dump

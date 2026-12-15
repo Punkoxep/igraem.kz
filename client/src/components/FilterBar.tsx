@@ -4,8 +4,10 @@
  * compact 36x36 white buttons when inactive, smoothly expanding into green labeled pills on selection.
  */
 import React from 'react';
+import { MoreHorizontal } from 'lucide-react';
 import { SportType } from '../types';
 import { Language, translations } from '../i18n/translations';
+import { EXTRA_PLAY_SPORTS } from '../config/sports';
 
 interface FilterBarProps {
   selectedSport: SportType;
@@ -15,6 +17,8 @@ interface FilterBarProps {
   selectedTimeSlotsCount?: number;
   onOpenDateModal?: () => void;
   currentLang?: Language;
+  showMoreButton?: boolean;
+  onOpenMoreSports?: () => void;
 }
 
 type SportFilterOption = {
@@ -35,8 +39,16 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   selectedSport,
   onSelectSport,
   currentLang = 'ru',
+  showMoreButton = false,
+  onOpenMoreSports,
 }) => {
   const t = translations[currentLang] || translations.ru;
+  const activeExtraSport = showMoreButton
+    ? EXTRA_PLAY_SPORTS.find((item) => item.id === selectedSport)
+    : undefined;
+  const activeExtraLabel = activeExtraSport
+    ? (t.extraSports?.[activeExtraSport.labelKey] || activeExtraSport.label)
+    : null;
 
   return (
     <div
@@ -79,6 +91,36 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           </button>
         );
       })}
+
+      {showMoreButton && onOpenMoreSports && (
+        <button
+          type="button"
+          data-testid="sport-filter-more"
+          onClick={onOpenMoreSports}
+          title={activeExtraLabel || t.moreSports || 'Другие виды спорта'}
+          aria-label={activeExtraLabel || t.moreSports || 'Другие виды спорта'}
+          aria-expanded={false}
+          aria-pressed={Boolean(activeExtraSport)}
+          className={
+            activeExtraSport
+              ? 'h-9 px-2.5 min-w-0 max-w-full rounded-[10px] bg-primary hover:bg-primary/95 border border-primary shadow-sm text-white flex items-center justify-center gap-1.5 transition-all duration-200 ease-out cursor-pointer pointer-events-auto'
+              : 'h-9 w-9 shrink-0 rounded-[10px] bg-white hover:bg-secondary/80 border border-border shadow-sm text-foreground flex items-center justify-center transition-all duration-200 ease-out cursor-pointer pointer-events-auto'
+          }
+        >
+          {activeExtraSport ? (
+            <>
+              <span aria-hidden="true" className="text-[16px] leading-none shrink-0 select-none">
+                {activeExtraSport.icon}
+              </span>
+              <span className="text-sm font-medium leading-5 text-white whitespace-nowrap truncate max-w-[110px]">
+                {activeExtraLabel}
+              </span>
+            </>
+          ) : (
+            <MoreHorizontal className="w-4 h-4 shrink-0" />
+          )}
+        </button>
+      )}
     </div>
   );
 };

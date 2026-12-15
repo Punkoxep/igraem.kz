@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Booking, ParticipantUser } from '../types';
 import { api } from '../services/api';
+import { GroundRulesModal } from './GroundRulesModal';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -636,27 +637,10 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
       </div>
 
       {/* Rules Dialog (#4164:5346) */}
-      <Dialog open={activeModal === 'rules'} onOpenChange={(open) => !open && setActiveModal(null)}>
-        <DialogContent className="max-w-[400px]">
-          <DialogHeader>
-            <DialogTitle>Правила пользования площадкой</DialogTitle>
-            <DialogDescription>
-              Соблюдайте порядок на площадке во время игры.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 text-xs text-muted-foreground leading-relaxed py-1">
-            <p>1. Переобувайтесь в чистую спортивную обувь без металлических шипов.</p>
-            <p>2. Убирайте за собой мусор и соблюдайте чистоту на территории.</p>
-            <p>3. Покиньте и освободите площадку за 5 минут до окончания забронированного часа.</p>
-            <p>4. При выходе убедитесь, что дверь плотно закрыта.</p>
-          </div>
-          <DialogFooter>
-            <Button type="button" onClick={() => setActiveModal(null)} className="w-full h-10 rounded-lg">
-              Всё понятно
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <GroundRulesModal
+        isOpen={activeModal === 'rules'}
+        onClose={() => setActiveModal(null)}
+      />
 
       {/* Problem Dialog (#4163:4706) */}
       <Dialog open={activeModal === 'problem'} onOpenChange={(open) => !open && setActiveModal(null)}>

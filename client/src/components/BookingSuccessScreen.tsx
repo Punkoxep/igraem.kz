@@ -17,6 +17,7 @@ import { Booking, ParticipantUser } from '../types';
 import { formatDateDDMMYYYY } from '../utils/date';
 import { api } from '../services/api';
 import bookingConfirmedImg from '../assets/grounds/booking-confirmed.png';
+import { GroundRulesModal } from './GroundRulesModal';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -614,28 +615,11 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
           </DialogContent>
         </Dialog>
 
-        {/* Rules Dialog */}
-        <Dialog open={isRulesModalOpen} onOpenChange={setIsRulesModalOpen}>
-          <DialogContent className="max-w-[400px]">
-            <DialogHeader>
-              <DialogTitle>Правила пользования площадкой</DialogTitle>
-              <DialogDescription>
-                Соблюдайте порядок, чтобы игра была комфортной и безопасной.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-2 text-xs text-muted-foreground leading-relaxed py-1">
-              <p>1. Переобувайтесь в чистую спортивную обувь без металлических шипов.</p>
-              <p>2. Убирайте за собой мусор и соблюдайте чистоту на территории.</p>
-              <p>3. Покиньте и освободите площадку за 5 минут до окончания забронированного часа.</p>
-              <p>4. При выходе убедитесь, что калитка плотно закрыта.</p>
-            </div>
-            <DialogFooter>
-              <Button type="button" onClick={() => setIsRulesModalOpen(false)} className="w-full h-10 rounded-lg">
-                Всё понятно
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {/* Rules Dialog (#4164:5346) */}
+        <GroundRulesModal
+          isOpen={isRulesModalOpen}
+          onClose={() => setIsRulesModalOpen(false)}
+        />
 
         {/* Problem Form Dialog */}
         <Dialog open={isProblemModalOpen} onOpenChange={setIsProblemModalOpen}>

@@ -597,36 +597,36 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                 </div>
 
                 {/* Date */}
-                <div>
+                <div className="min-w-0">
                   <label className="text-xs text-zinc-400 block mb-1">{t.eventsMod.eventDateLabel}</label>
                   <input
                     type="date"
                     value={editDate}
                     onChange={(e) => setEditDate(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                    className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-base md:text-xs text-white text-left focus:outline-none focus:border-emerald-500"
                     required
                   />
                 </div>
 
                 {/* Time Range */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
+                <div className="grid grid-cols-2 gap-3 min-w-0">
+                  <div className="min-w-0">
                     <label className="text-xs text-zinc-400 block mb-1">{t.eventsMod.startTimeLabel}</label>
                     <input
                       type="time"
                       value={editStartTime}
                       onChange={(e) => setEditStartTime(e.target.value)}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                      className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-base md:text-xs text-white text-left focus:outline-none focus:border-emerald-500"
                       required
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="text-xs text-zinc-400 block mb-1">{t.eventsMod.endTimeLabel}</label>
                     <input
                       type="time"
                       value={editEndTime}
                       onChange={(e) => setEditEndTime(e.target.value)}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                      className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-base md:text-xs text-white text-left focus:outline-none focus:border-emerald-500"
                       required
                     />
                   </div>

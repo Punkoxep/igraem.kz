@@ -375,13 +375,13 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
                 onChange={(e) => setCustomSportName(e.target.value)}
                 placeholder={t.playMod.customSportPlaceholder}
                 maxLength={50}
-                className="h-9 rounded-[10px] text-sm"
+                className="h-11 md:h-9 rounded-[10px] text-base md:text-sm"
               />
             )}
           </div>
 
           {/* Название */}
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <Label className="text-sm font-medium text-foreground">
               {t.play.titleLabel}
             </Label>
@@ -397,7 +397,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
                 setTitle(e.target.value);
                 if (error) setError(null);
               }}
-              className={`h-9 rounded-[10px] text-sm ${
+              className={`h-11 md:h-9 rounded-[10px] text-base md:text-sm ${
                 titleTouched && !titleValidation.isValid ? 'border-destructive' : ''
               }`}
             />
@@ -407,7 +407,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
           </div>
 
           {/* Дата */}
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <Label className="text-sm font-medium text-foreground">
               {t.play.dateLabel} <span className="text-destructive">*</span>
             </Label>
@@ -416,13 +416,13 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
               min={todayStr}
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="h-9 rounded-[10px] text-sm"
+              className="w-full min-w-0 max-w-full box-border appearance-none h-11 md:h-9 rounded-[10px] bg-background text-base md:text-sm text-left"
             />
           </div>
 
           {/* Начало / Конец */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
+          <div className="grid grid-cols-2 gap-3 min-w-0">
+            <div className="space-y-1 min-w-0">
               <Label className="text-sm font-medium text-foreground">
                 {t.play.startLabel} <span className="text-destructive">*</span>
               </Label>
@@ -430,10 +430,10 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
                 type="time"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                className="h-9 rounded-[10px] text-sm"
+                className="w-full min-w-0 max-w-full box-border appearance-none h-11 md:h-9 rounded-[10px] bg-background text-base md:text-sm text-left"
               />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <Label className="text-sm font-medium text-foreground">
                 {t.play.endLabel}
               </Label>
@@ -441,7 +441,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
                 type="time"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
-                className="h-9 rounded-[10px] text-sm"
+                className="w-full min-w-0 max-w-full box-border appearance-none h-11 md:h-9 rounded-[10px] bg-background text-base md:text-sm text-left"
               />
             </div>
           </div>
@@ -474,7 +474,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
           </div>
 
           {/* Максимум участников */}
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <Label className="text-sm font-medium text-foreground">
               {t.play.maxPlayersLabel} <span className="text-destructive">*</span>
             </Label>
@@ -486,17 +486,17 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
               value={targetPlayers}
               onChange={(e) => setTargetPlayers(e.target.value)}
               placeholder={t.play.maxPlayersPlaceholder}
-              className="h-9 rounded-[10px] text-sm font-medium"
+              className="h-11 md:h-9 rounded-[10px] text-base md:text-sm font-medium"
             />
           </div>
 
           {/* Комментарий */}
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <Label className="text-sm font-medium text-foreground">
               {t.play.commentLabel}
             </Label>
             <Textarea
-              rows={2}
+              rows={3}
               maxLength={300}
               placeholder={t.play.commentPlaceholder}
               value={description}
@@ -505,7 +505,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
                 setDescription(e.target.value);
                 if (error) setError(null);
               }}
-              className="min-h-[64px] rounded-[10px] text-sm"
+              className="min-h-[96px] rounded-[10px] text-base md:text-sm leading-normal"
             />
             {descTouched && !descValidation.isValid && (
               <p className="text-xs text-destructive">{descValidation.error}</p>

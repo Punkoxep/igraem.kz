@@ -144,7 +144,7 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
           </div>
 
           {/* Дата */}
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <Label className="text-sm font-medium text-foreground">
               {t.play.dateLabel} <span className="text-destructive">*</span>
             </Label>
@@ -153,13 +153,13 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
               data-testid="play-filter-date"
               value={tempDate}
               onChange={(e) => setTempDate(e.target.value)}
-              className="h-9 rounded-[10px] bg-background border-border text-sm"
+              className="w-full min-w-0 max-w-full box-border appearance-none h-11 md:h-9 rounded-[10px] bg-background border-border text-base md:text-sm text-left"
             />
           </div>
 
           {/* По времени от / До */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
+          <div className="grid grid-cols-2 gap-3 min-w-0">
+            <div className="space-y-1 min-w-0">
               <Label className="text-sm font-medium text-foreground">
                 {t.play.timeFrom}
               </Label>
@@ -168,10 +168,10 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
                 data-testid="play-filter-time-from"
                 value={tempFrom}
                 onChange={(e) => setTempFrom(e.target.value)}
-                className="h-9 rounded-[10px] bg-background border-border text-sm"
+                className="w-full min-w-0 max-w-full box-border appearance-none h-11 md:h-9 rounded-[10px] bg-background border-border text-base md:text-sm text-left"
               />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <Label className="text-sm font-medium text-foreground">
                 {t.play.timeTo}
               </Label>
@@ -180,7 +180,7 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
                 data-testid="play-filter-time-to"
                 value={tempTo}
                 onChange={(e) => setTempTo(e.target.value)}
-                className="h-9 rounded-[10px] bg-background border-border text-sm"
+                className="w-full min-w-0 max-w-full box-border appearance-none h-11 md:h-9 rounded-[10px] bg-background border-border text-base md:text-sm text-left"
               />
             </div>
           </div>

@@ -272,51 +272,51 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           </div>
 
           {/* Дата и Диапазон времени (БЕЗ 3-ЧАСОВОГО ОГРАНИЧЕНИЯ) */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 min-w-0">
+            <div className="min-w-0">
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 {t.eventsMod.createDateLabel}
               </label>
-              <div className="relative">
-                <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <div className="relative min-w-0">
+                <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="date"
                   required
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full pl-9 pr-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-[#00B050]"
+                  className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 pl-9 pr-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base md:text-xs font-semibold text-slate-800 text-left outline-none focus:border-[#00B050]"
                 />
               </div>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 {t.eventsMod.createStartLabel}
               </label>
-              <div className="relative">
-                <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <div className="relative min-w-0">
+                <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="time"
                   required
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full pl-9 pr-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-[#00B050]"
+                  className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 pl-9 pr-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base md:text-xs font-semibold text-slate-800 text-left outline-none focus:border-[#00B050]"
                 />
               </div>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 {t.eventsMod.createEndLabel}
               </label>
-              <div className="relative">
-                <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <div className="relative min-w-0">
+                <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="time"
                   required
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full pl-9 pr-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-[#00B050]"
+                  className="w-full min-w-0 max-w-full box-border appearance-none min-h-[44px] md:min-h-0 pl-9 pr-2 py-2 bg-slate-50 border border-slate-200 rounded-xl text-base md:text-xs font-semibold text-slate-800 text-left outline-none focus:border-[#00B050]"
                 />
               </div>
             </div>

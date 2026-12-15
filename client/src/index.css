@@ -176,6 +176,38 @@
   [role="button"]:not(:disabled) {
     cursor: pointer;
   }
+
+  /* Prevent iOS Safari WebKit intrinsic width overflow, height collapse, and auto-zoom on date/time inputs */
+  input[type="date"],
+  input[type="time"],
+  input[type="datetime-local"] {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    text-align: left;
+    -webkit-appearance: none;
+    appearance: none;
+    background-color: var(--background);
+    border-radius: 10px;
+  }
+
+  input[type="date"]::-webkit-date-and-time-value,
+  input[type="time"]::-webkit-date-and-time-value,
+  input[type="datetime-local"]::-webkit-date-and-time-value {
+    text-align: left;
+    min-height: 1.25em;
+  }
+
+  @media (max-width: 767px) {
+    input[type="date"],
+    input[type="time"],
+    input[type="datetime-local"] {
+      font-size: 16px;
+    }
+  }
 }
 
 /* Base Mobile App container (default for real smartphones <= 768px) */

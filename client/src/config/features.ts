@@ -7,20 +7,25 @@ export interface FeatureDefinition {
   status: 'testers' | 'public' | 'disabled';
 }
 
-export const FEATURES: Record<string, FeatureDefinition> = {
-  EVENTS_TOURNAMENTS: {
+const FEATURE_DEFINITIONS: FeatureDefinition[] = [
+  {
     key: 'events_tournaments',
     name: 'Events & Tournaments',
     description: 'Tournaments, brackets, and public events module',
     status: 'testers', // 'testers' | 'public' | 'disabled'
   },
-};
+];
+
+export const FEATURES = {
+  RATINGS_ENABLED: false,
+  EVENTS_TOURNAMENTS: FEATURE_DEFINITIONS[0],
+} as const;
 
 export function isFeatureEnabled(
   featureKey: string,
   user?: { roles?: string[]; role?: string } | null
 ): boolean {
-  const feature = Object.values(FEATURES).find((f) => f.key === featureKey);
+  const feature = FEATURE_DEFINITIONS.find((f) => f.key === featureKey);
   if (!feature || feature.status === 'disabled') return false;
   if (feature.status === 'public') return true;
   if (feature.status === 'testers') {

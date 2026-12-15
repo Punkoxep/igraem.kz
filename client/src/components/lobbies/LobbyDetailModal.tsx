@@ -27,6 +27,7 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { formatTemplate, localizeApiError } from '../../i18n/helpers';
 import { formatFullDate, formatTimeHHMM } from '../../i18n/dateFormat';
 import { api, UserProfile } from '../../services/api';
+import { FEATURES } from '../../config/features';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
 import { resolveFullLocationAddress, isGenericAddress } from '../../utils/geo';
 import { getSportConfig } from '../../config/sports';
@@ -488,20 +489,28 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
           {activeTab === 'info' ? (
             <>
               {/* Organizer Banner (#4036:8253) */}
-              <div className="bg-secondary rounded-[10px] px-3 py-2 flex items-center gap-3">
+              <div
+                data-testid="lobby-organizer-banner"
+                className="bg-secondary rounded-[10px] px-3 py-2 flex items-center gap-3"
+              >
                 <Avatar className="w-12 h-12 rounded-full shrink-0">
                   <AvatarFallback className="bg-mint-surface text-brand-dark font-bold text-base">
                     {getInitials(lobby.creator?.full_name, t.playMod.playerInitialFallback)}
                   </AvatarFallback>
                 </Avatar>
-                <div className="min-w-0 flex-1">
-                  <div className="text-base font-semibold text-foreground leading-6 truncate">
+                <div className="min-w-0 flex-1 flex flex-col justify-center">
+                  <div
+                    data-testid="lobby-organizer-name"
+                    className="text-base font-semibold text-foreground leading-6 truncate"
+                  >
                     {lobby.creator?.full_name || t.playMod.organizerFallback}
                   </div>
-                  <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
-                    <span>5.0</span>
-                  </div>
+                  {FEATURES.RATINGS_ENABLED && (
+                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                      <span>5.0</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -671,6 +680,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                     <button
                       key={p.id}
                       type="button"
+                      data-testid="lobby-accepted-participant"
                       onClick={() => setSelectedParticipant(p)}
                       className="w-full py-2 flex items-center gap-3 text-left hover:opacity-80 transition-opacity cursor-pointer"
                     >
@@ -679,14 +689,19 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                           {getInitials(p.user?.full_name, t.playMod.playerInitialFallback)}
                         </AvatarFallback>
                       </Avatar>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-base font-semibold text-foreground leading-5 truncate">
+                      <div className="min-w-0 flex-1 flex flex-col justify-center">
+                        <div
+                          data-testid="lobby-participant-name"
+                          className="text-base font-semibold text-foreground leading-5 truncate"
+                        >
                           {p.user?.full_name || t.playMod.participantFallback}
                         </div>
-                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                          <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />
-                          <span>5.0</span>
-                        </div>
+                        {FEATURES.RATINGS_ENABLED && (
+                          <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                            <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />
+                            <span>5.0</span>
+                          </div>
+                        )}
                       </div>
                     </button>
                   ))}

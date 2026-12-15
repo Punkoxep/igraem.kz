@@ -28,6 +28,7 @@ import { Language } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
 import { localizeSportName } from '../i18n/helpers';
 import { formatDayMonth, formatTimeHHMM } from '../i18n/dateFormat';
+import { FEATURES } from '../config/features';
 import {
   EXTRA_PLAY_SPORTS,
   getSportConfig,
@@ -605,20 +606,28 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                 </div>
 
                 {/* Organizer Footer */}
-                <div className="flex items-center gap-1.5 pt-0.5">
+                <div
+                  data-testid="play-card-organizer"
+                  className="flex items-center gap-2 pt-0.5"
+                >
                   <Avatar className="w-8 h-8 rounded-full shrink-0">
                     <AvatarFallback className="bg-mint-surface text-brand-dark text-xs font-semibold">
                       {getInitials(lobby.creator?.full_name, t.playMod.playerInitialFallback)}
                     </AvatarFallback>
                   </Avatar>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-foreground truncate">
+                  <div className="min-w-0 flex-1 flex flex-col justify-center">
+                    <div
+                      data-testid="play-card-organizer-name"
+                      className="text-sm font-medium text-foreground leading-5 truncate"
+                    >
                       {lobby.creator?.full_name || t.playMod.organizerFallback}
                     </div>
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
-                      <span>5.0</span>
-                    </div>
+                    {FEATURES.RATINGS_ENABLED && (
+                      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                        <span>5.0</span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </button>

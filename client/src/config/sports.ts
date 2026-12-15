@@ -15,7 +15,7 @@ export interface SportConfigItem {
 
 export interface ExtraPlaySportItem {
   id: string;
-  labelKey: 'tennis' | 'workout' | 'litrbol' | 'dota2' | 'cs';
+  labelKey: 'tennis' | 'workout' | 'dota2' | 'cs';
   label: string;
   icon: string;
   keywords: readonly string[];
@@ -24,7 +24,6 @@ export interface ExtraPlaySportItem {
 export const EXTRA_PLAY_SPORTS: ExtraPlaySportItem[] = [
   { id: 'tennis', labelKey: 'tennis', label: 'Tennis', icon: '🎾', keywords: EXTRA_SPORT_KEYWORDS.tennis },
   { id: 'workout', labelKey: 'workout', label: 'Workout', icon: '💪', keywords: EXTRA_SPORT_KEYWORDS.workout },
-  { id: 'litrbol', labelKey: 'litrbol', label: 'Litrbol', icon: '🍻', keywords: EXTRA_SPORT_KEYWORDS.litrbol },
   { id: 'dota2', labelKey: 'dota2', label: 'Dota 2', icon: '🎮', keywords: EXTRA_SPORT_KEYWORDS.dota2 },
   { id: 'cs', labelKey: 'cs', label: 'Counter Strike', icon: '🎯', keywords: EXTRA_SPORT_KEYWORDS.cs },
 ];
@@ -37,7 +36,6 @@ export const SPORT_CONFIG: Record<string, SportConfigItem> = {
   TABLE_TENNIS: { id: 'table_tennis', label: 'Table tennis', icon: '🏓', emoji: '🏓' },
   TENNIS: { id: 'tennis', label: 'Tennis', icon: '🎾', emoji: '🎾' },
   WORKOUT: { id: 'workout', label: 'Workout', icon: '💪', emoji: '💪' },
-  LITRBOL: { id: 'litrbol', label: 'Litrbol', icon: '🍻', emoji: '🍻' },
   DOTA2: { id: 'dota2', label: 'Dota 2', icon: '🎮', emoji: '🎮' },
   CS: { id: 'cs', label: 'Counter Strike', icon: '🎯', emoji: '🎯' },
   OTHER: { id: 'other', label: 'Other', icon: '🏆', emoji: '🏆' },

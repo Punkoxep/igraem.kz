@@ -20,7 +20,6 @@ export type SportType =
   | 'table_tennis'
   | 'tennis'
   | 'workout'
-  | 'litrbol'
   | 'dota2'
   | 'cs'
   | 'other'

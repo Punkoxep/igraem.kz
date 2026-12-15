@@ -174,7 +174,6 @@ export const baseRu = {
   extraSports: {
     tennis: 'Большой теннис',
     workout: 'Workout',
-    litrbol: 'Литрбол',
     dota2: 'Dota 2',
     cs: 'Counter Strike',
   },
@@ -596,7 +595,6 @@ export const baseKk: BaseLocale = {
   extraSports: {
     tennis: 'Үлкен теннис',
     workout: 'Workout',
-    litrbol: 'Литрбол',
     dota2: 'Dota 2',
     cs: 'Counter Strike',
   },
@@ -1009,7 +1007,6 @@ export const baseEn: BaseLocale = {
   extraSports: {
     tennis: 'Tennis',
     workout: 'Workout',
-    litrbol: 'Litrbol',
     dota2: 'Dota 2',
     cs: 'Counter Strike',
   },

@@ -7,7 +7,6 @@
 export const EXTRA_SPORT_KEYWORDS = {
   tennis: ['tennis', 'теннис', 'тенис'],
   workout: ['workout', 'воркаут'],
-  litrbol: ['litrbol', 'литрбол'],
   dota2: ['dota', 'дота'],
   cs: ['counter strike', 'cs', 'кс'],
 } as const;

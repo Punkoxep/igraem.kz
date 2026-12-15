@@ -78,7 +78,6 @@ export function localizeSportName(
   if (key === 'table_tennis') return t.tableTennis;
   if (key === 'tennis') return t.extraSports.tennis;
   if (key === 'workout') return t.extraSports.workout;
-  if (key === 'litrbol') return t.extraSports.litrbol;
   if (key === 'dota2') return t.extraSports.dota2;
   if (key === 'cs') return t.extraSports.cs;
   if (key === 'other') return t.otherSport;

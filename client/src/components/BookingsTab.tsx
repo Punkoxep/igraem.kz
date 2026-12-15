@@ -7,6 +7,9 @@ import { api, UserProfile, SportEvent } from '../services/api';
 import { isFeatureEnabled } from '../config/features';
 import { EventDetailModal } from './events/EventDetailModal';
 import { getSportConfig, getSportIcon, getSportLabel } from '../config/sports';
+import { Language } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
+import { formatTemplate, getIntlLocale, localizeApiError } from '../i18n/helpers';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -32,9 +35,9 @@ function formatTimeHHMM(iso: string): string {
   }
 }
 
-function formatSportWithIcon(sport?: string, customSportName?: string | null): string {
+function formatSportWithIcon(sport?: string, customSportName?: string | null, lang?: Language): string {
   const icon = getSportIcon(sport);
-  const label = getSportLabel(sport, customSportName);
+  const label = getSportLabel(sport, customSportName, lang);
   return `${icon} ${label}`;
 }
 
@@ -73,6 +76,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
   onSelectVenueForBooking,
   userProfile,
 }) => {
+  const { lang, t } = useLanguage();
   const showEvents = isFeatureEnabled('events_tournaments', userProfile);
   const [activeSubTab, setActiveSubTab] = useState<'upcoming' | 'past' | 'events'>('upcoming');
 
@@ -242,12 +246,12 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
           coords ? { eventId, latitude: coords.latitude, longitude: coords.longitude } : { eventId }
         );
         if (res.success) {
-          setUnlockToast({ text: res.message || 'Замок успешно открыт!', type: 'success' });
+          setUnlockToast({ text: localizeApiError(res.message, lang, t.bookingMod.lockUnlockedSuccess), type: 'success' });
         } else {
-          setUnlockToast({ text: res.message || 'Не удалось открыть замок', type: 'error' });
+          setUnlockToast({ text: localizeApiError(res.message, lang, t.app.unlockFailed), type: 'error' });
         }
       } catch (err: any) {
-        setUnlockToast({ text: err.message || 'Ошибка сети при открытии замка', type: 'error' });
+        setUnlockToast({ text: localizeApiError(err.message, lang, t.bookingMod.lockNetworkError), type: 'error' });
       } finally {
         setUnlockingEventId(null);
         setTimeout(() => setUnlockToast(null), 5000);
@@ -267,7 +271,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
   const getEventUnlockStatus = (ev: SportEvent) => {
     if (ev.status !== 'APPROVED') {
-      return { canUnlock: false, message: 'Мероприятие не одобрено' };
+      return { canUnlock: false, message: t.bookingMod.eventNotApproved };
     }
 
     const now = new Date();
@@ -280,9 +284,9 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
     if (!isSameDay) {
       if (evDate.getTime() < now.getTime()) {
-        return { canUnlock: false, message: 'Мероприятие завершено' };
+        return { canUnlock: false, message: t.bookingMod.eventFinished };
       }
-      return { canUnlock: false, message: 'Открытие замка в день мероприятия' };
+      return { canUnlock: false, message: t.bookingMod.eventUnlockSameDay };
     }
 
     const [startH, startM] = ev.start_time.split(':').map(Number);
@@ -298,14 +302,14 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
       const h = Math.floor(Math.max(0, unlockStartMin) / 60);
       const m = Math.max(0, unlockStartMin) % 60;
       const timeStr = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-      return { canUnlock: false, message: `Доступ к замку откроется в ${timeStr} (за 30 мин)` };
+      return { canUnlock: false, message: formatTemplate(t.bookingMod.eventUnlockAt, { time: timeStr }) };
     }
 
     if (currentMin > endMin) {
-      return { canUnlock: false, message: 'Время мероприятия завершилось' };
+      return { canUnlock: false, message: t.bookingMod.eventTimeEnded };
     }
 
-    return { canUnlock: true, message: 'Открыть замок площадки' };
+    return { canUnlock: true, message: t.bookingMod.openGroundLockBtn };
   };
 
   const renderStatusBadge = (status: string) => {
@@ -313,25 +317,25 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
       case 'APPROVED':
         return (
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-            Одобрено
+            {t.bookingMod.eventStatusApproved}
           </span>
         );
       case 'PENDING':
         return (
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-            На модерации
+            {t.bookingMod.eventStatusPending}
           </span>
         );
       case 'REJECTED':
         return (
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-            Отклонено
+            {t.declined}
           </span>
         );
       case 'COMPLETED':
         return (
           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
-            Завершено
+            {t.bookingMod.eventStatusCompleted}
           </span>
         );
       default:
@@ -359,7 +363,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
         </div>
       )}
 
-      {/* Segmented Control Header strictly matching Figma #4161:3282 (Предстоящие | Прошедшие) */}
+      {/* Segmented Control Header strictly matching Figma #4161:3282 (Upcoming | Past) */}
       <div className="shrink-0 bg-background px-4 py-3 border-b border-border sticky top-0 z-10 w-full">
         <Tabs
           value={activeSubTab}
@@ -371,13 +375,13 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
               value="upcoming"
               className="flex-1 h-full rounded-none text-sm font-medium data-[state=active]:bg-emerald-tint data-[state=active]:text-brand-dark data-[state=active]:shadow-none"
             >
-              Предстоящие
+              {t.upcoming}
             </TabsTrigger>
             <TabsTrigger
               value="past"
               className="flex-1 h-full rounded-none text-sm font-medium data-[state=active]:bg-emerald-tint data-[state=active]:text-brand-dark data-[state=active]:shadow-none"
             >
-              Прошедшие
+              {t.past}
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -385,16 +389,16 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto pb-8">
-        {/* Sub-Tab 1: Предстоящие */}
+        {/* Sub-Tab 1: Upcoming */}
         {activeSubTab === 'upcoming' && (
           <div className="divide-y divide-border">
             {upcomingActivities.length === 0 ? (
               <div className="p-4">
                 <div className="bg-background rounded-xl border border-border p-8 text-center space-y-2.5 shadow-xs w-full animate-fade-in">
                   <Calendar className="w-10 h-10 text-muted-foreground/40 mx-auto stroke-[1.5]" />
-                  <p className="text-foreground font-semibold text-sm">У вас пока нет предстоящих игр и сборов</p>
+                  <p className="text-foreground font-semibold text-sm">{t.bookingMod.noUpcomingGamesTitle}</p>
                   <p className="text-muted-foreground text-xs max-w-xs mx-auto leading-relaxed">
-                    Забронируйте площадку или создайте сбор команды для совместной игры
+                    {t.bookingMod.noUpcomingGamesHint}
                   </p>
                 </div>
               </div>
@@ -418,11 +422,11 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                         <div className="space-y-1 min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-xs font-normal border-0">
-                              {formatSportWithIcon(b.sport)}
+                              {formatSportWithIcon(b.sport, undefined, lang)}
                             </Badge>
                             {isActive && (
                               <Badge className="rounded-full px-2 py-0.5 text-xs font-medium bg-mint-surface text-brand-dark border-0">
-                                Уже идёт
+                                {t.bookingMod.alreadyOngoingBadge}
                               </Badge>
                             )}
                           </div>
@@ -436,7 +440,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                         </div>
 
                         <div className="shrink-0 self-end flex items-center gap-0.5 text-brand-dark font-medium text-xs pt-1">
-                          <span>К брони</span>
+                          <span>{t.goToBookingShort}</span>
                           <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                         </div>
                       </div>
@@ -451,12 +455,12 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                   const participant = l.participants?.find((p) => p.userId === userProfile?.id);
                   const isPending = participant?.status === 'PENDING';
                   const approvedCount = l.approvedCount || l.participants?.filter((p) => p.status === 'APPROVED').length || 1;
-                  const sportLabel = formatSportWithIcon(l.sportType, l.customSportName);
+                  const sportLabel = formatSportWithIcon(l.sportType, l.customSportName, lang);
 
                   const startDateStr = formatDateDDMMYYYY(l.startTime.slice(0, 10));
                   const timeSlotStr = `${formatTimeHHMM(l.startTime)} – ${formatTimeHHMM(l.endTime)}`;
-                  const locationTitle = l.ground?.name || (!isGenericAddress(l.customAddress) ? l.customAddress : 'Дворовая площадка');
-                  const locationSub = l.ground?.address || (l.ground ? '' : 'Своя локация на карте');
+                  const locationTitle = l.ground?.name || (!isGenericAddress(l.customAddress) ? l.customAddress : t.bookingMod.yardGroundFallback);
+                  const locationSub = l.ground?.address || (l.ground ? '' : t.app.customLocationOnMap);
 
                   return (
                     <button
@@ -473,24 +477,24 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                         <div className="space-y-1 min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <Badge className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-mint-surface text-brand-dark border-0">
-                              👥 Сбор ({approvedCount}/{l.targetPlayers})
+                              👥 {t.bookingMod.lobbyBadgePrefix} ({approvedCount}/{l.targetPlayers})
                             </Badge>
                             <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
                               {sportLabel}
                             </Badge>
                             {isCreator ? (
                               <Badge variant="outline" className="rounded-full px-2 py-0.5 text-[10px]">
-                                Создатель
+                                {t.bookingMod.creatorBadge}
                               </Badge>
                             ) : isPending ? (
                               <Badge className="rounded-full px-2 py-0.5 text-[10px] bg-warning-surface text-warning-foreground border-0">
-                                На рассмотрении
+                                {t.bookingMod.underReviewBadge}
                               </Badge>
                             ) : null}
                             {isActive && (
                               <Badge className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-mint-surface text-brand-dark border-0 gap-1">
                                 <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
-                                <span>Уже идёт</span>
+                                <span>{t.bookingMod.alreadyOngoingBadge}</span>
                               </Badge>
                             )}
                           </div>
@@ -505,7 +509,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                         </div>
 
                         <div className="shrink-0 self-end flex items-center gap-0.5 text-brand-dark font-medium text-xs pt-1">
-                          <span>К сбору</span>
+                          <span>{t.bookingMod.toLobbyShort}</span>
                           <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                         </div>
                       </div>
@@ -518,16 +522,16 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
           </div>
         )}
 
-        {/* Sub-Tab 2: Прошедшие */}
+        {/* Sub-Tab 2: Past */}
         {activeSubTab === 'past' && (
           <div className="divide-y divide-border">
             {pastActivities.length === 0 ? (
               <div className="p-4">
                 <div className="bg-background rounded-xl border border-border p-8 text-center space-y-2.5 shadow-xs w-full animate-fade-in">
                   <Clock className="w-10 h-10 text-muted-foreground/40 mx-auto stroke-[1.5]" />
-                  <p className="text-foreground font-semibold text-sm">У вас пока нет прошедших игр</p>
+                  <p className="text-foreground font-semibold text-sm">{t.bookingMod.noPastGamesTitle}</p>
                   <p className="text-muted-foreground text-xs max-w-xs mx-auto leading-relaxed">
-                    Здесь будут сохраняться ваши завершённые игры для быстрого повторного бронирования
+                    {t.bookingMod.noPastGamesHint}
                   </p>
                 </div>
               </div>
@@ -545,7 +549,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                       <div className="flex items-start justify-between gap-3">
                         <div className="space-y-1 min-w-0 flex-1">
                           <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
-                            {formatSportWithIcon(b.sport)}
+                            {formatSportWithIcon(b.sport, undefined, lang)}
                           </Badge>
                           <h3 className="text-base font-semibold text-foreground leading-snug group-hover:text-brand-dark transition-colors">
                             {b.venueTitle}
@@ -558,7 +562,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
                         <div className="shrink-0 self-end flex items-center gap-1 text-brand-dark font-medium text-xs pt-1">
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Повторить</span>
+                          <span>{t.repeatShort}</span>
                         </div>
                       </div>
                     </button>
@@ -567,10 +571,10 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
                 if (item.type === 'LOBBY' && item.lobby) {
                   const l = item.lobby;
-                  const sportLabel = formatSportWithIcon(l.sportType, l.customSportName);
+                  const sportLabel = formatSportWithIcon(l.sportType, l.customSportName, lang);
                   const startDateStr = formatDateDDMMYYYY(l.startTime.slice(0, 10));
                   const timeSlotStr = `${formatTimeHHMM(l.startTime)} – ${formatTimeHHMM(l.endTime)}`;
-                  const locationTitle = l.ground?.name || (!isGenericAddress(l.customAddress) ? l.customAddress : 'Дворовая площадка');
+                  const locationTitle = l.ground?.name || (!isGenericAddress(l.customAddress) ? l.customAddress : t.bookingMod.yardGroundFallback);
 
                   return (
                     <button
@@ -583,14 +587,14 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                         <div className="space-y-1 min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
-                              👥 Сбор команды
+                              👥 {t.bookingMod.teamGatheringBadge}
                             </Badge>
                             <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
                               {sportLabel}
                             </Badge>
                             {l.isGameVerified && (
                               <Badge className="rounded-full px-2 py-0.5 text-[10px] bg-mint-surface text-brand-dark border-0">
-                                ✓ Игра состоялась
+                                ✓ {t.bookingMod.gameVerifiedBadge}
                               </Badge>
                             )}
                           </div>
@@ -604,7 +608,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                         </div>
 
                         <div className="shrink-0 self-end flex items-center gap-0.5 text-brand-dark font-medium text-xs pt-1">
-                          <span>Чат</span>
+                          <span>{t.bookingMod.chatShort}</span>
                           <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                         </div>
                       </div>
@@ -617,31 +621,31 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
           </div>
         )}
 
-        {/* Sub-Tab 3: Мероприятия и Турниры */}
+        {/* Sub-Tab 3: Events and Tournaments */}
         {activeSubTab === 'events' && (
           <div className="p-4 space-y-4">
             {eventsLoading ? (
               <div className="p-12 text-center flex flex-col items-center justify-center gap-2">
                 <Loader2 className="w-6 h-6 text-emerald-500 animate-spin" />
-                <span className="text-xs text-slate-500">Загрузка мероприятий...</span>
+                <span className="text-xs text-slate-500">{t.bookingMod.loadingEvents}</span>
               </div>
             ) : totalEventsCount === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center space-y-2.5 shadow-xs w-full animate-fade-in my-2">
                 <Trophy className="w-10 h-10 text-amber-400 mx-auto stroke-1.5" />
-                <p className="text-slate-800 font-bold text-sm">У вас пока нет мероприятий и турниров</p>
+                <p className="text-slate-800 font-bold text-sm">{t.bookingMod.noEventsTitle}</p>
                 <p className="text-slate-500 text-xs max-w-xs mx-auto leading-relaxed">
-                  Организуйте свой турнир на любой доступной площадке или присоединяйтесь по ссылке-приглашению!
+                  {t.bookingMod.noEventsHint}
                 </p>
               </div>
             ) : (
               <>
-                {/* 1. Организованные мной */}
+                {/* 1. Organized by me */}
                 {organizedEvents.length > 0 && (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2 px-1">
                       <Trophy className="w-4 h-4 text-emerald-600" />
                       <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                        Организованные мной ({organizedEvents.length})
+                        {t.bookingMod.organizedByMeTitle} ({organizedEvents.length})
                       </h4>
                     </div>
                     {organizedEvents.map((ev) => {
@@ -657,7 +661,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                               <div className="flex items-center gap-2 flex-wrap">
                                 {renderStatusBadge(ev.status)}
                                 <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200/60">
-                                  👑 Вы организатор
+                                  👑 {t.bookingMod.youAreOrganizerBadge}
                                 </span>
                               </div>
                               <h3 
@@ -670,10 +674,10 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                                 <p className="text-xs text-slate-500 font-medium">{ev.organization}</p>
                               )}
                               <p className="text-xs text-slate-400 font-medium">
-                                {ev.ground?.name || 'Площадка'} {ev.ground?.address ? `• ${ev.ground.address}` : ''}
+                                {ev.ground?.name || t.app.groundDefaultTitle} {ev.ground?.address ? `• ${ev.ground.address}` : ''}
                               </p>
                               <p className="text-xs text-slate-600 font-semibold flex items-center gap-2">
-                                <span>{ev.date ? new Date(ev.date).toLocaleDateString('ru-RU') : ''}</span>
+                                <span>{ev.date ? new Date(ev.date).toLocaleDateString(getIntlLocale(lang)) : ''}</span>
                                 <span>•</span>
                                 <span>{ev.start_time} — {ev.end_time}</span>
                               </p>
@@ -681,7 +685,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
                             {ev.logo_url && (
                               <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center p-1 shrink-0">
-                                <img src={ev.logo_url} alt="Logo" className="w-full h-full object-contain rounded-lg" />
+                                <img src={ev.logo_url} alt={ev.title || 'Logo'} className="w-full h-full object-contain rounded-lg" />
                               </div>
                             )}
                           </div>
@@ -697,7 +701,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                                   className="px-4 py-2 rounded-xl bg-[#00B050] hover:bg-[#009644] text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
                                 >
                                   {isUnlocking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Key className="w-3.5 h-3.5" />}
-                                  <span>Открыть замок площадки</span>
+                                  <span>{t.bookingMod.openGroundLockBtn}</span>
                                 </button>
                               ) : (
                                 <span className="text-[11px] text-slate-500 font-medium italic">
@@ -711,7 +715,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                               onClick={() => setSelectedDetailEvent(ev)}
                               className="text-[#00B050] hover:text-[#009644] font-bold text-xs flex items-center gap-0.5 ml-auto transition cursor-pointer"
                             >
-                              <span>Подробнее</span>
+                              <span>{t.bookingMod.detailsBtn}</span>
                               <ChevronRight className="w-4 h-4" />
                             </button>
                           </div>
@@ -721,13 +725,13 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                   </div>
                 )}
 
-                {/* 2. Мое участие в мероприятиях */}
+                {/* 2. My participation in events */}
                 {participatingEvents.length > 0 && (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2 px-1">
                       <Users className="w-4 h-4 text-blue-600" />
                       <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                        Мое участие ({participatingEvents.length})
+                        {t.bookingMod.myParticipationTitle} ({participatingEvents.length})
                       </h4>
                     </div>
                     {participatingEvents.map((ev) => {
@@ -743,7 +747,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                               <div className="flex items-center gap-2 flex-wrap">
                                 {renderStatusBadge(ev.status)}
                                 <span className="inline-block px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold border border-blue-200/60">
-                                  👥 Участник
+                                  👥 {t.bookingMod.participantBadge}
                                 </span>
                               </div>
                               <h3 
@@ -756,10 +760,10 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                                 <p className="text-xs text-slate-500 font-medium">{ev.organization}</p>
                               )}
                               <p className="text-xs text-slate-400 font-medium">
-                                {ev.ground?.name || 'Площадка'} {ev.ground?.address ? `• ${ev.ground.address}` : ''}
+                                {ev.ground?.name || t.app.groundDefaultTitle} {ev.ground?.address ? `• ${ev.ground.address}` : ''}
                               </p>
                               <p className="text-xs text-slate-600 font-semibold flex items-center gap-2">
-                                <span>{ev.date ? new Date(ev.date).toLocaleDateString('ru-RU') : ''}</span>
+                                <span>{ev.date ? new Date(ev.date).toLocaleDateString(getIntlLocale(lang)) : ''}</span>
                                 <span>•</span>
                                 <span>{ev.start_time} — {ev.end_time}</span>
                               </p>
@@ -767,7 +771,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
 
                             {ev.logo_url && (
                               <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center p-1 shrink-0">
-                                <img src={ev.logo_url} alt="Logo" className="w-full h-full object-contain rounded-lg" />
+                                <img src={ev.logo_url} alt={ev.title || 'Logo'} className="w-full h-full object-contain rounded-lg" />
                               </div>
                             )}
                           </div>
@@ -782,7 +786,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                                   className="px-4 py-2 rounded-xl bg-[#00B050] hover:bg-[#009644] text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
                                 >
                                   {isUnlocking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Key className="w-3.5 h-3.5" />}
-                                  <span>Открыть замок</span>
+                                  <span>{t.bookingMod.openLockShortBtn}</span>
                                 </button>
                               ) : (
                                 <span className="text-[11px] text-slate-500 font-medium italic">
@@ -796,7 +800,7 @@ export const BookingsTab: React.FC<BookingsTabProps> = ({
                               onClick={() => setSelectedDetailEvent(ev)}
                               className="text-[#00B050] hover:text-[#009644] font-bold text-xs flex items-center gap-0.5 ml-auto transition cursor-pointer"
                             >
-                              <span>Подробнее</span>
+                              <span>{t.bookingMod.detailsBtn}</span>
                               <ChevronRight className="w-4 h-4" />
                             </button>
                           </div>

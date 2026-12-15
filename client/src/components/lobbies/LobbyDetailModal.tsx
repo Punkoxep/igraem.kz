@@ -22,7 +22,9 @@ import {
   Star,
 } from 'lucide-react';
 import { PickupLobby, LobbyParticipant, LobbyMessage } from '../../types';
-import { Language, translations } from '../../i18n/translations';
+import { Language } from '../../i18n/translations';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { formatTemplate, getIntlLocale, localizeApiError } from '../../i18n/helpers';
 import { api, UserProfile } from '../../services/api';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
 import { resolveFullLocationAddress, isGenericAddress } from '../../utils/geo';
@@ -43,11 +45,11 @@ interface LobbyDetailModalProps {
   currentLang?: Language;
 }
 
-function getInitials(name?: string | null): string {
-  if (!name) return 'И';
+function getInitials(name?: string | null, fallback = 'P'): string {
+  if (!name) return fallback;
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return parts[0]?.slice(0, 2).toUpperCase() || 'И';
+  return parts[0]?.slice(0, 2).toUpperCase() || fallback;
 }
 
 export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
@@ -57,9 +59,9 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
   currentUser,
   userCoords,
   onLobbyUpdated,
-  currentLang = 'ru',
+  currentLang,
 }) => {
-  const t = translations[currentLang];
+  const { lang, t } = useLanguage(currentLang);
 
   const [lobby, setLobby] = useState<PickupLobby | null>(null);
   const [messages, setMessages] = useState<LobbyMessage[]>([]);
@@ -93,7 +95,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
     if (!lobby || lobby.ground) return;
     if (lobby.customLat && lobby.customLng && isGenericAddress(lobby.customAddress)) {
       let isMounted = true;
-      resolveFullLocationAddress(lobby.customLat, lobby.customLng)
+      resolveFullLocationAddress(lobby.customLat, lobby.customLng, lang)
         .then((formatted) => {
           if (isMounted && formatted && !isGenericAddress(formatted)) {
             setResolvedAddress(formatted);
@@ -116,11 +118,11 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
         setLobby(res.data);
         if (onLobbyUpdated) onLobbyUpdated(res.data);
       } else if (!silent) {
-        setError(res.message || 'Не удалось загрузить данные сбора');
+        setError(localizeApiError(res.message, lang, t.playMod.loadLobbyFailed));
       }
     } catch (err: any) {
       if (!silent) {
-        setError(err.message || 'Ошибка сети при загрузке сбора');
+        setError(localizeApiError(err?.message, lang, t.playMod.loadLobbyNetworkError));
       } else {
         console.warn('[LobbyDetailModal] silent fetch error:', err);
       }
@@ -207,29 +209,29 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
     try {
       const res = await api.requestJoinLobby(lobby.id);
       if (res.success) {
-        setSuccessToast('Заявка на участие отправлена');
+        setSuccessToast(t.playMod.joinRequestSentToast);
         setTimeout(() => setSuccessToast(null), 4000);
         await fetchLobby(true);
       } else {
-        setError(res.message || 'Ошибка подачи заявки');
+        setError(localizeApiError(res.message, lang, t.playMod.joinRequestError));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка сети');
+      setError(localizeApiError(err?.message, lang, t.playMod.networkError));
     }
   };
 
   const handleLeaveLobby = async () => {
-    if (!lobby || !confirm('Вы уверены, что хотите выйти из этого сбора?')) return;
+    if (!lobby || !confirm(t.playMod.confirmLeaveLobby)) return;
     setError(null);
     try {
       const res = await api.leaveLobby(lobby.id);
       if (res.success) {
         await fetchLobby(true);
       } else {
-        setError(res.message || 'Не удалось покинуть сбор');
+        setError(localizeApiError(res.message, lang, t.playMod.leaveLobbyFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка сети');
+      setError(localizeApiError(err?.message, lang, t.playMod.networkError));
     }
   };
 
@@ -262,37 +264,36 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
     try {
       const res = await api.respondLobbyParticipant(lobby.id, userId, action);
       if (res.success) {
-        setSuccessToast(action === 'APPROVE' ? 'Игрок принят в команду' : 'Заявка отклонена');
+        setSuccessToast(
+          action === 'APPROVE' ? t.playMod.playerApprovedToast : t.playMod.requestDeclinedToast
+        );
         setTimeout(() => setSuccessToast(null), 4000);
         await fetchLobby(true);
       } else {
-        setError(res.message || 'Ошибка обновления заявки');
+        setError(localizeApiError(res.message, lang, t.playMod.updateRequestError));
         await fetchLobby(true);
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка сети');
+      setError(localizeApiError(err?.message, lang, t.playMod.networkError));
       await fetchLobby(true);
     }
   };
 
   const handleCancelLobby = async () => {
-    if (
-      !lobby ||
-      !confirm('Вы действительно хотите отменить этот сбор игроков? Бронь слота будет аннулирована.')
-    ) {
+    if (!lobby || !confirm(t.playMod.confirmCancelLobby)) {
       return;
     }
     setError(null);
     try {
       const res = await api.cancelLobby(lobby.id);
       if (res.success) {
-        setSuccessToast('Сбор игроков отменён');
+        setSuccessToast(t.playMod.lobbyCancelledToast);
         await fetchLobby(true);
       } else {
-        setError(res.message || 'Не удалось отменить сбор');
+        setError(localizeApiError(res.message, lang, t.playMod.cancelLobbyFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка сети');
+      setError(localizeApiError(err?.message, lang, t.playMod.networkError));
     }
   };
 
@@ -302,13 +303,13 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
 
     const text = newMessage.trim();
     const textVal = sanitizeAndValidateInput(text, {
-      fieldName: 'Сообщение',
+      fieldName: t.playMod.messageField,
       required: true,
       minLength: 1,
       maxLength: 500,
     });
     if (!textVal.isValid) {
-      setError(textVal.error || 'Сообщение содержит недопустимые символы');
+      setError(textVal.error || t.playMod.invalidMessageError);
       return;
     }
 
@@ -332,7 +333,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
     const unlockWindowStart = new Date(new Date(lobby.startTime).getTime() - 30 * 60 * 1000);
     const unlockWindowEnd = new Date(lobby.endTime);
     if (now < unlockWindowStart || now > unlockWindowEnd) {
-      setError('Замок можно открыть только за 30 минут до начала и до окончания игры');
+      setError(t.playMod.unlockWindowError);
       return;
     }
 
@@ -347,12 +348,16 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
         longitude: userCoords?.lng,
       });
       if (res.success) {
-        setUnlockMessage(res.message || 'Замок корта успешно открыт!');
+        setUnlockMessage(
+          res.message
+            ? localizeApiError(res.message, lang, t.playMod.lockUnlockedToast)
+            : t.playMod.lockUnlockedToast
+        );
       } else {
-        setError(res.message || 'Ошибка открытия замка');
+        setError(localizeApiError(res.message, lang, t.playMod.unlockError));
       }
     } catch (err: any) {
-      setError(err.message || 'Не удалось открыть замок');
+      setError(localizeApiError(err?.message, lang, t.playMod.unlockFailed));
     } finally {
       setIsUnlocking(false);
     }
@@ -379,10 +384,10 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
         setIsVerifying(false);
         await fetchLobby(true);
       } else {
-        setError(res.message || 'Ошибка подтверждения игры');
+        setError(localizeApiError(res.message, lang, t.playMod.verifyError));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка сети');
+      setError(localizeApiError(err?.message, lang, t.playMod.networkError));
     } finally {
       setIsSubmittingVerify(false);
     }
@@ -393,7 +398,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[1px]">
         <div className="relative w-[95vw] max-w-[402px] bg-background rounded-[14px] border border-border p-8 flex flex-col items-center gap-3 shadow-xl">
           <Loader2 className="w-7 h-7 animate-spin text-primary" />
-          <p className="text-sm font-medium text-muted-foreground">Загрузка предложения...</p>
+          <p className="text-sm font-medium text-muted-foreground">{t.playMod.loadingOffer}</p>
         </div>
       </div>
     );
@@ -403,7 +408,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
 
   const startDate = new Date(lobby.startTime);
   const endDate = new Date(lobby.endTime);
-  const locale = currentLang === 'en' ? 'en-US' : currentLang === 'kk' ? 'kk-KZ' : 'ru-RU';
+  const locale = getIntlLocale(lang);
   const formattedDate = startDate.toLocaleDateString(locale, {
     day: 'numeric',
     month: 'long',
@@ -414,12 +419,12 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
     minute: '2-digit',
   })} – ${endDate.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}`;
 
-  const sportConfig = getSportConfig(lobby.sportType, lobby.customSportName);
+  const sportConfig = getSportConfig(lobby.sportType, lobby.customSportName, lang);
   const locationDisplay = lobby.ground
     ? `${lobby.ground.name}, ${lobby.ground.address}`
     : resolvedAddress ||
       (!isGenericAddress(lobby.customAddress) ? lobby.customAddress : null) ||
-      'Точка на карте';
+      t.playMod.pointOnMap;
 
   const unlockWindowStart = new Date(new Date(lobby.startTime).getTime() - 30 * 60 * 1000);
   const unlockWindowEnd = new Date(lobby.endTime);
@@ -445,7 +450,11 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                 className="h-7 px-2.5 rounded-full text-xs gap-1 shadow-none"
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                <span>{activeTab === 'chat' ? 'Детали' : `Чат${messages.length > 0 ? ` (${messages.length})` : ''}`}</span>
+                <span>
+                  {activeTab === 'chat'
+                    ? t.playMod.detailsTab
+                    : `${t.playMod.chatTab}${messages.length > 0 ? ` (${messages.length})` : ''}`}
+                </span>
               </Button>
             )}
           </div>
@@ -490,12 +499,12 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
               <div className="bg-secondary rounded-[10px] px-3 py-2 flex items-center gap-3">
                 <Avatar className="w-12 h-12 rounded-full shrink-0">
                   <AvatarFallback className="bg-mint-surface text-brand-dark font-bold text-base">
-                    {getInitials(lobby.creator?.full_name)}
+                    {getInitials(lobby.creator?.full_name, t.playMod.playerInitialFallback)}
                   </AvatarFallback>
                 </Avatar>
                 <div className="min-w-0 flex-1">
                   <div className="text-base font-semibold text-foreground leading-6 truncate">
-                    {lobby.creator?.full_name || 'Организатор'}
+                    {lobby.creator?.full_name || t.playMod.organizerFallback}
                   </div>
                   <div className="flex items-center gap-1 text-xs text-muted-foreground">
                     <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
@@ -555,10 +564,10 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-foreground leading-tight">
-                        Электронный замок TTLock
+                        {t.playMod.smartLockTitle}
                       </div>
                       <div className="text-[11px] text-brand-dark leading-tight truncate">
-                        {isWithinUnlockWindow ? 'Доступ открыт' : 'Доступ за 30 мин до игры'}
+                        {isWithinUnlockWindow ? t.playMod.lockAccessOpen : t.playMod.lockAccessWait}
                       </div>
                     </div>
                   </div>
@@ -575,12 +584,12 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                       ) : (
                         <KeyRound className="w-3.5 h-3.5" />
                       )}
-                      <span>Открыть</span>
+                      <span>{t.unlock}</span>
                     </Button>
                   ) : (
                     <Button type="button" size="sm" variant="secondary" disabled className="h-8 px-2.5 rounded-[8px] text-xs gap-1 shrink-0">
                       <Lock className="w-3 h-3" />
-                      <span>За 30 мин</span>
+                      <span>{t.playMod.in30Min}</span>
                     </Button>
                   )}
                 </div>
@@ -591,7 +600,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                 <div className="bg-secondary rounded-[10px] px-3 py-2.5 flex items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-muted-foreground">
-                      Инвайт-ссылка для друзей
+                      {t.playMod.inviteLinkLabel}
                     </div>
                     <div className="text-xs font-mono text-foreground truncate">
                       {window.location.origin}/game/invite/{lobby.inviteCode}
@@ -605,7 +614,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                     className="h-8 px-2.5 rounded-[8px] text-xs gap-1 shrink-0"
                   >
                     {copied ? <Check className="w-3.5 h-3.5 text-primary" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copied ? 'Скопировано' : 'Копировать'}</span>
+                    <span>{copied ? t.playMod.copied : t.playMod.copy}</span>
                   </Button>
                 </div>
               )}
@@ -614,7 +623,9 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
               {isCreator && pendingParticipants.length > 0 && (
                 <div className="bg-warning-surface border border-warning-foreground/20 rounded-[10px] p-3 space-y-2">
                   <div className="text-xs font-semibold text-warning-foreground">
-                    Заявки на вступление ({pendingParticipants.length})
+                    {formatTemplate(t.playMod.pendingRequestsCount, {
+                      count: pendingParticipants.length,
+                    })}
                   </div>
                   <div className="space-y-1.5">
                     {pendingParticipants.map((p) => (
@@ -625,11 +636,11 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                         <div className="flex items-center gap-2 min-w-0">
                           <Avatar className="w-7 h-7 rounded-full shrink-0">
                             <AvatarFallback className="bg-secondary text-foreground text-xs font-semibold">
-                              {getInitials(p.user?.full_name)}
+                              {getInitials(p.user?.full_name, t.playMod.playerInitialFallback)}
                             </AvatarFallback>
                           </Avatar>
                           <span className="text-xs font-medium text-foreground truncate">
-                            {p.user?.full_name || 'Пользователь'}
+                            {p.user?.full_name || t.app.userFallback}
                           </span>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -639,12 +650,13 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                             onClick={() => handleRespond(p.userId, 'APPROVE')}
                             className="h-7 px-2.5 rounded-[6px] bg-primary hover:bg-primary/90 text-primary-foreground text-xs"
                           >
-                            Принять
+                            {t.playMod.acceptBtn}
                           </Button>
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
+                            aria-label={t.decline}
                             onClick={() => handleRespond(p.userId, 'REJECT')}
                             className="h-7 w-7 p-0 rounded-[6px] bg-destructive-soft text-destructive hover:bg-destructive/15"
                           >
@@ -672,12 +684,12 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                     >
                       <Avatar className="w-10 h-10 rounded-full shrink-0">
                         <AvatarFallback className="bg-mint-surface text-brand-dark text-sm font-semibold">
-                          {getInitials(p.user?.full_name)}
+                          {getInitials(p.user?.full_name, t.playMod.playerInitialFallback)}
                         </AvatarFallback>
                       </Avatar>
                       <div className="min-w-0 flex-1">
                         <div className="text-base font-semibold text-foreground leading-5 truncate">
-                          {p.user?.full_name || 'Участник'}
+                          {p.user?.full_name || t.playMod.participantFallback}
                         </div>
                         <div className="flex items-center gap-1 text-xs text-muted-foreground">
                           <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />
@@ -694,7 +706,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                 <div className="bg-secondary border border-border rounded-[10px] p-3 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <h4 className="text-xs font-semibold text-foreground">
-                      Отметьте пришедших игроков
+                      {t.playMod.markAttendedPlayers}
                     </h4>
                     <Button
                       type="button"
@@ -716,7 +728,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                           className="flex items-center justify-between p-2 rounded-[8px] bg-background border border-border text-xs cursor-pointer"
                         >
                           <span className="font-medium text-foreground">
-                            {p.user?.full_name || 'Игрок'}
+                            {p.user?.full_name || t.playMod.playerFallback}
                           </span>
                           <Checkbox checked={isChecked} onCheckedChange={() => {}} />
                         </label>
@@ -730,7 +742,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                     className="w-full h-8 rounded-[8px] bg-primary text-primary-foreground text-xs"
                   >
                     {isSubmittingVerify && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
-                    Зафиксировать результаты
+                    {t.playMod.saveResultsBtn}
                   </Button>
                 </div>
               )}
@@ -741,14 +753,14 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
               {!isApproved ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center p-6 text-muted-foreground text-xs gap-2">
                   <Users className="w-8 h-8 opacity-40" />
-                  <p>Чат доступен только принятым участникам</p>
+                  <p>{t.playMod.chatApprovedOnly}</p>
                 </div>
               ) : (
                 <>
                   <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
                     {messages.length === 0 ? (
                       <div className="text-center py-8 text-muted-foreground text-xs">
-                        Сообщений пока нет. Напишите участникам!
+                        {t.playMod.chatEmpty}
                       </div>
                     ) : (
                       messages.map((m) => {
@@ -759,8 +771,8 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                             className={`flex flex-col ${isMy ? 'items-end' : 'items-start'}`}
                           >
                             <span className="text-[10px] text-muted-foreground mb-0.5 px-1">
-                              {m.user?.full_name || 'Игрок'} •{' '}
-                              {new Date(m.createdAt).toLocaleTimeString([], {
+                              {m.user?.full_name || t.playMod.playerFallback} •{' '}
+                              {new Date(m.createdAt).toLocaleTimeString(locale, {
                                 hour: '2-digit',
                                 minute: '2-digit',
                               })}
@@ -784,7 +796,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                   <form onSubmit={handleSendMessage} className="pt-3 border-t border-border flex gap-2">
                     <Input
                       type="text"
-                      placeholder="Написать сообщение..."
+                      placeholder={t.playMod.writeMessagePlaceholder}
                       value={newMessage}
                       onChange={(e) => setNewMessage(e.target.value)}
                       className="flex-1 h-9 rounded-[10px] text-xs"
@@ -792,6 +804,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                     <Button
                       type="submit"
                       size="icon"
+                      aria-label={t.send}
                       disabled={!newMessage.trim() || isSendingMessage}
                       className="h-9 w-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground shrink-0"
                     >
@@ -823,7 +836,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                   onClick={handleStartVerify}
                   className="flex-1 h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium shadow-none"
                 >
-                  Подтвердить
+                  {t.playMod.confirmBtn}
                 </Button>
               )}
               {lobby.status !== 'CANCELLED' && (
@@ -832,7 +845,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                   onClick={handleCancelLobby}
                   className="flex-1 h-9 rounded-[10px] bg-destructive-soft hover:bg-destructive/15 text-destructive text-sm font-medium shadow-none border-0"
                 >
-                  Отменить сбор
+                  {t.playMod.cancelLobbyBtn}
                 </Button>
               )}
             </>
@@ -852,7 +865,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
               onClick={handleLeaveLobby}
               className="flex-1 h-9 rounded-[10px] bg-destructive-soft hover:bg-destructive/15 text-destructive text-sm font-medium shadow-none border-0"
             >
-              Отозвать
+              {t.playMod.withdrawBtn}
             </Button>
           ) : isApproved ? (
             <Button
@@ -860,11 +873,11 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
               onClick={handleLeaveLobby}
               className="flex-1 h-9 rounded-[10px] bg-destructive-soft hover:bg-destructive/15 text-destructive text-sm font-medium shadow-none border-0"
             >
-              Покинуть
+              {t.playMod.leaveBtn}
             </Button>
           ) : (
             <span className="flex-1 text-center text-xs text-destructive font-medium">
-              Заявка отклонена
+              {t.playMod.requestDeclinedStatus}
             </span>
           )}
         </div>
@@ -876,6 +889,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
           <div className="relative w-full max-w-[340px] bg-background rounded-[14px] border border-border shadow-xl p-5 text-center space-y-3">
             <button
               type="button"
+              aria-label={t.close}
               onClick={() => setSelectedParticipant(null)}
               className="absolute top-3.5 right-3.5 w-7 h-7 rounded-[8px] bg-secondary hover:bg-secondary/80 text-muted-foreground flex items-center justify-center cursor-pointer"
             >
@@ -884,12 +898,12 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
 
             <Avatar className="w-14 h-14 mx-auto rounded-full">
               <AvatarFallback className="bg-mint-surface text-brand-dark text-lg font-bold">
-                {getInitials(selectedParticipant.user?.full_name)}
+                {getInitials(selectedParticipant.user?.full_name, t.playMod.playerInitialFallback)}
               </AvatarFallback>
             </Avatar>
 
             <h4 className="text-base font-bold text-foreground">
-              {selectedParticipant.user?.full_name || 'Участник'}
+              {selectedParticipant.user?.full_name || t.playMod.participantFallback}
             </h4>
 
             {(isCreator || selectedParticipant.userId === currentUser?.id) &&

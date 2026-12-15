@@ -41,7 +41,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     },
     {
       id: 'play',
-      label: currentLang === 'kk' ? 'Ойнайық' : currentLang === 'en' ? 'Play' : 'Сыграем',
+      label: t.navPlay,
       icon: Swords,
       isActive: activeTab === 'requests' && !isTournamentsOpen,
       onClick: () => onTabChange('requests'),

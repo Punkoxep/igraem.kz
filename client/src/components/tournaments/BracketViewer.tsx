@@ -2,6 +2,8 @@ import React from 'react';
 import { TournamentMatch } from '../../types';
 import { TeamEmblem } from './TeamEmblem';
 import { Trophy, Clock, MapPin, Award } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { getIntlLocale } from '../../i18n/helpers';
 
 interface BracketViewerProps {
   matches: TournamentMatch[];
@@ -10,14 +12,19 @@ interface BracketViewerProps {
   tournamentLocation?: string;
 }
 
-const STAGE_NAMES: Record<string, string> = {
-  ROUND_OF_16: '1/8 Финала',
-  QUARTER: '1/4 Финала',
-  SEMI: 'Полуфинал',
-  FINAL: 'Финал 🏆',
-  THIRD_PLACE: 'Матч за 3-е место',
-  GROUP_ROUND: 'Групповой раунд',
-};
+function formatMatchesCount(
+  count: number,
+  forms: { one: string; few: string; many: string },
+  lang: 'ru' | 'kk' | 'en'
+): string {
+  if (lang === 'kk') return `${count} ${forms.one}`;
+  if (lang === 'en') return `${count} ${count === 1 ? forms.one : forms.many}`;
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} ${forms.one}`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} ${forms.few}`;
+  return `${count} ${forms.many}`;
+}
 
 export const BracketViewer: React.FC<BracketViewerProps> = ({
   matches,
@@ -25,13 +32,17 @@ export const BracketViewer: React.FC<BracketViewerProps> = ({
   canManageMatches,
   tournamentLocation,
 }) => {
+  const { lang, t } = useLanguage();
+  const tm = t.tournamentsMod;
+  const stagesMap = tm.stages as Record<string, string>;
+
   if (!matches || matches.length === 0) {
     return (
       <div className="p-8 text-center text-slate-400 bg-slate-50 rounded-2xl border border-slate-200">
         <Trophy className="w-10 h-10 mx-auto text-slate-300 mb-2" />
-        <p className="text-xs font-semibold">Сетка турнира еще не сформирована</p>
+        <p className="text-xs font-semibold">{tm.bracket.emptyTitle}</p>
         <p className="text-[10px] text-slate-400 mt-0.5">
-          Организатор создаст сетку после завершения сбора заявок
+          {tm.bracket.emptyHint}
         </p>
       </div>
     );
@@ -69,10 +80,10 @@ export const BracketViewer: React.FC<BracketViewerProps> = ({
               <div className="flex items-center justify-between px-1">
                 <span className="text-xs font-black uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                   {isFinal && <Award className="w-4 h-4 text-amber-500" />}
-                  {STAGE_NAMES[stageKey] || stageKey}
+                  {stagesMap[stageKey] || stageKey}
                 </span>
                 <span className="text-[10px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-md">
-                  {stageMatches.length} {stageMatches.length === 1 ? 'матч' : 'матча'}
+                  {formatMatchesCount(stageMatches.length, tm.plurals.matches, lang)}
                 </span>
               </div>
 
@@ -100,21 +111,21 @@ export const BracketViewer: React.FC<BracketViewerProps> = ({
                         <span className="flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           {match.startTime
-                            ? new Date(match.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                            : 'Время не назначено'}
+                            ? new Date(match.startTime).toLocaleTimeString(getIntlLocale(lang), { hour: '2-digit', minute: '2-digit' })
+                            : tm.bracket.timeUnassigned}
                         </span>
                         {isLive && (
                           <span className="px-1.5 py-0.5 bg-red-500 text-white font-black text-[9px] rounded-md animate-pulse">
-                            LIVE
+                            {tm.statuses.LIVE}
                           </span>
                         )}
                         {isCompleted && (
-                          <span className="text-[#00B050] font-bold">Завершен</span>
+                          <span className="text-[#00B050] font-bold">{tm.statuses.COMPLETED}</span>
                         )}
                         {!isLive && !isCompleted && (
                           <span className="flex items-center gap-0.5 truncate max-w-[120px]">
                             <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                            <span className="truncate">{match.ground?.name || tournamentLocation || 'Локация матча'}</span>
+                            <span className="truncate">{match.ground?.name || tournamentLocation || tm.common.matchLocationFallback}</span>
                           </span>
                         )}
                       </div>
@@ -134,7 +145,7 @@ export const BracketViewer: React.FC<BracketViewerProps> = ({
                               <span className="text-xs truncate">{match.teamA.name}</span>
                             </>
                           ) : (
-                            <span className="text-xs text-slate-400 italic">Ожидает соперника</span>
+                            <span className="text-xs text-slate-400 italic">{tm.bracket.awaitingOpponent}</span>
                           )}
                         </div>
                         <span className="text-xs font-bold text-slate-900 px-1">
@@ -157,7 +168,7 @@ export const BracketViewer: React.FC<BracketViewerProps> = ({
                               <span className="text-xs truncate">{match.teamB.name}</span>
                             </>
                           ) : (
-                            <span className="text-xs text-slate-400 italic">Ожидает соперника</span>
+                            <span className="text-xs text-slate-400 italic">{tm.bracket.awaitingOpponent}</span>
                           )}
                         </div>
                         <span className="text-xs font-bold text-slate-900 px-1">
@@ -172,7 +183,7 @@ export const BracketViewer: React.FC<BracketViewerProps> = ({
                             type="button"
                             className="px-2 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-[10px] font-semibold transition-all"
                           >
-                            {isLive ? '⏱ Пульт судьи (LIVE)' : 'Судейский протокол'}
+                            {isLive ? tm.bracket.refereeConsoleLive : tm.bracket.refereeProtocol}
                           </button>
                         </div>
                       )}

@@ -24,7 +24,9 @@ import {
   MyRequestItem,
   VenueIncomingRequests,
 } from '../types';
-import { Language, translations } from '../i18n/translations';
+import { Language } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
+import { getIntlLocale, localizeSportName } from '../i18n/helpers';
 import {
   EXTRA_PLAY_SPORTS,
   getSportConfig,
@@ -76,33 +78,26 @@ interface RequestsTabProps {
   initialSubTab?: 'my' | 'incoming';
 }
 
-const LIST_SPORT_CHIPS: { id: SportType; label: string }[] = [
-  { id: 'football', label: 'Футбол' },
-  { id: 'basketball', label: 'Баскетбол' },
-  { id: 'volleyball', label: 'Волейбол' },
-  { id: 'hockey', label: 'Хоккей' },
-  { id: 'table_tennis', label: 'Настольный теннис' },
+const LIST_SPORT_CHIP_IDS: SportType[] = [
+  'football',
+  'basketball',
+  'volleyball',
+  'hockey',
+  'table_tennis',
 ];
 
-const SKILL_LABELS: Record<string, string> = {
-  ANY: 'Любой уровень',
-  BEGINNER: 'Новички',
-  AMATEUR: 'Любители',
-  PRO: 'Профи',
-};
-
-function getInitials(name?: string | null): string {
-  if (!name) return 'И';
+function getInitials(name?: string | null, fallback = 'P'): string {
+  if (!name) return fallback;
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return parts[0]?.slice(0, 2).toUpperCase() || 'И';
+  return parts[0]?.slice(0, 2).toUpperCase() || fallback;
 }
 
 function formatLobbyDateTime(startIso: string, endIso: string, lang: Language): string {
   const s = new Date(startIso);
   const e = new Date(endIso);
   if (isNaN(s.getTime())) return '';
-  const locale = lang === 'en' ? 'en-US' : lang === 'kk' ? 'kk-KZ' : 'ru-RU';
+  const locale = getIntlLocale(lang);
   const datePart = s.toLocaleDateString(locale, { day: 'numeric', month: 'long' });
   const startTime = s.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   const endTime = !isNaN(e.getTime())
@@ -111,10 +106,14 @@ function formatLobbyDateTime(startIso: string, endIso: string, lang: Language): 
   return endTime ? `${datePart}, ${startTime} – ${endTime}` : `${datePart}, ${startTime}`;
 }
 
-function formatCompactDistance(meters: number | null): string | null {
+function formatCompactDistance(
+  meters: number | null,
+  kmUnit: string,
+  mUnit: string
+): string | null {
   if (meters === null) return null;
-  if (meters >= 1000) return `${(meters / 1000).toFixed(1)} км`;
-  return `${meters} м`;
+  if (meters >= 1000) return `${(meters / 1000).toFixed(1)} ${kmUnit}`;
+  return `${meters} ${mUnit}`;
 }
 
 function getLobbyCoords(lobby: PickupLobby): { lat: number; lng: number } | null {
@@ -124,11 +123,11 @@ function getLobbyCoords(lobby: PickupLobby): { lat: number; lng: number } | null
   return { lat, lng };
 }
 
-function getLobbyAddress(lobby: PickupLobby): string {
+function getLobbyAddress(lobby: PickupLobby, fallback: string): string {
   if (lobby.ground) {
     return lobby.ground.address || lobby.ground.name;
   }
-  return lobby.customAddress || lobby.title || 'Точка на карте';
+  return lobby.customAddress || lobby.title || fallback;
 }
 
 export const RequestsTab: React.FC<RequestsTabProps> = ({
@@ -151,11 +150,12 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   onlyAvailable = false,
   onSelectLobby,
 }) => {
-  const t = translations[currentLang];
+  const { lang, t } = useLanguage(currentLang);
   const [sortBy, setSortBy] = useState<PlaySortOption>('relevance');
   const [mySubTab, setMySubTab] = useState<'active' | 'archived'>('active');
   const [isOtherSportsOpen, setIsOtherSportsOpen] = useState(false);
 
+  const skillLabels: Record<string, string> = t.playMod.skillLevels;
   const activeExtraSport = EXTRA_PLAY_SPORTS.find((item) => item.id === selectedSport);
   const activeExtraLabel = activeExtraSport
     ? (t.extraSports?.[activeExtraSport.labelKey] || activeExtraSport.label)
@@ -303,7 +303,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
           <FilterBar
             selectedSport={selectedSport}
             onSelectSport={onSelectSport}
-            currentLang={currentLang}
+            currentLang={lang}
             showMoreButton={true}
             onOpenMoreSports={() => setIsOtherSportsOpen(true)}
           />
@@ -328,7 +328,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
           onClose={() => setIsOtherSportsOpen(false)}
           selectedSport={selectedSport}
           onSelectSport={onSelectSport}
-          currentLang={currentLang}
+          currentLang={lang}
         />
       </div>
     );
@@ -385,7 +385,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
             </div>
           ) : (
             displayed.map((lobby) => {
-              const sportCfg = getSportConfig(lobby.sportType, lobby.customSportName);
+              const sportCfg = getSportConfig(lobby.sportType, lobby.customSportName, lang);
               const approvedCount =
                 lobby.approvedCount ??
                 lobby.participants?.filter((p) => p.status === 'APPROVED').length ??
@@ -427,10 +427,10 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
                   <div className="space-y-0.5">
                     <div className="text-base font-semibold text-foreground leading-6">
-                      {formatLobbyDateTime(lobby.startTime, lobby.endTime, currentLang)}
+                      {formatLobbyDateTime(lobby.startTime, lobby.endTime, lang)}
                     </div>
                     <div className="text-sm text-foreground/90 leading-5 truncate">
-                      {getLobbyAddress(lobby)}
+                      {getLobbyAddress(lobby, t.playMod.pointOnMap)}
                     </div>
                   </div>
                 </button>
@@ -501,14 +501,14 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
       {/* Horizontal Sport Chips Strip (#4106:6467) */}
       <div className="shrink-0 bg-background border-b border-border shadow-sm px-3 py-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
-        {LIST_SPORT_CHIPS.map((chip) => {
-          const isActive = selectedSport === chip.id;
+        {LIST_SPORT_CHIP_IDS.map((sportId) => {
+          const isActive = selectedSport === sportId;
           return (
             <button
-              key={chip.id}
+              key={sportId}
               type="button"
-              data-testid={`play-chip-${chip.id}`}
-              onClick={() => onSelectSport(isActive ? 'all' : chip.id)}
+              data-testid={`play-chip-${sportId}`}
+              onClick={() => onSelectSport(isActive ? 'all' : sportId)}
               className={`h-9 px-3 rounded-[10px] border text-sm font-medium shrink-0 transition-colors cursor-pointer ${
                 isActive
                   ? 'bg-primary text-primary-foreground border-primary'
@@ -516,7 +516,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
               }`}
               aria-pressed={isActive}
             >
-              {chip.label}
+              {localizeSportName(sportId, lang)}
             </button>
           );
         })}
@@ -524,7 +524,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
           type="button"
           data-testid="play-chip-more"
           onClick={() => setIsOtherSportsOpen(true)}
-          aria-label={activeExtraLabel || t.moreSports || 'Другие виды спорта'}
+          aria-label={activeExtraLabel || t.moreSports}
           aria-pressed={Boolean(activeExtraSport)}
           className={`h-9 px-3 rounded-[10px] border text-sm font-medium shrink-0 flex items-center gap-1.5 transition-colors cursor-pointer ${
             activeExtraSport
@@ -551,13 +551,16 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
           </div>
         ) : (
           sortedLobbies.map(({ lobby, distanceMeters, approvedCount }) => {
-            const sportLabel = getSportLabel(lobby.sportType, lobby.customSportName);
+            const sportLabel = getSportLabel(lobby.sportType, lobby.customSportName, lang);
             const sportIcon = getSportIcon(lobby.sportType);
-            const skillLabel = SKILL_LABELS[lobby.skillLevel] || lobby.skillLevel;
-            const distText = formatCompactDistance(distanceMeters);
-            const addressLine = distText
-              ? `${getLobbyAddress(lobby)} • ${distText}`
-              : getLobbyAddress(lobby);
+            const skillLabel = skillLabels[lobby.skillLevel] || lobby.skillLevel;
+            const distText = formatCompactDistance(
+              distanceMeters,
+              t.playMod.kmShort,
+              t.playMod.mShort
+            );
+            const lobbyAddress = getLobbyAddress(lobby, t.playMod.pointOnMap);
+            const addressLine = distText ? `${lobbyAddress} • ${distText}` : lobbyAddress;
 
             return (
               <button
@@ -593,7 +596,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                 {/* Date, Time, Address & Title */}
                 <div className="space-y-0.5">
                   <div className="text-base font-semibold text-foreground leading-6">
-                    {formatLobbyDateTime(lobby.startTime, lobby.endTime, currentLang)}
+                    {formatLobbyDateTime(lobby.startTime, lobby.endTime, lang)}
                   </div>
                   <div className="text-sm text-foreground/90 leading-5 truncate">
                     {addressLine}
@@ -609,12 +612,12 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                 <div className="flex items-center gap-1.5 pt-0.5">
                   <Avatar className="w-8 h-8 rounded-full shrink-0">
                     <AvatarFallback className="bg-mint-surface text-brand-dark text-xs font-semibold">
-                      {getInitials(lobby.creator?.full_name)}
+                      {getInitials(lobby.creator?.full_name, t.playMod.playerInitialFallback)}
                     </AvatarFallback>
                   </Avatar>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-foreground truncate">
-                      {lobby.creator?.full_name || 'Организатор'}
+                      {lobby.creator?.full_name || t.playMod.organizerFallback}
                     </div>
                     <div className="flex items-center gap-1 text-xs text-muted-foreground">
                       <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
@@ -647,7 +650,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
         onClose={() => setIsOtherSportsOpen(false)}
         selectedSport={selectedSport}
         onSelectSport={onSelectSport}
-        currentLang={currentLang}
+        currentLang={lang}
       />
     </div>
   );

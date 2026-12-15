@@ -5,7 +5,9 @@
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { SportType } from '../../types';
-import { Language, translations } from '../../i18n/translations';
+import { Language } from '../../i18n/translations';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { localizeSportName } from '../../i18n/helpers';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -17,12 +19,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
-const SPORT_FILTER_CHIPS: { id: SportType; icon: string; label: string }[] = [
-  { id: 'football', icon: '⚽', label: 'Футбол' },
-  { id: 'basketball', icon: '🏀', label: 'Баскетбол' },
-  { id: 'volleyball', icon: '🏐', label: 'Волейбол' },
-  { id: 'hockey', icon: '🏒', label: 'Хоккей' },
-  { id: 'table_tennis', icon: '🏓', label: 'Настольный теннис' },
+const SPORT_FILTER_CHIPS: { id: SportType; icon: string }[] = [
+  { id: 'football', icon: '⚽' },
+  { id: 'basketball', icon: '🏀' },
+  { id: 'volleyball', icon: '🏐' },
+  { id: 'hockey', icon: '🏒' },
+  { id: 'table_tennis', icon: '🏓' },
 ];
 
 interface PlayFilterModalProps {
@@ -51,7 +53,7 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
   currentLang,
   onApply,
 }) => {
-  const t = translations[currentLang];
+  const { lang, t } = useLanguage(currentLang);
   const [tempSport, setTempSport] = useState<SportType>(selectedSport);
   const [tempDate, setTempDate] = useState<string>(selectedDate);
   const [tempFrom, setTempFrom] = useState<string>(timeFrom);
@@ -134,7 +136,7 @@ export const PlayFilterModal: React.FC<PlayFilterModalProps> = ({
                     }`}
                   >
                     <span>{chip.icon}</span>
-                    <span>{chip.label}</span>
+                    <span>{localizeSportName(chip.id, lang)}</span>
                   </Toggle>
                 );
               })}

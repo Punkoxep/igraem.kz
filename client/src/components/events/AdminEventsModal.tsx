@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { Venue } from '../../types';
 import { api, SportEvent } from '../../services/api';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { getIntlLocale, formatTemplate, localizeSportName, localizeApiError } from '../../i18n/helpers';
 
 /**
  * Пропсы модального окна администрирования мероприятий.
@@ -42,6 +44,8 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
   venues,
   onOpenEventDetail,
 }) => {
+  const { t, lang } = useLanguage();
+
   if (!isOpen) return null;
 
   const [events, setEvents] = useState<SportEvent[]>([]);
@@ -101,14 +105,14 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
           });
         }
       } else {
-        setError(res.message || 'Ошибка загрузки мероприятий');
+        setError(localizeApiError(res.message, lang, t.eventsMod.adminLoadError));
       }
     } catch (err: any) {
-      setError(err.message || 'Сетевая ошибка при получении мероприятий');
+      setError(localizeApiError(err.message, lang, t.eventsMod.adminNetworkLoadError));
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, lang, t]);
 
   useEffect(() => {
     fetchEvents();
@@ -127,10 +131,10 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
         );
         fetchEvents();
       } else {
-        alert(res.message || 'Ошибка обновления статуса');
+        alert(localizeApiError(res.message, lang, t.eventsMod.adminStatusUpdateError));
       }
     } catch (err: any) {
-      alert(err.message || 'Сетевая ошибка при изменении статуса');
+      alert(localizeApiError(err.message, lang, t.eventsMod.adminStatusNetworkError));
     } finally {
       setActionLoading(null);
     }
@@ -176,7 +180,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
     }).catch(() => {
-      prompt('Скопируйте ссылку:', url);
+      prompt(t.eventsMod.copyLinkPrompt, url);
     });
   };
 
@@ -185,7 +189,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
     if (!editingEvent) return;
 
     if (editStartTime >= editEndTime) {
-      setEditError('Время начала должно быть строго раньше времени окончания');
+      setEditError(t.eventsMod.adminStartBeforeEndError);
       return;
     }
 
@@ -216,17 +220,17 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
           setEditingEvent(null);
         }
       } else {
-        setEditError(res.message || 'Не удалось сохранить изменения');
+        setEditError(localizeApiError(res.message, lang, t.eventsMod.adminSaveError));
       }
     } catch (err: any) {
-      setEditError(err.message || 'Ошибка сети при сохранении изменений');
+      setEditError(localizeApiError(err.message, lang, t.eventsMod.adminSaveNetworkError));
     } finally {
       setEditSaving(false);
     }
   };
 
   const handleRemoveParticipant = async (eventId: string, userId: string) => {
-    if (!confirm('Вы уверены, что хотите исключить этого участника из турнира?')) {
+    if (!confirm(t.eventsMod.confirmRemoveParticipant)) {
       return;
     }
     setActionLoading(`${eventId}-${userId}`);
@@ -256,10 +260,10 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
           );
         }
       } else {
-        alert(res.message || 'Ошибка при удалении участника');
+        alert(localizeApiError(res.message, lang, t.eventsMod.removeParticipantError));
       }
     } catch (err: any) {
-      alert(err.message || 'Сетевая ошибка при удалении участника');
+      alert(localizeApiError(err.message, lang, t.eventsMod.removeParticipantNetworkError));
     } finally {
       setActionLoading(null);
     }
@@ -283,25 +287,25 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
       case 'APPROVED':
         return (
           <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-            Одобрено
+            {t.eventsMod.statusApproved}
           </span>
         );
       case 'PENDING':
         return (
           <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
-            На модерации
+            {t.eventsMod.statusPending}
           </span>
         );
       case 'REJECTED':
         return (
           <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">
-            Отклонено
+            {t.eventsMod.statusRejected}
           </span>
         );
       case 'COMPLETED':
         return (
           <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-gray-500/20 text-gray-400 border border-gray-500/30">
-            Завершено
+            {t.eventsMod.statusCompleted}
           </span>
         );
       default:
@@ -322,12 +326,13 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
               <Trophy size={20} />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-white">Управление турнирами и мероприятиями</h2>
-              <p className="text-xs text-zinc-400">Модерация заявок, изменение расписания и участников</p>
+              <h2 className="text-lg font-bold text-white">{t.eventsMod.adminTitle}</h2>
+              <p className="text-xs text-zinc-400">{t.eventsMod.adminSubtitle}</p>
             </div>
           </div>
           <button
             onClick={onClose}
+            aria-label={t.eventsMod.close}
             className="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition"
           >
             <X size={20} />
@@ -339,11 +344,11 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
           {/* Status Tabs */}
           <div className="flex items-center gap-1.5 p-1 bg-zinc-950 rounded-xl border border-zinc-800 overflow-x-auto text-xs">
             {[
-              { id: 'ALL', label: 'Все', count: counts.total },
-              { id: 'PENDING', label: 'На модерации', count: counts.pending },
-              { id: 'APPROVED', label: 'Одобрено', count: counts.approved },
-              { id: 'REJECTED', label: 'Отклонено', count: counts.rejected },
-              { id: 'COMPLETED', label: 'Завершено', count: counts.completed },
+              { id: 'ALL', label: t.eventsMod.filterAll, count: counts.total },
+              { id: 'PENDING', label: t.eventsMod.statusPending, count: counts.pending },
+              { id: 'APPROVED', label: t.eventsMod.statusApproved, count: counts.approved },
+              { id: 'REJECTED', label: t.eventsMod.statusRejected, count: counts.rejected },
+              { id: 'COMPLETED', label: t.eventsMod.statusCompleted, count: counts.completed },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -378,7 +383,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
               <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Поиск по названию, контакту..."
+                placeholder={t.eventsMod.searchPlaceholder}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-9 pr-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 transition"
@@ -388,7 +393,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
               onClick={fetchEvents}
               disabled={loading}
               className="p-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition"
-              title="Обновить список"
+              title={t.eventsMod.refreshListTitle}
             >
               <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
             </button>
@@ -400,21 +405,21 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
           {loading ? (
             <div className="py-20 flex flex-col items-center justify-center gap-3">
               <Loader2 className="w-8 h-8 text-emerald-500 animate-spin" />
-              <span className="text-zinc-400 text-xs">Загрузка турниров...</span>
+              <span className="text-zinc-400 text-xs">{t.eventsMod.loadingTournaments}</span>
             </div>
           ) : error ? (
             <div className="py-16 px-4 text-center flex flex-col items-center justify-center gap-3">
               <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400">
                 <AlertCircle size={24} />
               </div>
-              <div className="text-sm font-bold text-white">Доступ к разделу ограничен</div>
+              <div className="text-sm font-bold text-white">{t.eventsMod.accessRestricted}</div>
               <p className="text-xs text-zinc-400 max-w-sm leading-relaxed">
                 {error}
               </p>
             </div>
           ) : filteredEvents.length === 0 ? (
             <div className="py-20 text-center text-zinc-500 text-sm">
-              Нет мероприятий по заданным фильтрам
+              {t.eventsMod.noEventsFiltered}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3">
@@ -443,7 +448,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                     <div className="flex flex-wrap items-center gap-y-1 gap-x-4 text-xs text-zinc-400">
                       <div className="flex items-center gap-1 text-zinc-300">
                         <Calendar size={14} className="text-emerald-400" />
-                        <span>{ev.date ? new Date(ev.date).toLocaleDateString('ru-RU') : ''}</span>
+                        <span>{ev.date ? new Date(ev.date).toLocaleDateString(getIntlLocale(lang)) : ''}</span>
                       </div>
                       <div className="flex items-center gap-1 text-zinc-300">
                         <Clock size={14} className="text-emerald-400" />
@@ -451,7 +456,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                       </div>
                       <div className="flex items-center gap-1 text-zinc-300">
                         <MapPin size={14} className="text-emerald-400" />
-                        <span>{ev.ground?.name || 'Площадка не выбрана'}</span>
+                        <span>{ev.ground?.name || t.eventsMod.groundNotSelected}</span>
                       </div>
                       <div className="flex items-center gap-1 text-zinc-300">
                         <Phone size={14} className="text-emerald-400" />
@@ -462,7 +467,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                         className="flex items-center gap-1 text-emerald-400 hover:underline font-semibold"
                       >
                         <Users size={14} />
-                        <span>{ev.participants?.length || 0} участников</span>
+                        <span>{formatTemplate(t.eventsMod.participantsCount, { count: ev.participants?.length || 0 })}</span>
                       </button>
                     </div>
 
@@ -483,7 +488,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                           className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs transition flex items-center gap-1 shadow-xs"
                         >
                           <Check size={14} />
-                          <span>Одобрить</span>
+                          <span>{t.eventsMod.approveBtn}</span>
                         </button>
                         <button
                           onClick={() => handleQuickStatusChange(ev.id, 'REJECTED')}
@@ -491,7 +496,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                           className="px-3 py-1.5 rounded-lg bg-rose-600/80 hover:bg-rose-600 text-white font-semibold text-xs transition flex items-center gap-1"
                         >
                           <X size={14} />
-                          <span>Отклонить</span>
+                          <span>{t.eventsMod.rejectBtn}</span>
                         </button>
                       </>
                     )}
@@ -502,14 +507,14 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                         disabled={actionLoading === ev.id}
                         className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-semibold text-xs transition"
                       >
-                        Завершить
+                        {t.eventsMod.completeBtn}
                       </button>
                     )}
 
                     <button
                       onClick={() => handleStartEdit(ev)}
                       className="p-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition"
-                      title="Редактировать параметры"
+                      title={t.eventsMod.editParamsTitle}
                     >
                       <Edit3 size={15} />
                     </button>
@@ -531,11 +536,12 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-                <h3 className="font-bold text-base text-white">Редактирование турнира</h3>
+                <h3 className="font-bold text-base text-white">{t.eventsMod.editModalTitle}</h3>
                 <button
                   type="button"
                   disabled={editSaving}
                   onClick={() => setEditingEvent(null)}
+                  aria-label={t.eventsMod.close}
                   className="p-1 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white"
                 >
                   <X size={18} />
@@ -554,7 +560,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                 <div className="bg-zinc-950/70 border border-zinc-800 rounded-xl p-3 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="text-xs text-zinc-400">Название мероприятия</div>
+                      <div className="text-xs text-zinc-400">{t.eventsMod.eventTitleLabel}</div>
                       <div className="text-sm font-bold text-white">{editingEvent.title}</div>
                     </div>
                     {editingEvent.organization && (
@@ -564,19 +570,19 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-xs text-zinc-400 pt-1 border-t border-zinc-800/60">
-                    <div>Контакт: <span className="text-zinc-200 font-medium">{editingEvent.contact_name}</span></div>
-                    <div>Тел: <span className="text-zinc-200 font-medium">{editingEvent.contact_phone}</span></div>
+                    <div>{t.eventsMod.contactLabel}: <span className="text-zinc-200 font-medium">{editingEvent.contact_name}</span></div>
+                    <div>{t.eventsMod.phoneShortLabel}: <span className="text-zinc-200 font-medium">{editingEvent.contact_phone}</span></div>
                   </div>
                   {editingEvent.description && (
                     <div className="text-xs text-zinc-400 pt-1 border-t border-zinc-800/60">
-                      Описание: <span className="text-zinc-300">{editingEvent.description}</span>
+                      {t.eventsMod.descriptionShortLabel}: <span className="text-zinc-300">{editingEvent.description}</span>
                     </div>
                   )}
                 </div>
 
                 {/* Ground Select */}
                 <div>
-                  <label className="text-xs text-zinc-400 block mb-1">Спортивная площадка</label>
+                  <label className="text-xs text-zinc-400 block mb-1">{t.eventsMod.sportGroundLabel}</label>
                   <select
                     value={editGroundId}
                     onChange={(e) => setEditGroundId(e.target.value)}
@@ -584,7 +590,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                   >
                     {venues.map((v) => (
                       <option key={v.id} value={v.id}>
-                        {v.title} ({v.sport})
+                        {v.title} ({localizeSportName(v.sport, lang)})
                       </option>
                     ))}
                   </select>
@@ -592,7 +598,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
 
                 {/* Date */}
                 <div>
-                  <label className="text-xs text-zinc-400 block mb-1">Дата проведения</label>
+                  <label className="text-xs text-zinc-400 block mb-1">{t.eventsMod.eventDateLabel}</label>
                   <input
                     type="date"
                     value={editDate}
@@ -605,7 +611,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                 {/* Time Range */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs text-zinc-400 block mb-1">Время начала</label>
+                    <label className="text-xs text-zinc-400 block mb-1">{t.eventsMod.startTimeLabel}</label>
                     <input
                       type="time"
                       value={editStartTime}
@@ -615,7 +621,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="text-xs text-zinc-400 block mb-1">Время окончания</label>
+                    <label className="text-xs text-zinc-400 block mb-1">{t.eventsMod.endTimeLabel}</label>
                     <input
                       type="time"
                       value={editEndTime}
@@ -628,16 +634,16 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
 
                 {/* Status */}
                 <div>
-                  <label className="text-xs text-zinc-400 block mb-1">Статус заявки</label>
+                  <label className="text-xs text-zinc-400 block mb-1">{t.eventsMod.applicationStatusLabel}</label>
                   <select
                     value={editStatus}
                     onChange={(e) => setEditStatus(e.target.value as any)}
                     className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-emerald-500"
                   >
-                    <option value="PENDING">На модерации (PENDING)</option>
-                    <option value="APPROVED">Одобрено (APPROVED)</option>
-                    <option value="REJECTED">Отклонено (REJECTED)</option>
-                    <option value="COMPLETED">Завершено (COMPLETED)</option>
+                    <option value="PENDING">{t.eventsMod.statusOptionPending}</option>
+                    <option value="APPROVED">{t.eventsMod.statusOptionApproved}</option>
+                    <option value="REJECTED">{t.eventsMod.statusOptionRejected}</option>
+                    <option value="COMPLETED">{t.eventsMod.statusOptionCompleted}</option>
                   </select>
                 </div>
 
@@ -645,21 +651,21 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                 <div className="p-3 bg-zinc-950/60 border border-zinc-800 rounded-xl space-y-3">
                   <div className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
                     <ImageIcon size={14} className="text-emerald-400" />
-                    <span>Брендирование турнира</span>
+                    <span>{t.eventsMod.brandingTitle}</span>
                   </div>
 
                   {/* Logo Upload */}
                   <div>
-                    <label className="text-[11px] text-zinc-400 block mb-1">Логотип турнира</label>
+                    <label className="text-[11px] text-zinc-400 block mb-1">{t.eventsMod.logoLabel}</label>
                     <div className="flex items-center gap-3">
                       {editLogoUrl ? (
                         <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-zinc-700 bg-zinc-900 shrink-0">
-                          <img src={editLogoUrl} alt="Logo" className="w-full h-full object-cover" />
+                          <img src={editLogoUrl} alt={t.eventsMod.logoAlt} className="w-full h-full object-cover" />
                           <button
                             type="button"
                             onClick={() => setEditLogoUrl('')}
                             className="absolute inset-0 bg-black/60 opacity-0 hover:opacity-100 flex items-center justify-center text-rose-400 transition"
-                            title="Удалить"
+                            title={t.eventsMod.deleteTitle}
                           >
                             <Trash2 size={14} />
                           </button>
@@ -672,7 +678,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                       <label className="flex-1 cursor-pointer">
                         <div className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-dashed border-zinc-700 hover:border-emerald-500/60 bg-zinc-900/50 hover:bg-zinc-900 text-zinc-300 hover:text-white text-xs transition">
                           <Upload size={13} />
-                          <span>Загрузить логотип (PNG/JPG)</span>
+                          <span>{t.eventsMod.uploadLogo}</span>
                         </div>
                         <input
                           type="file"
@@ -686,15 +692,15 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
 
                   {/* Banner Upload */}
                   <div>
-                    <label className="text-[11px] text-zinc-400 block mb-1">Баннер / Обложка</label>
+                    <label className="text-[11px] text-zinc-400 block mb-1">{t.eventsMod.bannerLabel}</label>
                     {editBannerUrl ? (
                       <div className="relative w-full h-24 rounded-xl overflow-hidden border border-zinc-700 bg-zinc-900 mb-2">
-                        <img src={editBannerUrl} alt="Banner" className="w-full h-full object-cover" />
+                        <img src={editBannerUrl} alt={t.eventsMod.bannerAlt} className="w-full h-full object-cover" />
                         <button
                           type="button"
                           onClick={() => setEditBannerUrl('')}
                           className="absolute top-2 right-2 p-1 rounded-lg bg-black/70 hover:bg-rose-500 text-white transition"
-                          title="Удалить баннер"
+                          title={t.eventsMod.deleteBannerTitle}
                         >
                           <Trash2 size={14} />
                         </button>
@@ -703,7 +709,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                     <label className="cursor-pointer block">
                       <div className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-dashed border-zinc-700 hover:border-emerald-500/60 bg-zinc-900/50 hover:bg-zinc-900 text-zinc-300 hover:text-white text-xs transition">
                         <Upload size={13} />
-                        <span>{editBannerUrl ? 'Заменить баннер' : 'Загрузить баннер (PNG/JPG)'}</span>
+                        <span>{editBannerUrl ? t.eventsMod.replaceBanner : t.eventsMod.uploadBanner}</span>
                       </div>
                       <input
                         type="file"
@@ -718,7 +724,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                 {/* Invite link if invite_code exists */}
                 {editingEvent.invite_code && (
                   <div className="p-3 bg-zinc-950/60 border border-zinc-800 rounded-xl space-y-1.5">
-                    <label className="text-[11px] text-zinc-400 block">Ссылка для приглашения участников</label>
+                    <label className="text-[11px] text-zinc-400 block">{t.eventsMod.inviteLinkLabel}</label>
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
@@ -732,7 +738,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                         className="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 hover:text-white text-xs flex items-center gap-1 shrink-0 transition"
                       >
                         {copiedLink ? <CheckCircle2 size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                        <span>{copiedLink ? 'Скопировано' : 'Копировать'}</span>
+                        <span>{copiedLink ? t.eventsMod.copied : t.eventsMod.copy}</span>
                       </button>
                     </div>
                   </div>
@@ -747,7 +753,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                       onClick={() => handleSaveEdit(undefined, 'REJECTED')}
                       className="py-2 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-400 text-xs font-semibold transition"
                     >
-                      Отклонить заявку
+                      {t.eventsMod.rejectApplication}
                     </button>
                     <button
                       type="button"
@@ -755,7 +761,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                       onClick={() => handleSaveEdit(undefined, 'APPROVED')}
                       className="py-2 px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-400 text-xs font-semibold transition"
                     >
-                      Одобрить заявку
+                      {t.eventsMod.approveApplication}
                     </button>
                   </div>
 
@@ -766,7 +772,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                       onClick={() => setEditingEvent(null)}
                       className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold"
                     >
-                      Отмена
+                      {t.eventsMod.cancel}
                     </button>
                     <button
                       type="submit"
@@ -774,7 +780,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                       className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition flex items-center gap-1.5"
                     >
                       {editSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                      <span>Сохранить изменения</span>
+                      <span>{t.eventsMod.saveChanges}</span>
                     </button>
                   </div>
                 </div>
@@ -795,11 +801,12 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
             >
               <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                 <div>
-                  <h3 className="font-bold text-sm text-white">Участники турнира</h3>
+                  <h3 className="font-bold text-sm text-white">{t.eventsMod.participantsModalTitle}</h3>
                   <div className="text-xs text-zinc-400 truncate max-w-xs">{viewingParticipantsEvent.title}</div>
                 </div>
                 <button
                   onClick={() => setViewingParticipantsEvent(null)}
+                  aria-label={t.eventsMod.close}
                   className="p-1 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white"
                 >
                   <X size={18} />
@@ -815,13 +822,15 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-bold text-white truncate">
-                          {p.user?.full_name || 'Участник'}
+                          {p.user?.full_name || t.eventsMod.participantFallback}
                         </div>
                         <div className="text-[11px] text-zinc-400">
-                          {p.user?.phone_number || 'Телефон скрыт'}
+                          {p.user?.phone_number || t.eventsMod.phoneHidden}
                         </div>
                         <div className="text-[10px] text-zinc-500">
-                          Дата вступления: {new Date(p.joined_at).toLocaleDateString('ru-RU')}
+                          {formatTemplate(t.eventsMod.joinedAtDate, {
+                            date: new Date(p.joined_at).toLocaleDateString(getIntlLocale(lang)),
+                          })}
                         </div>
                       </div>
 
@@ -829,7 +838,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                         onClick={() => handleRemoveParticipant(viewingParticipantsEvent.id, p.user_id)}
                         disabled={actionLoading === `${viewingParticipantsEvent.id}-${p.user_id}`}
                         className="p-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/20 transition shrink-0"
-                        title="Исключить участника"
+                        title={t.eventsMod.removeParticipantTitle}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -837,7 +846,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                   ))
                 ) : (
                   <div className="py-8 text-center text-zinc-500 text-xs">
-                    В этом турнире пока нет зарегистрированных участников
+                    {t.eventsMod.noParticipantsAdmin}
                   </div>
                 )}
               </div>
@@ -847,7 +856,7 @@ export const AdminEventsModal: React.FC<AdminEventsModalProps> = ({
                   onClick={() => setViewingParticipantsEvent(null)}
                   className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold"
                 >
-                  Закрыть
+                  {t.eventsMod.close}
                 </button>
               </div>
             </div>

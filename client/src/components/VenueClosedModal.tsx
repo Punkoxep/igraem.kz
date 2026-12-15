@@ -1,6 +1,8 @@
 import React, { useEffect } from 'react';
 import { DoorOpen, Check, Loader2 } from 'lucide-react';
 import { SportType } from '../types';
+import { useLanguage } from '../i18n/LanguageContext';
+import { formatTemplate } from '../i18n/helpers';
 
 interface VenueClosedModalProps {
   isOpen: boolean;
@@ -21,6 +23,8 @@ export const VenueClosedModal: React.FC<VenueClosedModalProps> = ({
   isExitUnlocking = false,
   exitUnlockedTimer = null,
 }) => {
+  const { t } = useLanguage();
+
   // Auto-close after 10 seconds if exit grace is active, or 5 seconds otherwise
   useEffect(() => {
     if (!isOpen) return;
@@ -75,10 +79,10 @@ export const VenueClosedModal: React.FC<VenueClosedModalProps> = ({
         {/* Title & Body matching light theme design system */}
         <div className="space-y-1.5 pt-1">
           <h3 className="text-lg font-extrabold text-slate-900 tracking-tight">
-            Площадка закрыта
+            {t.bookingMod.venueClosedTitle}
           </h3>
           <p className="text-xs text-slate-500 font-medium leading-relaxed">
-            Надеемся что вы сегодня отлично поиграли
+            {t.bookingMod.venueClosedDesc}
           </p>
         </div>
 
@@ -89,7 +93,7 @@ export const VenueClosedModal: React.FC<VenueClosedModalProps> = ({
               <div className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 text-white shadow-md flex items-center justify-center gap-2 border border-emerald-400 animate-pulse text-center">
                 <Check className="w-5 h-5 stroke-[3] text-white shrink-0" />
                 <span className="font-extrabold text-xs sm:text-sm">
-                  ✅ Дверь открыта! Проходите ({exitUnlockedTimer} сек)
+                  {formatTemplate(t.app.exitDoorOpenedTimer, { sec: exitUnlockedTimer })}
                 </span>
               </div>
             ) : (
@@ -105,7 +109,7 @@ export const VenueClosedModal: React.FC<VenueClosedModalProps> = ({
                   <DoorOpen className="w-4 h-4 stroke-[2.2px] text-white" />
                 )}
                 <span>
-                  {isExitUnlocking ? 'Открываем замок...' : '🚪 Открыть дверь для выхода'}
+                  {isExitUnlocking ? t.app.exitUnlocking : `🚪 ${t.app.exitUnlockButton}`}
                 </span>
                 <span className="opacity-90 font-mono text-[11px] bg-white/20 px-1.5 py-0.5 rounded-md ml-1">
                   ({Math.floor(exitGraceSeconds / 60)}:{(exitGraceSeconds % 60).toString().padStart(2, '0')})
@@ -115,18 +119,18 @@ export const VenueClosedModal: React.FC<VenueClosedModalProps> = ({
           </div>
         )}
 
-        {/* Bottom Button "Понятно" */}
+        {/* Bottom Button */}
         <button
           type="button"
           onClick={onClose}
           className="w-full bg-[#00B050] hover:bg-[#009644] text-white font-bold py-3.5 rounded-2xl text-xs transition-all shadow-md shadow-[#00B050]/20 active:scale-98"
         >
-          Понятно
+          {t.bookingRestricted.gotItButton}
         </button>
 
         {/* Subtle auto-close countdown indicator */}
         <p className="text-[10px] text-slate-400 font-medium">
-          Окно закроется автоматически через 5 сек
+          {t.bookingMod.autoClose5Sec}
         </p>
       </div>
     </div>

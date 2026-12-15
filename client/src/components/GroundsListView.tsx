@@ -6,6 +6,8 @@ import React, { useMemo, useState } from 'react';
 import { ChevronDown, Check, Map as MapIcon, MapPinOff } from 'lucide-react';
 import { Venue } from '../types';
 import { Language, translations } from '../i18n/translations';
+import { formatGroundsCount, formatTemplate, getIntlLocale } from '../i18n/helpers';
+import { SCHOOL_DAY_SIX_DAY_CODES, SCHOOL_DAY_VACATION_CODES } from '../i18n/matchers';
 import { getSportIcon, getSportLabel } from '../config/sports';
 import { calculateDistanceMeters, formatDistance } from '../utils/geo';
 import { getKazakhstanDateString } from '../utils/date';
@@ -54,11 +56,11 @@ function getVenueAvailabilitySummary(
 
   let isSchoolDay = false;
   if (isSchoolCourt) {
-    if (sDays === 'NONE' || sDays === 'VACATION' || sDays === 'КАНИКУЛЫ') {
+    if (SCHOOL_DAY_VACATION_CODES.has(sDays)) {
       isSchoolDay = false;
     } else if (sDays === '7-DAY' || sDays === 'ALL' || sDays === 'EVERYDAY') {
       isSchoolDay = true;
-    } else if (sDays === '6-DAY' || sDays === 'MON_SAT' || sDays === '6-ДНЕВКА') {
+    } else if (SCHOOL_DAY_SIX_DAY_CODES.has(sDays)) {
       isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6;
     } else {
       isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
@@ -94,16 +96,6 @@ function getVenueAvailabilitySummary(
   return { freeCount, nearestTime };
 }
 
-function pluralizeVenues(count: number, lang: Language): string {
-  if (lang === 'en') return `${count} ${count === 1 ? 'venue' : 'venues'}`;
-  if (lang === 'kk') return `${count} алаң`;
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return `${count} площадка`;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} площадки`;
-  return `${count} площадок`;
-}
-
 export const GroundsListView: React.FC<GroundsListViewProps> = ({
   venues,
   userCoords,
@@ -136,8 +128,9 @@ export const GroundsListView: React.FC<GroundsListViewProps> = ({
     });
 
     list.sort((a, b) => {
+      const intlLoc = getIntlLocale(currentLang);
       if (sortBy === 'name') {
-        return a.venue.title.localeCompare(b.venue.title, 'ru');
+        return a.venue.title.localeCompare(b.venue.title, intlLoc);
       }
       if (sortBy === 'slots') {
         return b.availability.freeCount - a.availability.freeCount;
@@ -147,18 +140,18 @@ export const GroundsListView: React.FC<GroundsListViewProps> = ({
       }
       if (a.distanceMeters !== null) return -1;
       if (b.distanceMeters !== null) return 1;
-      return a.venue.title.localeCompare(b.venue.title, 'ru');
+      return a.venue.title.localeCompare(b.venue.title, intlLoc);
     });
 
     return list;
-  }, [venues, userCoords, selectedDateStr, sortBy]);
+  }, [venues, userCoords, selectedDateStr, sortBy, currentLang]);
 
   return (
     <div className="relative flex-1 flex flex-col min-h-0 bg-secondary w-full overflow-hidden">
       {/* Header Row matching Figma #4036:3410 */}
       <div className="shrink-0 bg-background border-b border-border p-4 flex items-center justify-between gap-2">
         <h2 className="text-lg font-semibold text-foreground tracking-tight leading-7">
-          {pluralizeVenues(enrichedVenues.length, currentLang)}
+          {formatGroundsCount(enrichedVenues.length, currentLang)}
         </h2>
 
         <DropdownMenu>
@@ -205,20 +198,23 @@ export const GroundsListView: React.FC<GroundsListViewProps> = ({
             <div className="bg-background rounded-xl border border-border p-8 text-center space-y-2 shadow-xs">
               <MapPinOff className="w-10 h-10 text-muted-foreground/50 mx-auto stroke-[1.5]" />
               <p className="text-sm font-semibold text-foreground">
-                Площадки не найдены
+                {t.noGroundsTitle}
               </p>
               <p className="text-xs text-muted-foreground max-w-xs mx-auto">
-                Попробуйте изменить выбранный вид спорта, дату, время или поисковый запрос.
+                {t.noGroundsHint}
               </p>
             </div>
           </div>
         ) : (
           enrichedVenues.map(({ venue, distanceMeters, availability }) => {
-            const sportLabel = `${getSportIcon(venue.sport)} ${getSportLabel(venue.sport)}`;
+            const sportLabel = `${getSportIcon(venue.sport)} ${getSportLabel(venue.sport, undefined, currentLang)}`;
             const availLabel =
               availability.freeCount > 0 && availability.nearestTime
-                ? `Ближайший ${availability.nearestTime} (Свободно ${availability.freeCount})`
-                : 'Нет свободных слотов';
+                ? formatTemplate(t.nearestSlotTemplate, {
+                    time: availability.nearestTime,
+                    count: availability.freeCount,
+                  })
+                : t.noFreeSlots;
 
             return (
               <button
@@ -252,7 +248,7 @@ export const GroundsListView: React.FC<GroundsListViewProps> = ({
 
                 <p className="text-sm text-muted-foreground leading-5 truncate">
                   {venue.address}
-                  {distanceMeters !== null ? ` • ${formatDistance(distanceMeters)}` : ''}
+                  {distanceMeters !== null ? ` • ${formatDistance(distanceMeters, currentLang)}` : ''}
                 </p>
               </button>
             );
@@ -260,7 +256,7 @@ export const GroundsListView: React.FC<GroundsListViewProps> = ({
         )}
       </div>
 
-      {/* Centered Floating Карта Button matching Figma #4103:3815 */}
+      {/* Centered Floating Map Button matching Figma #4103:3815 */}
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-auto">
         <Button
           type="button"

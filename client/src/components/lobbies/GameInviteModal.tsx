@@ -3,10 +3,13 @@
  * @description Модальное окно 1-клик вступления по инвайт-ссылке друга без ожидания модерации.
  */
 
-import React, { useState, useEffect } from 'react';
-import { X, Users, MapPin, Calendar, Clock, Award, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, Users, AlertCircle, Loader2 } from 'lucide-react';
 import { PickupLobby } from '../../types';
 import { api } from '../../services/api';
+import { Language } from '../../i18n/translations';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { localizeApiError } from '../../i18n/helpers';
 
 interface GameInviteModalProps {
   isOpen: boolean;
@@ -14,6 +17,7 @@ interface GameInviteModalProps {
   inviteCode: string | null;
   onJoinedSuccess: (lobby: PickupLobby) => void;
   onRequireAuth?: () => void;
+  currentLang?: Language;
 }
 
 export const GameInviteModal: React.FC<GameInviteModalProps> = ({
@@ -22,11 +26,13 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
   inviteCode,
   onJoinedSuccess,
   onRequireAuth,
+  currentLang,
 }) => {
-  if (!isOpen || !inviteCode) return null;
-
+  const { lang, t } = useLanguage(currentLang);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  if (!isOpen || !inviteCode) return null;
 
   const handleJoin = async () => {
     if (!api.getToken()) {
@@ -42,10 +48,10 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
       if (res.success && res.data) {
         onJoinedSuccess(res.data);
       } else {
-        setError(res.message || 'Не удалось присоединиться к игре');
+        setError(localizeApiError(res.message, lang, t.playMod.inviteJoinFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка сети при присоединении');
+      setError(localizeApiError(err?.message, lang, t.playMod.inviteJoinNetworkError));
     } finally {
       setIsLoading(false);
     }
@@ -57,6 +63,7 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
         <button
           type="button"
           onClick={onClose}
+          aria-label={t.close}
           className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 transition-colors"
         >
           <X className="w-4 h-4" />
@@ -66,9 +73,9 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
           ⚽
         </div>
 
-        <h3 className="text-lg font-bold text-slate-900 mb-1">Приглашение на игру</h3>
+        <h3 className="text-lg font-bold text-slate-900 mb-1">{t.playMod.inviteTitle}</h3>
         <p className="text-xs text-slate-500 mb-5">
-          Вас пригласили присоединиться к любительской игре в команде по персональной ссылке.
+          {t.playMod.inviteDesc}
         </p>
 
         {error && (
@@ -80,13 +87,13 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
 
         <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 mb-5 text-left space-y-2">
           <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-            Код инвайта
+            {t.playMod.inviteCodeLabel}
           </div>
           <div className="text-sm font-mono font-bold text-slate-800 tracking-wider">
             {inviteCode}
           </div>
           <p className="text-[11px] text-slate-500">
-            Вход по этой ссылке добавляет вас в команду моментально без ожидания подтверждения организатора.
+            {t.playMod.inviteAutoApproveNote}
           </p>
         </div>
 
@@ -96,7 +103,7 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
             onClick={onClose}
             className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-2xl text-xs transition-all"
           >
-            Отмена
+            {t.playMod.inviteCancel}
           </button>
           <button
             type="button"
@@ -105,7 +112,7 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
             className="flex-2 py-3 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-2xl text-xs transition-all shadow-md active:scale-98 flex items-center justify-center gap-1.5 disabled:opacity-50"
           >
             {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
-            Вступить в игру
+            {t.playMod.joinGameBtn}
           </button>
         </div>
       </div>

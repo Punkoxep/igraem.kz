@@ -16,6 +16,10 @@ import {
 import { Booking, ParticipantUser } from '../types';
 import { formatDateDDMMYYYY } from '../utils/date';
 import { api } from '../services/api';
+import { TranslationDict } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
+import { formatTemplate, localizeApiError } from '../i18n/helpers';
+import { getSportIcon, getSportLabel } from '../config/sports';
 import bookingConfirmedImg from '../assets/grounds/booking-confirmed.png';
 import { GroundRulesModal } from './GroundRulesModal';
 import { Button } from '@/components/ui/button';
@@ -40,7 +44,7 @@ interface BookingSuccessScreenProps {
   onLeaveBooking?: (bookingId: string) => void;
 }
 
-function getBookingCountdownInfo(booking: Booking, currentTimeMs: number = Date.now()) {
+function getBookingCountdownInfo(booking: Booking, t: TranslationDict, currentTimeMs: number = Date.now()) {
   const now = new Date(currentTimeMs);
 
   const times = booking.timeSlot ? booking.timeSlot.split('–').map((t) => t.trim()) : ['18:00', '19:00'];
@@ -81,24 +85,24 @@ function getBookingCountdownInfo(booking: Booking, currentTimeMs: number = Date.
     let countdownText = '';
     if (diffMs > 0) {
       const remainingStartMins = Math.ceil(diffMs / 60000);
-      countdownText = `До старта ${remainingStartMins} мин • Доступ к замку открыт!`;
+      countdownText = formatTemplate(t.bookingMod.startsInUnlockOpen, { mins: remainingStartMins });
     } else {
-      countdownText = `Игра идёт сейчас (освободить в ${vHours}:${vMins})`;
+      countdownText = formatTemplate(t.bookingMod.gameOngoingVacateAt, { time: `${vHours}:${vMins}` });
     }
 
     return {
       countdownText,
       canOpenNow: true,
-      buttonText: 'Открыть площадку',
+      buttonText: t.openVenue,
     };
   }
 
   // Vacate time passed or booking ended
   if (vacateDiffMs <= 0) {
     return {
-      countdownText: 'Время бронирования истекло',
+      countdownText: t.bookingMod.bookingTimeExpired,
       canOpenNow: false,
-      buttonText: 'Время сеанса завершено',
+      buttonText: t.bookingMod.sessionEndedBtn,
     };
   }
 
@@ -109,15 +113,18 @@ function getBookingCountdownInfo(booking: Booking, currentTimeMs: number = Date.
 
   let countdownFormatted = '';
   if (hours > 0) {
-    countdownFormatted = `${hours}ч ${mins}мин`;
+    countdownFormatted = formatTemplate(t.bookingMod.hoursMinsShort, { hours, mins });
   } else {
-    countdownFormatted = `${mins} мин`;
+    countdownFormatted = `${mins} ${t.min}`;
   }
 
   return {
-    countdownText: `До начала брони: ${countdownFormatted} (в ${startTimeStr})`,
+    countdownText: formatTemplate(t.bookingMod.untilBookingStart, {
+      countdown: countdownFormatted,
+      time: startTimeStr,
+    }),
     canOpenNow: false,
-    buttonText: `Открытие будет доступно за 10 мин до старта`,
+    buttonText: t.bookingMod.unlockAvailable10Min,
   };
 }
 
@@ -129,9 +136,10 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
   onCancelBooking,
   onLeaveBooking,
 }) => {
+  const { lang, t } = useLanguage();
   const [isParticipantsModalOpen, setIsParticipantsModalOpen] = useState(false);
   const [participantsList, setParticipantsList] = useState<ParticipantUser[]>([]);
-  const [organizerName, setOrganizerName] = useState<string>(booking.hostName || 'Организатор');
+  const [organizerName, setOrganizerName] = useState<string>(booking.hostName || t.bookingMod.organizerFallback);
   const [isLoadingParticipants, setIsLoadingParticipants] = useState(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [isProblemModalOpen, setIsProblemModalOpen] = useState(false);
@@ -152,7 +160,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  const countdownInfo = useMemo(() => getBookingCountdownInfo(booking, currentTime), [booking, currentTime]);
+  const countdownInfo = useMemo(() => getBookingCountdownInfo(booking, t, currentTime), [booking, t, currentTime]);
   const canOpenNow = countdownInfo.canOpenNow;
 
   const handleOpenVenueWithUnlock = async () => {
@@ -176,7 +184,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
 
         const res = await api.unlockDoor(payload);
         if (res && res.success === false) {
-          throw new Error(res.message || 'Не удалось открыть замок');
+          throw new Error(localizeApiError(res.message, lang, t.app.unlockFailed));
         }
 
         // Haptic feedback (tactile vibration)
@@ -194,7 +202,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
       } catch (err: any) {
         console.warn('[BookingSuccessScreen] Unlock error:', err);
         setUnlockErrorMessage(
-          err.message || 'Не удалось открыть замок. Убедитесь, что вы находитесь рядом с площадкой и включена геолокация.'
+          localizeApiError(err.message, lang, t.bookingMod.unlockGpsHintError)
         );
       } finally {
         setIsUnlocking(false);
@@ -235,9 +243,16 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
 
   // System Share Sheet handler (Web Share API)
   const handleShare = async () => {
+    const sportText = `${getSportIcon(booking.sport)} ${getSportLabel(booking.sport, undefined, lang)}`;
     const shareData = {
-      title: `Бронирование: ${booking.venueTitle}`,
-      text: `Я забронировал ${booking.venueTitle} (${booking.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}) на ${booking.date} в ${booking.timeSlot}! ПИН-код: ${booking.pinCode}`,
+      title: formatTemplate(t.bookingMod.shareBookingTitle, { venue: booking.venueTitle }),
+      text: formatTemplate(t.bookingMod.shareBookingText, {
+        venue: booking.venueTitle,
+        sport: sportText,
+        date: booking.date,
+        time: booking.timeSlot,
+        pin: booking.pinCode,
+      }),
       url: window.location.href,
     };
 
@@ -252,17 +267,21 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
         await navigator.clipboard.writeText(
           `${shareData.title}\n${shareData.text}\n${shareData.url}`
         );
-        alert('Ссылка и информация о бронировании скопированы в буфер обмена!');
+        alert(t.bookingMod.shareCopiedFull);
       } catch (e) {
-        alert('Ссылка скопирована!');
+        alert(t.bookingMod.shareCopiedShort);
       }
     }
   };
 
   // System Calendar (.ics iCalendar entry) handler
   const handleAddToCalendar = () => {
-    const title = `Игра: ${booking.venueTitle}`;
-    const description = `Бронирование площадки ${booking.venueTitle}. ПИН-код смарт-замка: ${booking.pinCode}. Адрес: ${booking.address}`;
+    const title = formatTemplate(t.bookingMod.icsTitle, { venue: booking.venueTitle });
+    const description = formatTemplate(t.bookingMod.icsDescription, {
+      venue: booking.venueTitle,
+      pin: booking.pinCode,
+      address: booking.address,
+    });
     const location = `${booking.address}, ${booking.city}`;
 
     const icsContent = [
@@ -301,7 +320,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
     try {
       const res = await api.getBookingParticipants(booking.id);
       if (res && res.success && res.data) {
-        setOrganizerName(res.data.organizer?.fullName || booking.hostName || 'Организатор');
+        setOrganizerName(res.data.organizer?.fullName || booking.hostName || t.bookingMod.organizerFallback);
         setParticipantsList(res.data.participants || []);
       }
     } catch (err) {
@@ -314,7 +333,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
   const handleSendProblem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!problemText.trim() || problemText.trim().length < 5) {
-      alert('Пожалуйста, опишите проблему подробнее (минимум 5 символов)');
+      alert(t.bookingMod.problemMinLength);
       return;
     }
     setIsSendingProblem(true);
@@ -327,13 +346,13 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
       if (res && res.success) {
         setIsProblemModalOpen(false);
         setProblemText('');
-        setIssueToast('Спасибо! Сообщение о проблеме отправлено администрации');
+        setIssueToast(t.bookingMod.problemSentToast);
         setTimeout(() => setIssueToast(null), 4000);
       } else {
-        alert(res?.message || 'Не удалось отправить сообщение о проблеме');
+        alert(localizeApiError(res?.message, lang, t.bookingMod.problemSendFailed));
       }
     } catch (err: any) {
-      alert(err.message || 'Ошибка отправки сообщения');
+      alert(localizeApiError(err.message, lang, t.bookingMod.problemSendError));
     } finally {
       setIsSendingProblem(false);
     }
@@ -367,8 +386,8 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
             size="icon"
             onClick={onClose}
             className="h-9 w-9 rounded-[10px] bg-secondary text-muted-foreground hover:text-foreground shadow-none"
-            title="Закрыть"
-            aria-label="Закрыть"
+            title={t.close}
+            aria-label={t.close}
           >
             <X className="w-4 h-4" />
           </Button>
@@ -380,11 +399,11 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
           <div className="text-center space-y-2">
             <img
               src={bookingConfirmedImg}
-              alt="Бронь подтверждена"
+              alt={t.bookingMod.bookingConfirmedTitle}
               className="w-24 h-24 object-contain mx-auto select-none"
             />
             <h1 className="text-lg font-bold text-foreground tracking-tight">
-              {canOpenNow ? 'Можно открыть площадку' : 'Бронь подтверждена'}
+              {canOpenNow ? t.bookingMod.canOpenVenueTitle : t.bookingMod.bookingConfirmedTitle}
             </h1>
           </div>
 
@@ -399,7 +418,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
             </p>
           </div>
 
-          {/* Stacked Action Rows matching Figma #4165:5482: Участники, Правила, Проблема */}
+          {/* Stacked Action Rows matching Figma #4165:5482: Participants, Rules, Problem */}
           <div className="rounded-[10px] border border-border divide-y divide-border overflow-hidden bg-background">
             <button
               type="button"
@@ -412,7 +431,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
               <div className="flex items-center gap-2.5 min-w-0">
                 <Users className="w-4 h-4 text-muted-foreground shrink-0" />
                 <span className="text-sm font-medium text-foreground truncate">
-                  Участники
+                  {t.bookingMod.participantsLabel}
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -431,7 +450,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
               <div className="flex items-center gap-2.5 min-w-0">
                 <Info className="w-4 h-4 text-muted-foreground shrink-0" />
                 <span className="text-sm font-medium text-foreground truncate">
-                  Правила пользования площадкой
+                  {t.rulesCard}
                 </span>
               </div>
               <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
@@ -445,14 +464,14 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
               <div className="flex items-center gap-2.5 min-w-0">
                 <AlertCircle className="w-4 h-4 text-muted-foreground shrink-0" />
                 <span className="text-sm font-medium text-foreground truncate">
-                  Сообщить о проблеме
+                  {t.reportProblem}
                 </span>
               </div>
               <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
             </button>
           </div>
 
-          {/* Quick Actions (В календарь & Поделиться) */}
+          {/* Quick Actions (Calendar & Share) */}
           <div className="grid grid-cols-2 gap-2.5">
             <Button
               type="button"
@@ -461,7 +480,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
               className="h-10 rounded-lg border-border bg-background text-foreground hover:bg-secondary text-xs font-medium gap-1.5"
             >
               <Calendar className="w-4 h-4 text-muted-foreground" />
-              <span>В календарь</span>
+              <span>{t.inCalendar}</span>
             </Button>
             <Button
               type="button"
@@ -470,7 +489,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
               className="h-10 rounded-lg border-border bg-background text-foreground hover:bg-secondary text-xs font-medium gap-1.5"
             >
               <Share2 className="w-4 h-4 text-muted-foreground" />
-              <span>Поделиться</span>
+              <span>{t.share}</span>
             </Button>
           </div>
 
@@ -483,13 +502,13 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                 className="w-full h-10 px-3 rounded-lg bg-destructive-soft hover:bg-destructive/15 text-destructive text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
-                <span>Отменить бронь</span>
+                <span>{t.cancelBooking}</span>
               </button>
 
               <Alert className="bg-caution-surface text-caution-foreground border-0 rounded-lg py-2.5 px-3">
                 <AlertTriangle className="w-4 h-4 text-caution-foreground" />
                 <AlertDescription className="text-[11px] leading-snug text-caution-foreground">
-                  Бесплатная отмена возможна не позднее чем за 15 минут до начала. Неявка на игру может ограничить бронирование.
+                  {t.bookingMod.freeCancelWarning}
                 </AlertDescription>
               </Alert>
             </div>
@@ -502,7 +521,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
               className="w-full h-10 px-3 rounded-lg bg-destructive-soft hover:bg-destructive/15 text-destructive text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
-              <span>Отказаться от участия</span>
+              <span>{t.bookingMod.leaveGameAction}</span>
             </button>
           )}
 
@@ -513,7 +532,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                 <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
                 <div className="flex-1 min-w-0">
                   <span className="text-xs font-bold text-destructive block">
-                    Не удалось открыть замок
+                    {t.app.unlockFailed}
                   </span>
                   <p className="text-[11px] text-destructive/90 leading-relaxed pt-0.5">
                     {unlockErrorMessage}
@@ -529,7 +548,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                   disabled={isUnlocking}
                   className="flex-1 h-8 rounded-lg text-xs"
                 >
-                  Попробовать снова
+                  {t.bookingMod.tryAgainBtn}
                 </Button>
                 <Button
                   type="button"
@@ -538,7 +557,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                   onClick={() => onOpenVenue(booking)}
                   className="flex-1 h-8 rounded-lg text-xs bg-background"
                 >
-                  К экрану брони
+                  {t.bookingMod.toBookingScreenBtn}
                 </Button>
               </div>
             </Alert>
@@ -557,12 +576,12 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
               {isUnlocking ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Открываем замок...</span>
+                  <span>{t.app.exitUnlocking}</span>
                 </>
               ) : (
                 <>
                   <Unlock className="w-4 h-4" />
-                  <span>Открыть площадку</span>
+                  <span>{t.openVenue}</span>
                 </>
               )}
             </Button>
@@ -582,34 +601,34 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
         <Dialog open={isParticipantsModalOpen} onOpenChange={setIsParticipantsModalOpen}>
           <DialogContent className="max-w-[400px]">
             <DialogHeader>
-              <DialogTitle>Участники</DialogTitle>
+              <DialogTitle>{t.bookingMod.participantsLabel}</DialogTitle>
               <DialogDescription>
-                Организатор: {organizerName}
+                {formatTemplate(t.bookingMod.organizerWithName, { name: organizerName })}
               </DialogDescription>
             </DialogHeader>
             {isLoadingParticipants ? (
               <div className="py-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                <span>Загрузка...</span>
+                <span>{t.bookingMod.loadingText}</span>
               </div>
             ) : participantsList.length === 0 ? (
               <div className="py-4 text-center space-y-1">
-                <p className="text-sm font-medium text-foreground">Пока никого нет</p>
-                <p className="text-xs text-muted-foreground">Вы можете пригласить друзей присоединиться к брони</p>
+                <p className="text-sm font-medium text-foreground">{t.bookingMod.noParticipantsYet}</p>
+                <p className="text-xs text-muted-foreground">{t.bookingMod.inviteFriendsHint}</p>
               </div>
             ) : (
               <div className="space-y-2 max-h-60 overflow-y-auto">
                 {participantsList.map((p) => (
                   <div key={p.id} className="flex items-center justify-between px-3 py-2 rounded-lg border border-border">
                     <span className="text-sm font-medium text-foreground">{p.fullName}</span>
-                    <Badge className="bg-mint-surface text-brand-dark border-0 text-xs">В игре</Badge>
+                    <Badge className="bg-mint-surface text-brand-dark border-0 text-xs">{t.bookingMod.inGameBadge}</Badge>
                   </div>
                 ))}
               </div>
             )}
             <DialogFooter>
               <Button type="button" onClick={() => setIsParticipantsModalOpen(false)} className="w-full h-10 rounded-lg">
-                Закрыть
+                {t.close}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -619,15 +638,16 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
         <GroundRulesModal
           isOpen={isRulesModalOpen}
           onClose={() => setIsRulesModalOpen(false)}
+          currentLang={lang}
         />
 
         {/* Problem Form Dialog */}
         <Dialog open={isProblemModalOpen} onOpenChange={setIsProblemModalOpen}>
           <DialogContent className="max-w-[420px]">
             <DialogHeader>
-              <DialogTitle>Сообщить о проблеме</DialogTitle>
+              <DialogTitle>{t.reportProblem}</DialogTitle>
               <DialogDescription>
-                Опишите неисправность на площадке или проблему с доступом.
+                {t.bookingMod.reportProblemDescSuccess}
               </DialogDescription>
             </DialogHeader>
 
@@ -636,8 +656,8 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                 <div className="w-12 h-12 mx-auto rounded-full bg-mint-surface text-primary flex items-center justify-center">
                   <Check className="w-6 h-6" />
                 </div>
-                <h3 className="text-sm font-bold text-foreground">Спасибо за сообщение!</h3>
-                <p className="text-xs text-muted-foreground">Наша служба поддержки уже работает над этим.</p>
+                <h3 className="text-sm font-bold text-foreground">{t.thankYou}</h3>
+                <p className="text-xs text-muted-foreground">{t.supportWorking}</p>
               </div>
             ) : (
               <form onSubmit={handleSendProblem} className="space-y-4">
@@ -645,7 +665,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                   rows={3}
                   value={problemText}
                   onChange={(e) => setProblemText(e.target.value)}
-                  placeholder="Не работает освещение, мусор на площадке, сломан замок..."
+                  placeholder={t.bookingMod.reportPlaceholderSuccess}
                   required
                   className="min-h-[96px] rounded-lg"
                 />
@@ -656,7 +676,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                     onClick={() => setIsProblemModalOpen(false)}
                     className="flex-1 h-10 rounded-lg"
                   >
-                    Отменить
+                    {t.cancel}
                   </Button>
                   <Button
                     type="submit"
@@ -664,7 +684,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                     className="flex-1 h-10 rounded-lg gap-1.5"
                   >
                     <Send className="w-4 h-4" />
-                    <span>Отправить</span>
+                    <span>{t.send}</span>
                   </Button>
                 </div>
               </form>
@@ -676,10 +696,11 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
         <Dialog open={isConfirmCancelOpen} onOpenChange={setIsConfirmCancelOpen}>
           <DialogContent className="max-w-[380px]">
             <DialogHeader>
-              <DialogTitle>Отменить бронирование?</DialogTitle>
+              <DialogTitle>{t.bookingMod.cancelBookingConfirmTitle}</DialogTitle>
               <DialogDescription>
-                Вы уверены, что хотите отменить бронирование площадки на{' '}
-                <span className="font-semibold text-foreground">{booking.timeSlot}</span>? Слот станет доступен для других игроков.
+                {t.bookingMod.cancelBookingConfirmTemplate.split('{slot}')[0]}
+                <span className="font-semibold text-foreground">{booking.timeSlot}</span>
+                {t.bookingMod.cancelBookingConfirmTemplate.split('{slot}')[1]}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter className="grid grid-cols-2 gap-2 sm:justify-stretch">
@@ -689,7 +710,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                 onClick={() => setIsConfirmCancelOpen(false)}
                 className="h-10 rounded-lg"
               >
-                Оставить бронь
+                {t.bookingMod.keepBookingBtn}
               </Button>
               <Button
                 type="button"
@@ -703,7 +724,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                 }}
                 className="h-10 rounded-lg"
               >
-                Да, отменить
+                {t.bookingMod.confirmCancelBtn}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -713,10 +734,11 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
         <Dialog open={isConfirmLeaveOpen} onOpenChange={setIsConfirmLeaveOpen}>
           <DialogContent className="max-w-[380px]">
             <DialogHeader>
-              <DialogTitle>Отказ от участия</DialogTitle>
+              <DialogTitle>{t.bookingMod.leaveGameConfirmTitle}</DialogTitle>
               <DialogDescription>
-                Вы уверены, что хотите отказаться от участия в игре на{' '}
-                <span className="font-semibold text-foreground">{booking.timeSlot}</span>? Ваше место освободится для других участников.
+                {t.bookingMod.leaveGameConfirmTemplate.split('{slot}')[0]}
+                <span className="font-semibold text-foreground">{booking.timeSlot}</span>
+                {t.bookingMod.leaveGameConfirmTemplate.split('{slot}')[1]}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter className="grid grid-cols-2 gap-2 sm:justify-stretch">
@@ -726,7 +748,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                 onClick={() => setIsConfirmLeaveOpen(false)}
                 className="h-10 rounded-lg"
               >
-                Остаться в игре
+                {t.bookingMod.stayInGameBtn}
               </Button>
               <Button
                 type="button"
@@ -740,7 +762,7 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
                 }}
                 className="h-10 rounded-lg"
               >
-                Да, отказаться
+                {t.bookingMod.confirmLeaveBtn}
               </Button>
             </DialogFooter>
           </DialogContent>

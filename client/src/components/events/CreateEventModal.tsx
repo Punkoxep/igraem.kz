@@ -13,6 +13,8 @@ import {
   handlePhoneChange,
   handlePhoneKeyDown,
 } from '../../utils/phoneMask';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { localizeSportName, localizeApiError } from '../../i18n/helpers';
 
 /**
  * Пропсы модального окна подачи заявки на организацию мероприятия.
@@ -52,6 +54,8 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
   userProfile,
   onSuccess,
 }) => {
+  const { t, lang } = useLanguage();
+
   if (!isOpen) return null;
 
   const [groundId, setGroundId] = useState<string>(venue?.id || (venues[0]?.id || ''));
@@ -74,23 +78,23 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
     setSuccessMsg(null);
 
     if (!title.trim()) {
-      setError('Укажите название турнира или мероприятия');
+      setError(t.eventsMod.validationTitleRequired);
       return;
     }
     if (!contactName.trim() || !contactPhoneDigits.trim()) {
-      setError('Укажите контактное лицо и номер телефона');
+      setError(t.eventsMod.validationContactRequired);
       return;
     }
     if (!groundId) {
-      setError('Выберите площадку для проведения мероприятия');
+      setError(t.eventsMod.validationGroundRequired);
       return;
     }
     if (!date) {
-      setError('Укажите дату проведения');
+      setError(t.eventsMod.validationDateRequired);
       return;
     }
     if (startTime >= endTime) {
-      setError('Время окончания должно быть позже времени начала');
+      setError(t.eventsMod.validationEndAfterStart);
       return;
     }
 
@@ -111,7 +115,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
       });
 
       if (res.success && res.data) {
-        setSuccessMsg('Заявка на проведение мероприятия успешно подана! Администратор рассмотрит её в ближайшее время.');
+        setSuccessMsg(t.eventsMod.createSuccessMsg);
         setTimeout(() => {
           if (onSuccess && res.data) {
             onSuccess(res.data);
@@ -119,10 +123,10 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           onClose();
         }, 1800);
       } else {
-        setError(res.message || 'Ошибка при отправке заявки');
+        setError(localizeApiError(res.message, lang, t.eventsMod.createSubmitError));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка сети при создании мероприятия');
+      setError(localizeApiError(err.message, lang, t.eventsMod.createNetworkError));
     } finally {
       setIsLoading(false);
     }
@@ -141,13 +145,14 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               <Trophy className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-extrabold text-slate-900">Организовать мероприятие</h2>
-              <p className="text-xs text-slate-500">Подача заявки на проведение турнира</p>
+              <h2 className="text-base font-extrabold text-slate-900">{t.eventsMod.createTitle}</h2>
+              <p className="text-xs text-slate-500">{t.eventsMod.createSubtitle}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label={t.eventsMod.close}
             className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -172,14 +177,14 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           {/* Название турнира */}
           <div>
             <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-              Название турнира / мероприятия *
+              {t.eventsMod.createTitleFieldLabel}
             </label>
             <div className="relative">
               <Trophy className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 required
-                placeholder="Например: Кубок дворового футбола «Весна 2026»"
+                placeholder={t.eventsMod.createTitlePlaceholder}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-[#00B050]"
@@ -190,13 +195,13 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           {/* Организация */}
           <div>
             <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-              Организатор / Клуб / Компания (необязательно)
+              {t.eventsMod.createOrgLabel}
             </label>
             <div className="relative">
               <Building className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Например: Спортивный клуб «Шахтёр»"
+                placeholder={t.eventsMod.createOrgPlaceholder}
                 value={organization}
                 onChange={(e) => setOrganization(e.target.value)}
                 className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-[#00B050]"
@@ -208,14 +213,14 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Контактное лицо *
+                {t.eventsMod.createContactNameLabel}
               </label>
               <div className="relative">
                 <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
-                  placeholder="ФИО организатора"
+                  placeholder={t.eventsMod.createContactNamePlaceholder}
                   value={contactName}
                   onChange={(e) => setContactName(e.target.value)}
                   className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:border-[#00B050]"
@@ -224,7 +229,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
             </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Телефон для связи *
+                {t.eventsMod.createPhoneLabel}
               </label>
               <div className="flex items-center bg-slate-50 border border-slate-200 focus-within:border-[#00B050] focus-within:ring-1 focus-within:ring-[#00B050] rounded-xl overflow-hidden transition-all shadow-xs">
                 <div className="flex items-center gap-1.5 px-3 py-2.5 bg-slate-100 border-r border-slate-200 shrink-0 select-none">
@@ -248,7 +253,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           {/* Выбор площадки */}
           <div>
             <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-              Спортивная площадка *
+              {t.eventsMod.createGroundLabel}
             </label>
             <div className="relative">
               <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -259,7 +264,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               >
                 {venues.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.title} ({v.sport === 'football' ? '⚽ Футбол' : '🏀 Баскетбол'}) — {v.address}
+                    {v.title} ({v.sport === 'football' ? '⚽ ' : v.sport === 'basketball' ? '🏀 ' : ''}{localizeSportName(v.sport, lang)}) — {v.address}
                   </option>
                 ))}
               </select>
@@ -270,7 +275,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Дата *
+                {t.eventsMod.createDateLabel}
               </label>
               <div className="relative">
                 <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -286,7 +291,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
 
             <div>
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Начало *
+                {t.eventsMod.createStartLabel}
               </label>
               <div className="relative">
                 <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -302,7 +307,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
 
             <div>
               <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Окончание *
+                {t.eventsMod.createEndLabel}
               </label>
               <div className="relative">
                 <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -318,19 +323,19 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           </div>
 
           <p className="text-[11px] text-amber-700 bg-amber-50/80 p-2.5 rounded-xl border border-amber-200/60 font-medium">
-            ℹ️ Для мероприятий не действует 3-часовой лимит любителей. Вы можете зарезервировать площадку на весь игровой день турнира.
+            {t.eventsMod.createLimitHint}
           </p>
 
           {/* Описание / Регламент */}
           <div>
             <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-              Описание и регламент турнира
+              {t.eventsMod.createDescriptionLabel}
             </label>
             <div className="relative">
               <FileText className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
               <textarea
                 rows={3}
-                placeholder="Формат соревнований, количество команд, призовой фонд, требования к участникам..."
+                placeholder={t.eventsMod.createDescriptionPlaceholder}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 outline-none focus:border-[#00B050]"
@@ -346,7 +351,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               onClick={onClose}
               className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl text-xs transition-colors cursor-pointer"
             >
-              Отмена
+              {t.eventsMod.cancel}
             </button>
             <button
               type="submit"
@@ -356,12 +361,12 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               {isLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Отправка...</span>
+                  <span>{t.eventsMod.submitting}</span>
                 </>
               ) : (
                 <>
                   <Trophy className="w-4 h-4" />
-                  <span>Подать заявку</span>
+                  <span>{t.eventsMod.submitApplication}</span>
                 </>
               )}
             </button>

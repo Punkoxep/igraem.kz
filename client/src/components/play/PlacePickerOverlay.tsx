@@ -5,8 +5,10 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { ChevronLeft, Pencil, MapPin, Loader2 } from 'lucide-react';
 import { CityName, Venue } from '../../types';
-import { CITIES_CONFIG } from '../../data/venuesData';
-import { Language, translations } from '../../i18n/translations';
+import { Language } from '../../i18n/translations';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { getCityCoords } from '../../i18n/helpers';
+import { isGenericAddress } from '../../utils/geo';
 import { MapView } from '../MapView';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -34,8 +36,8 @@ export const PlacePickerOverlay: React.FC<PlacePickerOverlayProps> = ({
   onConfirmVenue,
   onConfirmCustomPoint,
 }) => {
-  const t = translations[currentLang];
-  const cityConfig = CITIES_CONFIG[currentCity] || CITIES_CONFIG['Темиртау'];
+  const { t } = useLanguage(currentLang);
+  const cityConfig = getCityCoords(currentCity);
 
   const [pendingPoint, setPendingPoint] = useState<{
     lat: number;
@@ -49,7 +51,7 @@ export const PlacePickerOverlay: React.FC<PlacePickerOverlayProps> = ({
           lng: initialCustomPoint.lng,
           address:
             initialCustomPoint.address ||
-            `Координаты: ${initialCustomPoint.lat.toFixed(5)}, ${initialCustomPoint.lng.toFixed(5)}`,
+            `${t.utils.coordsLabel} ${initialCustomPoint.lat.toFixed(5)}, ${initialCustomPoint.lng.toFixed(5)}`,
           isGeocoding: false,
         }
       : null
@@ -71,7 +73,7 @@ export const PlacePickerOverlay: React.FC<PlacePickerOverlayProps> = ({
       setPendingPoint(pt);
       setSelectedVenueId('');
       setValidationError(null);
-      if (pt.address && !pt.address.startsWith('Координаты:')) {
+      if (pt.address && !isGenericAddress(pt.address)) {
         setManualAddress(pt.address);
       }
     },
@@ -84,7 +86,7 @@ export const PlacePickerOverlay: React.FC<PlacePickerOverlayProps> = ({
     ? `${selectedVenue.title}, ${selectedVenue.address}`
     : manualAddress.trim() ||
       pendingPoint?.address ||
-      'Выберите точку на карте или введите адрес';
+      t.playMod.selectPointOrAddress;
 
   const canConfirm = Boolean(selectedVenue || manualAddress.trim() || pendingPoint);
 
@@ -113,7 +115,7 @@ export const PlacePickerOverlay: React.FC<PlacePickerOverlayProps> = ({
       return;
     }
 
-    setValidationError('Нажмите на карту или введите адрес площадки');
+    setValidationError(t.playMod.tapMapOrEnterAddress);
   };
 
   return (
@@ -167,7 +169,7 @@ export const PlacePickerOverlay: React.FC<PlacePickerOverlayProps> = ({
           <div className="pointer-events-none absolute top-3 left-3 right-3 flex justify-center z-10">
             <div className="bg-background/95 border border-border rounded-full px-3 py-1.5 shadow-sm flex items-center gap-1.5 text-xs font-medium text-foreground">
               <MapPin className="w-3.5 h-3.5 text-primary shrink-0" />
-              <span>Нажмите на карту, чтобы отметить точку</span>
+              <span>{t.playMod.tapMapHint}</span>
             </div>
           </div>
         )}
@@ -198,7 +200,7 @@ export const PlacePickerOverlay: React.FC<PlacePickerOverlayProps> = ({
                 if (e.target.value.trim()) setSelectedVenueId('');
                 setValidationError(null);
               }}
-              placeholder="Ориентир (например: пр. Металлургов 34)"
+              placeholder={t.playMod.landmarkPlaceholder}
               className="h-9 rounded-[10px] bg-background border-border text-sm"
             />
             {venues.length > 0 && (
@@ -213,7 +215,7 @@ export const PlacePickerOverlay: React.FC<PlacePickerOverlayProps> = ({
                 }}
                 className="w-full h-9 px-3 rounded-[10px] bg-secondary border border-border text-xs font-medium text-foreground outline-none focus:border-primary"
               >
-                <option value="">Или выберите стационарный корт (TTLock)...</option>
+                <option value="">{t.playMod.orSelectCourtOption}</option>
                 {venues.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.title} ({v.address})

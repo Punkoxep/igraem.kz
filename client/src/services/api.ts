@@ -8,6 +8,8 @@ import {
   TournamentApplication,
   PublicCity,
 } from '../types';
+import { translations } from '../i18n/translations';
+import { formatTemplate, getActiveLanguage, localizeApiError } from '../i18n/helpers';
 
 const API_BASE_URL = '/api/v1';
 
@@ -139,20 +141,24 @@ class ApiService {
       try {
         data = await response.json();
       } catch (parseErr) {
+        const lang = getActiveLanguage();
+        const ut = translations[lang].utils;
         if (!response.ok) {
-          const err: any = new Error(`Ошибка сервера (${response.status})`);
+          const err: any = new Error(formatTemplate(ut.serverErrorStatus, { status: response.status }));
           err.status = response.status;
           throw err;
         }
-        throw new Error('Ошибка обработки ответа сервера');
+        throw new Error(ut.parseResponseError);
       }
     } else {
       const rawText = await response.text();
       if (!response.ok) {
+        const lang = getActiveLanguage();
+        const ut = translations[lang].utils;
         const err: any = new Error(
           response.status === 404
-            ? 'Запрашиваемый ресурс не найден (404)'
-            : `Ошибка сервера (${response.status})`
+            ? ut.resourceNotFound404
+            : formatTemplate(ut.serverErrorStatus, { status: response.status })
         );
         err.status = response.status;
         err.raw = rawText;
@@ -162,7 +168,12 @@ class ApiService {
     }
 
     if (!response.ok) {
-      const err: any = new Error(data?.message || data?.error || `Ошибка сервера (${response.status})`);
+      const lang = getActiveLanguage();
+      const ut = translations[lang].utils;
+      const rawMsg = data?.message || data?.error;
+      const err: any = new Error(
+        localizeApiError(rawMsg, lang, formatTemplate(ut.serverErrorStatus, { status: response.status }))
+      );
       err.data = data;
       err.status = response.status;
       err.error = data?.error;

@@ -20,6 +20,13 @@ import {
 } from 'lucide-react';
 import { CityName, Venue } from '../types';
 import { Language, LANGUAGE_NAMES, translations } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
+import {
+  formatTemplate,
+  localizeApiError,
+  localizeCityName,
+  localizeSportName,
+} from '../i18n/helpers';
 import { UserProfile, api } from '../services/api';
 import { registerServiceWorkerAndSubscribe, unsubscribePush, isPushSupported } from '../utils/webPush';
 import { AdminEventsModal } from './events/AdminEventsModal';
@@ -82,7 +89,7 @@ const SPORT_EMOJI_MAP: Record<string, string> = {
   table_tennis: '🏓',
 };
 
-function getInitials(name: string): string {
+function getInitials(name: string, fallback = 'PL'): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
@@ -90,7 +97,7 @@ function getInitials(name: string): string {
   if (parts.length === 1) {
     return parts[0].slice(0, 2).toUpperCase();
   }
-  return 'ИГ';
+  return fallback;
 }
 
 function formatBirthDate(iso?: string | null): string {
@@ -154,7 +161,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   bookings = [],
   venues = [],
 }) => {
-  const t = translations[currentLang];
+  const { lang, t } = useLanguage(currentLang);
 
   // IIN Binding State & Dialog
   const [isIinModalOpen, setIsIinModalOpen] = useState(false);
@@ -242,23 +249,28 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       const isPhysicallyUnlocked = Boolean(res?.success) && res?.doorUnlocked !== false && mode !== 'offline_passcode';
 
       if (isPhysicallyUnlocked) {
-        const okMsg = res.message || 'Замок успешно открыт в принудительном режиме!';
+        const okMsg = res.message
+          ? localizeApiError(res.message, lang, t.profileMod.forceUnlockSuccess)
+          : t.profileMod.forceUnlockSuccess;
         setIsForceUnlockModalOpen(false);
         setForceUnlockBanner({ text: okMsg, type: 'success' });
         showToast(okMsg, 'success');
       } else {
-        const reason =
+        const rawReason =
           res?.reason ||
           res?.data?.rawResponse?.reason ||
           res?.message ||
-          'Нет связи со шлюзом или замком TTLock';
-        const errMsg = `Замок НЕ открыт физически: ${reason}`;
+          '';
+        const reason = rawReason
+          ? localizeApiError(rawReason, lang, t.profileMod.noLockConnection)
+          : t.profileMod.noLockConnection;
+        const errMsg = formatTemplate(t.profileMod.lockNotOpenedPhysically, { reason });
         setForceUnlockError(errMsg);
         setForceUnlockBanner({ text: errMsg, type: 'error' });
         showToast(errMsg, 'error');
       }
     } catch (err: any) {
-      const errMsg = err?.message || 'Ошибка сети при экстренном открытии замка';
+      const errMsg = localizeApiError(err?.message, lang, t.profileMod.forceUnlockNetworkError);
       setForceUnlockError(errMsg);
       setForceUnlockBanner({ text: errMsg, type: 'error' });
       showToast(errMsg, 'error');
@@ -274,33 +286,36 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     try {
       if (!remindersEnabled) {
         if (!isPushSupported()) {
-          throw new Error('Ваш браузер не поддерживает Web Push уведомления');
+          throw new Error(t.utils.pushNotSupported);
         }
         const { publicKey } = await api.getVapidPublicKey();
         if (!publicKey) {
-          throw new Error('Не удалось получить ключ VAPID от сервера');
+          throw new Error(t.profileMod.vapidKeyError);
         }
         const subscription = await registerServiceWorkerAndSubscribe(publicKey, true);
         if (!subscription) {
-          throw new Error('Не удалось создать подписку Web Push');
+          throw new Error(t.profileMod.pushSubscribeError);
         }
         await api.subscribePushNotifications({
           subscription,
           notify30min: true,
         });
         setRemindersEnabled(true);
-        showToast('Push-уведомления включены!', 'success');
+        showToast(t.profileMod.pushEnabledToast, 'success');
       } else {
         await unsubscribePush();
         await api.unsubscribePushNotifications();
         setRemindersEnabled(false);
-        showToast('Push-уведомления отключены', 'success');
+        showToast(t.profileMod.pushDisabledToast, 'success');
       }
     } catch (err: any) {
       console.warn('[handleToggleReminders]', err);
-      const friendlyMsg = err.message?.includes('отклонено')
-        ? 'Разрешите уведомления в настройках браузера'
-        : (err.message || 'Ошибка настройки уведомлений');
+      const isDenied = Object.values(translations).some(
+        (dict) => err?.message === dict.utils.pushPermissionDenied
+      );
+      const friendlyMsg = isDenied
+        ? t.profileMod.allowNotificationsInBrowser
+        : localizeApiError(err?.message, lang, t.profileMod.notificationsSetupError);
       showToast(friendlyMsg, 'error');
     } finally {
       setIsTogglingReminders(false);
@@ -317,7 +332,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     e.preventDefault();
     const clean = iinInput.replace(/\D/g, '');
     if (clean.length !== 12) {
-      setIinError('ИИН должен состоять из 12 цифр');
+      setIinError(t.auth.iinLengthError);
       return;
     }
     setIinLoading(true);
@@ -330,12 +345,12 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           onProfileUpdated?.(updated);
         }
         setIsIinModalOpen(false);
-        showToast('ИИН успешно сохранен!', 'success');
+        showToast(t.profileMod.iinSavedToast, 'success');
       } else {
-        setIinError(res.message || 'Ошибка обновления ИИН');
+        setIinError(localizeApiError(res.message, lang, t.profileMod.iinUpdateError));
       }
     } catch (err: any) {
-      setIinError(err.message || 'Ошибка сохранения ИИН');
+      setIinError(localizeApiError(err?.message, lang, t.profileMod.iinSaveError));
     } finally {
       setIinLoading(false);
     }
@@ -347,7 +362,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     if (!file || isUploadingAvatar) return;
 
     if (!file.type.startsWith('image/')) {
-      showToast(t.avatarUploadError || 'Выберите файл изображения', 'error');
+      showToast(t.profileMod.selectImageFile, 'error');
       return;
     }
 
@@ -358,21 +373,23 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       if (res.success && res.data?.user) {
         setLocalAvatarPreview(sanitizedDataUrl);
         onProfileUpdated?.(res.data.user);
-        showToast(t.avatarUpdated || 'Аватар обновлён', 'success');
+        showToast(t.avatarUpdated, 'success');
       } else {
-        showToast(res.message || t.avatarUploadError || 'Не удалось обновить фото', 'error');
+        showToast(localizeApiError(res.message, lang, t.avatarUploadError), 'error');
       }
     } catch (err: any) {
-      showToast(err?.message || t.avatarUploadError || 'Ошибка загрузки фото', 'error');
+      showToast(localizeApiError(err?.message, lang, t.avatarUploadError), 'error');
     } finally {
       setIsUploadingAvatar(false);
     }
   };
 
-  const targetVenue = (venues || []).find((v) => v.id === selectedGroundId) || (venues && venues[0]) || { title: 'Школа №11' };
-  const displayName = userProfile?.full_name || 'Пользователь';
+  const targetVenue =
+    (venues || []).find((v) => v.id === selectedGroundId) ||
+    (venues && venues[0]) || { title: t.profileMod.fallbackVenueTitle };
+  const displayName = userProfile?.full_name || t.app.userFallback;
   const avatarSrc = localAvatarPreview || userProfile?.avatar_url || undefined;
-  const initials = getInitials(displayName);
+  const initials = getInitials(displayName, t.profileMod.defaultInitials);
   const completedCount = bookings.filter((b) => b.status === 'completed').length;
   const hoursPlayed = completedCount * 1;
 
@@ -401,13 +418,13 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     if (!userProfile) return null;
     if (userProfile.is_blocked) {
       return {
-        reason: 'Блокировка аккаунта администрацией',
+        reason: t.profileMod.adminBanReason,
         blockedUntil: userProfile.banned_until,
       };
     }
     if (userProfile.is_banned && userProfile.banned_until && new Date(userProfile.banned_until) > new Date()) {
       return {
-        reason: 'Неявка или опоздание на забронированное время (нарушение правил площадки)',
+        reason: t.bookingRestricted.defaultReason,
         blockedUntil: userProfile.banned_until,
       };
     }
@@ -415,13 +432,15 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       const active = userProfile.userBans.find((b) => new Date(b.banned_until) > new Date());
       if (active) {
         return {
-          reason: active.reason || 'Неявка или опоздание на забронированное время (нарушение правил площадки)',
+          reason: active.reason
+            ? localizeApiError(active.reason, lang, t.bookingRestricted.defaultReason)
+            : t.bookingRestricted.defaultReason,
           blockedUntil: active.banned_until,
         };
       }
     }
     return null;
-  }, [userProfile]);
+  }, [userProfile, lang, t]);
 
   const restrictionUntilStr = useMemo(() => {
     if (!isUserRestricted?.blockedUntil) return null;
@@ -476,14 +495,14 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           <ShieldAlert className="w-4 h-4 text-warning-foreground" />
           <AlertDescription className="space-y-1 text-xs">
             <div className="font-semibold">
-              {t.bookingRestricted?.title || 'Бронирование ограничено'}
+              {t.bookingRestricted.title}
             </div>
             <div className="leading-relaxed">
-              {isUserRestricted.reason || t.bookingRestricted?.desc}
+              {isUserRestricted.reason || t.bookingRestricted.desc}
             </div>
             {restrictionUntilStr && (
               <div className="font-medium">
-                {t.bookingRestricted?.until || 'Действует до:'} {restrictionUntilStr}
+                {t.bookingRestricted.until} {restrictionUntilStr}
               </div>
             )}
           </AlertDescription>
@@ -504,8 +523,8 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
         <button
           type="button"
           data-testid="profile-avatar-upload-btn"
-          aria-label={t.changeAvatar || 'Изменить фото профиля'}
-          title={t.changeAvatar || 'Изменить фото профиля'}
+          aria-label={t.changeAvatar}
+          title={t.changeAvatar}
           disabled={isUploadingAvatar}
           onClick={() => avatarInputRef.current?.click()}
           className="relative w-[120px] h-[120px] rounded-full cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70 shrink-0"
@@ -540,7 +559,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
             {displayName}
           </h1>
           <p className="text-sm font-normal text-muted-foreground text-center">
-            {currentCity}
+            {localizeCityName(currentCity, lang)}
           </p>
         </div>
 
@@ -713,13 +732,11 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           <div className="flex items-center gap-2">
             <Unlock className="w-4 h-4 text-foreground shrink-0" />
             <span className="text-sm font-semibold text-foreground">
-              {isSchool ? 'Доступ школы (учитель / администрация)' : 'Панель администратора'}
+              {isSchool ? t.profileMod.schoolAccessTitle : t.profileMod.adminPanelTitle}
             </span>
           </div>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            {isSchool
-              ? 'Открыть замок для проведения урока или секции'
-              : 'Принудительное открытие замка через Wi-Fi шлюз TTLock (Cloud API)'}
+            {isSchool ? t.profileMod.schoolAccessDesc : t.profileMod.adminUnlockDesc}
           </p>
           {forceUnlockBanner && (
             <Alert
@@ -749,7 +766,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
             className="w-full h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium gap-2 shadow-none"
           >
             <Unlock className="w-4 h-4" />
-            <span>Открыть замок</span>
+            <span>{t.profileMod.openLockBtn}</span>
           </Button>
           {isTesterAdmin && (
             <Button
@@ -759,7 +776,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               className="w-full h-9 rounded-[10px] text-sm font-medium gap-2 shadow-none"
             >
               <Trophy className="w-4 h-4 text-warning-foreground" />
-              <span>Управление турнирами и мероприятиями</span>
+              <span>{t.profileMod.manageEventsBtn}</span>
             </Button>
           )}
           {isAdmin && (
@@ -771,7 +788,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
             >
               <div className="flex items-center gap-2 min-w-0">
                 <ShieldAlert className="w-4 h-4 text-primary shrink-0" />
-                <span className="truncate">Админ-панель (Жалобы, Брони, Мониторинг)</span>
+                <span className="truncate">{t.profileMod.adminDashboardLink}</span>
               </div>
               {newIssuesCount > 0 ? (
                 <Badge variant="destructive" className="text-[10px] px-2 py-0.5 rounded-full">
@@ -849,10 +866,12 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <Unlock className="w-4 h-4 text-primary" />
-              <span>{isSchool ? 'Доступ школы' : 'Принудительное открытие'}</span>
+              <span>
+                {isSchool ? t.profileMod.schoolAccessShort : t.profileMod.forceUnlockTitle}
+              </span>
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Вы собираетесь открыть замок на площадке «{targetVenue.title}».
+              {formatTemplate(t.profileMod.forceUnlockConfirmDesc, { venue: targetVenue.title })}
             </DialogDescription>
           </DialogHeader>
           {forceUnlockError && (
@@ -865,7 +884,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           )}
           <div className="space-y-2 py-1">
             <Label className="text-xs font-medium text-muted-foreground">
-              Выберите площадку
+              {t.profileMod.selectVenueLabel}
             </Label>
             <select
               data-testid="profile-force-unlock-select"
@@ -878,11 +897,11 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               className="w-full h-9 px-3 rounded-[10px] bg-secondary border border-border text-xs font-medium text-foreground outline-none focus:border-primary"
             >
               {venues.length === 0 ? (
-                <option value="">Площадки не загружены</option>
+                <option value="">{t.profileMod.noVenuesLoaded}</option>
               ) : (
                 venues.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.title} ({v.sport === 'football' ? 'Футбол' : v.sport === 'basketball' ? 'Баскетбол' : v.sport})
+                    {v.title} ({localizeSportName(v.sport, lang)})
                   </option>
                 ))
               )}
@@ -911,12 +930,12 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               {isForceUnlocking ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Открытие...</span>
+                  <span>{t.profileMod.unlocking}</span>
                 </>
               ) : (
                 <>
                   <Unlock className="w-3.5 h-3.5" />
-                  <span>Открыть замок</span>
+                  <span>{t.profileMod.openLockBtn}</span>
                 </>
               )}
             </Button>
@@ -933,7 +952,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           <DialogHeader>
             <DialogTitle className="text-base">{t.specifyIin}</DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              12-значный номер ИИН
+              {t.profileMod.iin12DigitsHint}
             </DialogDescription>
           </DialogHeader>
 
@@ -968,7 +987,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
               {iinLoading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <span>Сохранить ИИН</span>
+                <span>{t.profileMod.saveIinBtn}</span>
               )}
             </Button>
           </form>

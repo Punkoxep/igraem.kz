@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, Eye, EyeOff, CheckCircle2, ArrowRight, ShieldCheck, AlertCircle, RefreshCw, ChevronLeft, X } from 'lucide-react';
+import { Lock, Eye, EyeOff, CheckCircle2, ArrowRight, ShieldCheck, AlertCircle, ChevronLeft, X } from 'lucide-react';
 import { api } from '../services/api';
 import { Logo } from './Logo';
+import { useLanguage } from '../i18n/LanguageContext';
+import { localizeApiError } from '../i18n/helpers';
 
 interface ResetPasswordScreenProps {
   initialToken?: string;
@@ -9,6 +11,9 @@ interface ResetPasswordScreenProps {
 }
 
 export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initialToken, onBackToLogin }) => {
+  const { lang, t } = useLanguage();
+  const rp = t.resetPassword;
+
   const [token, setToken] = useState<string>(initialToken || '');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -34,17 +39,17 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
     setSuccessMsg('');
 
     if (!token.trim()) {
-      setErrorMsg('Токен восстановления отсутствует или недействителен. Запросите новую ссылку.');
+      setErrorMsg(rp.tokenMissing);
       return;
     }
 
     if (newPassword.length < 6) {
-      setErrorMsg('Пароль должен содержать минимум 6 символов');
+      setErrorMsg(rp.minLength);
       return;
     }
 
     if (newPassword !== confirmPassword) {
-      setErrorMsg('Пароли не совпадают');
+      setErrorMsg(rp.mismatch);
       return;
     }
 
@@ -53,14 +58,13 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
     try {
       const res = await api.resetPassword(token, newPassword, confirmPassword);
       if (res.success) {
-        setSuccessMsg(res.message || 'Пароль успешно обновлен! Теперь вы можете войти в систему с новым паролем.');
-        // Clean URL query param
+        setSuccessMsg(rp.successMessage);
         window.history.replaceState({}, document.title, window.location.pathname);
       } else {
-        setErrorMsg(res.message || 'Не удалось обновить пароль');
+        setErrorMsg(localizeApiError(res.message, lang, rp.updateFailed));
       }
     } catch (err: any) {
-      setErrorMsg(err.message || 'Срок действия ссылки истек или токен недействителен');
+      setErrorMsg(localizeApiError(err.message, lang, rp.linkExpired));
     } finally {
       setLoading(false);
     }
@@ -76,7 +80,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
               type="button"
               onClick={onBackToLogin}
               className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 active:bg-gray-300 flex items-center justify-center text-slate-700 hover:text-slate-900 transition cursor-pointer"
-              title="Назад"
+              title={t.back}
             >
               <ChevronLeft className="w-5 h-5 text-slate-700" />
             </button>
@@ -91,7 +95,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
               type="button"
               onClick={onBackToLogin}
               className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 active:bg-gray-300 flex items-center justify-center text-slate-500 hover:text-slate-800 transition cursor-pointer"
-              title="Закрыть"
+              title={t.close}
             >
               <X className="w-5 h-5" />
             </button>
@@ -107,7 +111,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
 
             <div>
               <h1 className="text-2xl font-black tracking-tight text-slate-900 mb-1.5">
-                Пароль изменен!
+                {rp.changedTitle}
               </h1>
               <p className="text-xs text-slate-500 max-w-[280px] mx-auto leading-relaxed">
                 {successMsg}
@@ -119,7 +123,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
               onClick={onBackToLogin}
               className="w-full bg-[#00B050] hover:bg-[#009644] active:scale-[0.99] text-white font-bold py-4 rounded-2xl flex items-center justify-center gap-2 shadow-md shadow-[#00B050]/20 transition-all text-base mt-6 cursor-pointer"
             >
-              <span>Войти с новым паролем</span>
+              <span>{rp.loginWithNewBtn}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -127,10 +131,10 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
           <div className="animate-fade-in">
             <div className="mb-5">
               <h1 className="text-2xl font-black tracking-tight text-slate-900 mb-1.5">
-                Новый пароль
+                {rp.newPasswordTitle}
               </h1>
               <p className="text-xs text-slate-500 font-medium leading-relaxed">
-                Придумайте надежный пароль для входа в ваш аккаунт IGRAEM.KZ
+                {rp.newPasswordSubtitle}
               </p>
             </div>
 
@@ -145,14 +149,14 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
             {!token ? (
               <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-800 space-y-3">
                 <p className="font-semibold">
-                  Ссылка для сброса пароля не содержит токена безопасности или повреждена.
+                  {rp.invalidLinkDesc}
                 </p>
                 <button
                   type="button"
                   onClick={onBackToLogin}
                   className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-2.5 rounded-xl transition-all cursor-pointer"
                 >
-                  Вернуться и запросить ссылку заново
+                  {rp.requestNewLinkBtn}
                 </button>
               </div>
             ) : (
@@ -160,7 +164,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
                 {/* 1. New Password */}
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1.5 uppercase tracking-wider">
-                    Новый пароль
+                    {rp.newPasswordLabel}
                   </label>
                   <div className="flex items-center bg-slate-50 border border-slate-300 focus-within:border-[#00B050] focus-within:bg-white rounded-2xl px-3.5 py-3.5 transition-all shadow-xs">
                     <Lock className="w-4 h-4 text-slate-400 mr-2.5 shrink-0" />
@@ -168,7 +172,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
                       type={showPassword ? 'text' : 'password'}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Минимум 6 символов"
+                      placeholder={rp.minCharsPlaceholder}
                       required
                       autoFocus
                       className="w-full bg-transparent text-slate-900 font-bold text-sm outline-none"
@@ -186,7 +190,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
                 {/* 2. Confirm Password */}
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1.5 uppercase tracking-wider">
-                    Повторите новый пароль
+                    {rp.repeatPasswordLabel}
                   </label>
                   <div className="flex items-center bg-slate-50 border border-slate-300 focus-within:border-[#00B050] focus-within:bg-white rounded-2xl px-3.5 py-3.5 transition-all shadow-xs">
                     <Lock className="w-4 h-4 text-slate-400 mr-2.5 shrink-0" />
@@ -194,7 +198,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
                       type={showConfirmPassword ? 'text' : 'password'}
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
-                      placeholder="Повторите пароль"
+                      placeholder={rp.repeatPasswordPlaceholder}
                       required
                       className="w-full bg-transparent text-slate-900 font-bold text-sm outline-none"
                     />
@@ -217,7 +221,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
                     <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
                   ) : (
                     <>
-                      <span>Сохранить новый пароль</span>
+                      <span>{rp.saveBtn}</span>
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}
@@ -231,7 +235,7 @@ export const ResetPasswordScreen: React.FC<ResetPasswordScreenProps> = ({ initia
       {/* Footer Security Badge */}
       <div className="pb-2 pt-4 border-t border-slate-100 flex items-center justify-center gap-2 text-slate-400 text-xs font-medium">
         <ShieldCheck className="w-4 h-4 text-[#00B050]" />
-        <span>Защищено IGRAEM.KZ Security</span>
+        <span>{rp.securityBadge}</span>
       </div>
     </div>
   );

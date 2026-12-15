@@ -16,7 +16,9 @@ import {
   Loader2,
 } from 'lucide-react';
 import { Venue, PickupLobby } from '../../types';
-import { Language, translations } from '../../i18n/translations';
+import { Language } from '../../i18n/translations';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { formatTemplate, localizeApiError, localizeSportName } from '../../i18n/helpers';
 import { api } from '../../services/api';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
 import { isGenericAddress } from '../../utils/geo';
@@ -41,12 +43,12 @@ interface CreateLobbyModalProps {
 }
 
 const SPORT_OPTIONS = [
-  { id: 'football', label: 'Футбол', emoji: '⚽' },
-  { id: 'basketball', label: 'Баскетбол', emoji: '🏀' },
-  { id: 'hockey', label: 'Хоккей', emoji: '🏒' },
-  { id: 'table_tennis', label: 'Настольный теннис', emoji: '🏓' },
-  { id: 'volleyball', label: 'Волейбол', emoji: '🏐' },
-  { id: 'other', label: 'Другое', emoji: '' },
+  { id: 'football', emoji: '⚽' },
+  { id: 'basketball', emoji: '🏀' },
+  { id: 'hockey', emoji: '🏒' },
+  { id: 'table_tennis', emoji: '🏓' },
+  { id: 'volleyball', emoji: '🏐' },
+  { id: 'other', emoji: '' },
 ];
 
 export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
@@ -58,9 +60,9 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   customPoint,
   onPickOnMap,
   onSuccess,
-  currentLang = 'ru',
+  currentLang,
 }) => {
-  const t = translations[currentLang];
+  const { lang, t } = useLanguage(currentLang);
   const todayStr = new Date().toISOString().split('T')[0];
 
   const [sportType, setSportType] = useState<string>(selectedVenue?.sport || 'football');
@@ -109,18 +111,18 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     ? `${selectedVenue!.title}, ${selectedVenue!.address}`
     : hasCustomPoint
     ? customPoint!.address ||
-      `Координаты: ${customPoint!.lat.toFixed(5)}, ${customPoint!.lng.toFixed(5)}`
+      `${t.utils.coordsLabel} ${customPoint!.lat.toFixed(5)}, ${customPoint!.lng.toFixed(5)}`
     : null;
 
   const titleValidation = sanitizeAndValidateInput(title, {
-    fieldName: 'Название сбора',
+    fieldName: t.playMod.lobbyTitleField,
     required: true,
     minLength: 3,
     maxLength: 80,
   });
 
   const descValidation = sanitizeAndValidateInput(description, {
-    fieldName: 'Комментарий',
+    fieldName: t.play.commentLabel,
     required: false,
     maxLength: 300,
   });
@@ -166,33 +168,33 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     setDescTouched(true);
 
     if (!titleValidation.isValid) {
-      setError(titleValidation.error || 'Проверьте название сбора');
+      setError(titleValidation.error || t.playMod.checkTitleError);
       return;
     }
 
     if (sportType === 'other' && !customSportName.trim()) {
-      setError('Укажите название вида спорта или активности');
+      setError(t.playMod.specifySportError);
       return;
     }
 
     if (!hasLocation) {
-      setError('Укажите место проведения игры');
+      setError(t.playMod.specifyLocationError);
       return;
     }
 
     const parsedPlayers = Number(targetPlayers);
     if (!Number.isFinite(parsedPlayers) || parsedPlayers < 2 || parsedPlayers > 30) {
-      setError('Укажите количество участников от 2 до 30');
+      setError(t.playMod.playersRangeError);
       return;
     }
 
     if (!descValidation.isValid) {
-      setError(descValidation.error || 'Проверьте текст комментария');
+      setError(descValidation.error || t.playMod.checkCommentError);
       return;
     }
 
     if (startTime >= endTime) {
-      setError('Время начала должно быть раньше времени окончания');
+      setError(t.playMod.timeOrderError);
       return;
     }
 
@@ -205,7 +207,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
       if (addr && !isGenericAddress(addr)) {
         computedCustomAddress = addr;
       } else {
-        computedCustomAddress = `Координаты: ${customPoint.lat.toFixed(5)}, ${customPoint.lng.toFixed(5)}`;
+        computedCustomAddress = `${t.utils.coordsLabel} ${customPoint.lat.toFixed(5)}, ${customPoint.lng.toFixed(5)}`;
       }
     }
 
@@ -227,7 +229,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
       });
 
       if (!res.success || !res.data) {
-        throw new Error(res.message || 'Не удалось создать сбор игроков');
+        throw new Error(localizeApiError(res.message, lang, t.playMod.createLobbyFailed));
       }
 
       const generatedLink =
@@ -238,7 +240,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
       onSuccess(res.data, generatedLink);
     } catch (err: any) {
       console.error('[CreateLobbyModal.handleSubmit]', err);
-      setError(err.message || 'Ошибка создания сбора');
+      setError(localizeApiError(err?.message, lang, t.playMod.createLobbyError));
     } finally {
       setIsLoading(false);
     }
@@ -254,15 +256,18 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
           </div>
 
           <div>
-            <h3 className="text-base font-bold text-foreground">Предложение создано!</h3>
+            <h3 className="text-base font-bold text-foreground">{t.playMod.offerCreatedTitle}</h3>
             <p className="text-xs text-muted-foreground mt-0.5">
-              «{createdLobby.title}» • {createdLobby.targetPlayers} участников
+              {formatTemplate(t.playMod.offerCreatedSummary, {
+                title: createdLobby.title,
+                count: createdLobby.targetPlayers,
+              })}
             </p>
           </div>
 
           <div className="w-full bg-secondary border border-border rounded-[10px] p-3 text-left space-y-1.5">
             <span className="text-xs font-medium text-muted-foreground block">
-              Инвайт-ссылка для друзей
+              {t.playMod.inviteLinkLabel}
             </span>
             <div className="flex items-center gap-2">
               <Input
@@ -278,7 +283,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
                 className="h-8 px-3 rounded-[8px] bg-primary hover:bg-primary/90 text-primary-foreground gap-1 shrink-0"
               >
                 {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? 'Скопировано' : 'Копировать'}</span>
+                <span>{copied ? t.playMod.copied : t.playMod.copy}</span>
               </Button>
             </div>
           </div>
@@ -288,7 +293,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
             onClick={handleClose}
             className="w-full h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium"
           >
-            Готово
+            {t.playMod.done}
           </Button>
         </div>
       </div>
@@ -305,7 +310,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
         {/* Dialog Header (#4026:25131) */}
         <div className="shrink-0 px-4 pt-4 pb-3 border-b border-border flex items-center justify-between gap-2 bg-background">
           <h2 className="text-base font-bold text-foreground leading-6">
-            {hasLocation ? 'Ваше предложение' : t.play.createTitle}
+            {hasLocation ? t.playMod.yourOfferTitle : t.play.createTitle}
           </h2>
           <button
             type="button"
@@ -353,7 +358,11 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
                     }`}
                   >
                     {sport.emoji && <span>{sport.emoji}</span>}
-                    <span>{sport.label}</span>
+                    <span>
+                      {sport.id === 'other'
+                        ? t.playMod.otherSportOption
+                        : localizeSportName(sport.id, lang)}
+                    </span>
                   </Toggle>
                 );
               })}
@@ -364,7 +373,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
                 type="text"
                 value={customSportName}
                 onChange={(e) => setCustomSportName(e.target.value)}
-                placeholder="Укажите вид спорта или активности"
+                placeholder={t.playMod.customSportPlaceholder}
                 maxLength={50}
                 className="h-9 rounded-[10px] text-sm"
               />

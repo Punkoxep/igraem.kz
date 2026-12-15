@@ -26,8 +26,11 @@ import { ResetPasswordScreen } from './components/ResetPasswordScreen';
 import { BookingBlockedModal } from './components/BookingBlockedModal';
 
 import { CityName, PublicCity, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, InAppNotification, Tournament } from './types';
-import { INITIAL_VENUES, CITIES_CONFIG } from './data/venuesData';
-import { Language } from './i18n/translations';
+import { INITIAL_VENUES, getCityConfig } from './data/venuesData';
+import { Language, translations } from './i18n/translations';
+import { useLanguage } from './i18n/LanguageContext';
+import { formatTemplate, isTodayLabel, isTomorrowLabel, localizeApiError } from './i18n/helpers';
+import { CITY_TRANSLATIONS, SCHOOL_DAY_SIX_DAY_CODES, SCHOOL_DAY_VACATION_CODES } from './i18n/matchers';
 import { api, UserProfile, SportEvent } from './services/api';
 import { isFeatureEnabled } from './config/features';
 import { EventDetailModal } from './components/events/EventDetailModal';
@@ -98,22 +101,16 @@ export const App: React.FC = () => {
   // Dynamic Venues state
   const [venues, setVenues] = useState<Venue[]>(INITIAL_VENUES);
 
-  // i18n Language state (persisted in localStorage)
-  const [currentLang, setCurrentLang] = useState<Language>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('language') as Language;
-      if (saved && (saved === 'ru' || saved === 'kk' || saved === 'en')) {
-        return saved;
-      }
-    }
-    return 'ru';
-  });
+  // i18n Language state from LanguageProvider (persisted in localStorage & document.documentElement.lang)
+  const { lang: currentLang, setLang: setAppLang, t } = useLanguage();
 
   const handleLanguageChange = (lang: Language) => {
-    setCurrentLang(lang);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('language', lang);
-    }
+    setAppLang(lang);
+    setSelectedDate((prev) => {
+      if (isTodayLabel(prev)) return translations[lang].today;
+      if (isTomorrowLabel(prev)) return translations[lang].tomorrow;
+      return prev;
+    });
   };
 
   // Navigation & Location - initialize state from current URL
@@ -151,14 +148,14 @@ export const App: React.FC = () => {
     return 'my';
   };
 
-  const [currentCity, setCurrentCity] = useState<CityName>('Темиртау');
+  const [currentCity, setCurrentCity] = useState<CityName>(CITY_TRANSLATIONS.temirtau.ru);
   const [availableCities, setAvailableCities] = useState<PublicCity[]>([
     {
       id: 'fallback-temirtau',
       slug: 'temirtau',
-      name: 'Темиртау',
-      center_lat: CITIES_CONFIG['Темиртау']?.lat ?? 50.0549,
-      center_lng: CITIES_CONFIG['Темиртау']?.lng ?? 72.9646,
+      name: CITY_TRANSLATIONS.temirtau.ru,
+      center_lat: getCityConfig('temirtau').lat,
+      center_lng: getCityConfig('temirtau').lng,
       default_zoom: 13,
       timezone: 'Asia/Almaty',
       activeGroundsCount: 2,
@@ -168,7 +165,7 @@ export const App: React.FC = () => {
 
   // Filters - All sports active by default
   const [selectedSport, setSelectedSport] = useState<SportType>('all');
-  const [selectedDate, setSelectedDate] = useState<string>('Сегодня');
+  const [selectedDate, setSelectedDate] = useState<string>(() => translations[currentLang].today);
   const [selectedDateStr, setSelectedDateStr] = useState<string>(() => {
     return getKazakhstanDateString(new Date());
   });
@@ -498,7 +495,7 @@ export const App: React.FC = () => {
             : [(userProfile.role || '').toLowerCase()];
           const isAdmin = userRoles.includes('admin') || userRoles.includes('superadmin');
           if (!isAdmin) {
-            showToast('Доступ запрещен: требуются права администратора', 'error');
+            showToast(t.app.adminRequired, 'error');
             window.location.replace('/');
             return;
           }
@@ -517,7 +514,7 @@ export const App: React.FC = () => {
           setIsAdminEventsUrlModalOpen(true);
         } else {
           setIsAdminEventsUrlModalOpen(false);
-          showToast('Доступ к разделу «Организация мероприятий» закрыт: требуются права администратора или тестировщика', 'error');
+          showToast(t.app.eventsAccessDenied, 'error');
           window.history.replaceState({}, '', '/');
         }
         return;
@@ -527,20 +524,20 @@ export const App: React.FC = () => {
     checkEventUrls();
     window.addEventListener('popstate', checkEventUrls);
     return () => window.removeEventListener('popstate', checkEventUrls);
-  }, [userProfile]);
+  }, [userProfile, t.app.adminRequired, t.app.eventsAccessDenied]);
 
   // Auto-join event when authenticated user enters with invite code
   useEffect(() => {
     if (isAuthenticated && urlEventId && urlInviteCode) {
       api.joinEventByCode(urlEventId, urlInviteCode).then((res) => {
         if (res.success) {
-          showToast('Вы успешно присоединились к турниру!', 'success');
+          showToast(t.app.tournamentJoined, 'success');
         }
       }).catch((err) => {
         console.warn('[App] Auto-join invite error:', err);
       });
     }
-  }, [isAuthenticated, urlEventId, urlInviteCode]);
+  }, [isAuthenticated, urlEventId, urlInviteCode, t.app.tournamentJoined]);
 
   // Requests state (clean empty array by default, loaded from API)
   const [myRequests, setMyRequests] = useState<MyRequestItem[]>([]);
@@ -623,9 +620,9 @@ export const App: React.FC = () => {
       if (res.success && Array.isArray(res.data)) {
         const mappedVenues: Venue[] = res.data.map((g: any) => ({
           id: g.id,
-          title: g.name || g.title || 'Площадка',
+          title: g.name || g.title || t.app.groundDefaultTitle,
           sport: (g.type || g.sport_type || 'football').toLowerCase() as any,
-          city: (g.city || g.cityRef?.name || 'Темиртау') as CityName,
+          city: (g.city || g.cityRef?.name || CITY_TRANSLATIONS.temirtau.ru) as CityName,
           cityId: g.city_id || g.cityRef?.id || null,
           status: g.status || 'ACTIVE',
           lat: g.latitude ? Number(g.latitude) : 50.060371,
@@ -633,10 +630,10 @@ export const App: React.FC = () => {
           address: g.address || '',
           rating: g.rating !== undefined && g.rating !== null ? Number(g.rating) : 0.0,
           images: g.images && g.images.length > 0 ? g.images : (g.type === 'basketball' ? ['https://images.unsplash.com/photo-1546519638-68e109498ffc?w=800&q=80'] : ['https://images.unsplash.com/photo-1574629810360-7efbbe195018?w=800&q=80']),
-          description: g.description || 'Оборудованная спортивная площадка с покрытием.',
-          amenities: g.amenities || ['Освещение', 'Искусственный газон', 'Электронный замок TTLock'],
+          description: g.description || t.app.groundDefaultDesc,
+          amenities: g.amenities || [...t.app.defaultAmenities],
           workingHours: g.working_hours || '08:00 - 23:00',
-          surface: g.surface || 'Искусственная трава',
+          surface: g.surface || t.app.defaultSurface,
           slots: [
             { id: 's1', time: '17:00 – 18:00', isAvailable: true },
             { id: 's2', time: '18:00 – 19:00', isAvailable: true },
@@ -717,9 +714,9 @@ export const App: React.FC = () => {
           return {
             id: b.id,
             venueId: b.ground_id || b.ground?.id || '',
-            venueTitle: b.ground?.name || 'Спортивная площадка',
+            venueTitle: b.ground?.name || t.app.venueDefaultTitle,
             sport: (b.ground?.type || 'football').toLowerCase() as any,
-            city: (b.ground?.city || 'Темиртау') as CityName,
+            city: (b.ground?.city || CITY_TRANSLATIONS.temirtau.ru) as CityName,
             address: b.ground?.address || '',
             date: dateStr,
             timeSlot: `${sTime} – ${eTime}`,
@@ -751,7 +748,7 @@ export const App: React.FC = () => {
         const mapped: MyRequestItem[] = res.data.map((r: any) => ({
           id: r.id,
           venueId: r.venueId || r.booking?.ground_id || '',
-          venueTitle: r.venueTitle || r.booking?.ground?.name || 'Площадка',
+          venueTitle: r.venueTitle || r.booking?.ground?.name || t.app.groundDefaultTitle,
           sport: (r.sport || r.booking?.ground?.type || 'football').toLowerCase() as any,
           address: r.address || r.booking?.ground?.address || '',
           date: r.date || r.booking?.booking_date || '',
@@ -773,7 +770,7 @@ export const App: React.FC = () => {
         const mapped: VenueIncomingRequests[] = res.data.map((item: any) => ({
           id: item.id || item.ground_id,
           venueId: item.venueId || item.ground_id || item.ground?.id || '',
-          venueTitle: item.venueTitle || item.ground?.name || item.ground?.title || 'Площадка',
+          venueTitle: item.venueTitle || item.ground?.name || item.ground?.title || t.app.groundDefaultTitle,
           sport: (item.sport || item.ground?.type || 'football').toLowerCase() as any,
           address: item.address || item.ground?.address || '',
           date: item.date || item.booking_date || '',
@@ -781,7 +778,7 @@ export const App: React.FC = () => {
           joinedCount: item.joinedCount !== undefined ? item.joinedCount : (item.guests ? 1 + item.guests.filter((g: any) => g.status === 'approved').length : 1),
           requests: (item.requests || item.join_requests || []).map((r: any) => ({
             id: r.id,
-            userName: r.userName || r.user_name || r.user?.full_name || 'Пользователь',
+            userName: r.userName || r.user_name || r.user?.full_name || t.app.userFallback,
             userPhone: r.userPhone || r.user_phone || '',
             status: (r.status?.toLowerCase() === 'approved' || r.status === 'accepted') ? 'accepted' : (r.status?.toLowerCase() === 'rejected' || r.status === 'declined') ? 'declined' : 'pending',
           })),
@@ -869,13 +866,13 @@ export const App: React.FC = () => {
     try {
       const res = await api.approveJoinRequest(reqId);
       if (res && res.success === false) {
-        showToast(res.message || 'Заявка более не актуальна', 'error');
+        showToast(localizeApiError(res.message, currentLang, t.app.requestExpired), 'error');
       } else {
-        showToast('Заявка принята! Игрок добавлен к игре.', 'success');
+        showToast(t.app.requestApproved, 'success');
       }
     } catch (err: any) {
       console.warn('[App] Approve join request API error:', err);
-      showToast(err.message || 'Заявка более не актуальна', 'error');
+      showToast(localizeApiError(err.message, currentLang, t.app.requestExpired), 'error');
     } finally {
       await fetchHostRequests();
       await fetchMyBookings();
@@ -884,7 +881,6 @@ export const App: React.FC = () => {
   };
 
   const handleDeclineIncomingRequest = async (venueReqId: string, reqId: string) => {
-    // 1. Immediately remove request from local state
     setIncomingVenueRequests((prev) =>
       prev
         .map((v) =>
@@ -902,13 +898,13 @@ export const App: React.FC = () => {
     try {
       const res = await api.rejectJoinRequest(reqId);
       if (res && res.success === false) {
-        showToast(res.message || 'Заявка более не актуальна', 'error');
+        showToast(localizeApiError(res.message, currentLang, t.app.requestExpired), 'error');
       } else {
-        showToast('Заявка отклонена', 'info');
+        showToast(t.app.requestDeclined, 'info');
       }
     } catch (err: any) {
       console.warn('[App] Reject join request API error:', err);
-      showToast(err.message || 'Заявка более не актуальна', 'error');
+      showToast(localizeApiError(err.message, currentLang, t.app.requestExpired), 'error');
     } finally {
       await fetchHostRequests();
     }
@@ -978,7 +974,7 @@ export const App: React.FC = () => {
         venueTitle: ongoingLobby.title,
         sport: (ongoingLobby.sportType || 'football').toLowerCase() as any,
         city: currentCity,
-        address: ongoingLobby.ground?.address || (!isGenericAddress(ongoingLobby.customAddress) ? ongoingLobby.customAddress : 'Своя локация на карте'),
+        address: ongoingLobby.ground?.address || (!isGenericAddress(ongoingLobby.customAddress) ? ongoingLobby.customAddress : t.app.customLocationOnMap),
         date: ongoingLobby.startTime.slice(0, 10),
         timeSlot: `${sH}:${sM} – ${eH}:${eM}`,
         qrCode: '',
@@ -1041,7 +1037,7 @@ export const App: React.FC = () => {
         venueTitle: upcomingLobby.title,
         sport: (upcomingLobby.sportType || 'football').toLowerCase() as any,
         city: currentCity,
-        address: upcomingLobby.ground?.address || (!isGenericAddress(upcomingLobby.customAddress) ? upcomingLobby.customAddress : 'Своя локация на карте'),
+        address: upcomingLobby.ground?.address || (!isGenericAddress(upcomingLobby.customAddress) ? upcomingLobby.customAddress : t.app.customLocationOnMap),
         date: upcomingLobby.startTime.slice(0, 10),
         timeSlot: `${sH}:${sM} – ${eH}:${eM}`,
         qrCode: '',
@@ -1114,7 +1110,7 @@ export const App: React.FC = () => {
         zoom: activeCityRecord.default_zoom || 13,
       };
     }
-    return CITIES_CONFIG[currentCity] || CITIES_CONFIG['Темиртау'];
+    return getCityConfig(currentCity);
   }, [activeCityRecord, currentCity]);
 
   const handleSelectCity = useCallback(
@@ -1172,11 +1168,11 @@ export const App: React.FC = () => {
 
           let isSchoolDay = false;
           if (isSchoolCourt) {
-            if (sDays === 'NONE' || sDays === 'VACATION' || sDays === 'КАНИКУЛЫ') {
+            if (SCHOOL_DAY_VACATION_CODES.has(sDays)) {
               isSchoolDay = false;
             } else if (sDays === '7-DAY' || sDays === 'ALL' || sDays === 'EVERYDAY') {
               isSchoolDay = true;
-            } else if (sDays === '6-DAY' || sDays === 'MON_SAT' || sDays === '6-ДНЕВКА') {
+            } else if (SCHOOL_DAY_SIX_DAY_CODES.has(sDays)) {
               isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6;
             } else {
               isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
@@ -1221,7 +1217,7 @@ export const App: React.FC = () => {
   const hasActiveFilters = useMemo(() => {
     return (
       selectedSport !== 'all' ||
-      selectedDate !== 'Сегодня' ||
+      !isTodayLabel(selectedDate) ||
       selectedTimeSlots.length > 0 ||
       searchQuery.trim().length > 0
     );
@@ -1260,7 +1256,7 @@ export const App: React.FC = () => {
         const res = await api.joinLobbyByInvite(pendingInvite);
         if (res.success && res.data) {
           const joinedLobby = res.data;
-          showToast('Вы успешно вступили в команду!', 'success');
+          showToast(t.app.teamJoined, 'success');
           if (joinedLobby.ground?.latitude && joinedLobby.ground?.longitude) {
             setUserCoords({ lat: joinedLobby.ground.latitude, lng: joinedLobby.ground.longitude });
           } else if (joinedLobby.customLat && joinedLobby.customLng) {
@@ -1272,7 +1268,7 @@ export const App: React.FC = () => {
           await fetchMyBookings();
         }
       } catch (err: any) {
-        showToast(err.message || 'Ошибка при вступлении по инвайт-ссылке', 'error');
+        showToast(localizeApiError(err.message, currentLang, t.app.teamInviteError), 'error');
       }
     }
 
@@ -1367,7 +1363,7 @@ export const App: React.FC = () => {
         setCurrentBookingSuccess(newBookingObj);
         return;
       } else {
-        alert(res?.message || 'Не удалось создать бронирование');
+        alert(localizeApiError(res?.message, currentLang, t.app.bookingCreateFailed));
       }
     } catch (err: any) {
       if (err.error === 'BOOKING_BLOCKED' || err.data?.error === 'BOOKING_BLOCKED' || err.status === 403) {
@@ -1377,7 +1373,7 @@ export const App: React.FC = () => {
           blockedUntil: err.blocked_until || err.data?.blocked_until,
         });
       } else {
-        alert(err.message || 'Ошибка бронирования. Проверьте суточный лимит и доступность времени.');
+        alert(localizeApiError(err.message, currentLang, t.app.bookingLimitError));
       }
     }
   };
@@ -1408,13 +1404,13 @@ export const App: React.FC = () => {
       if (openedVenueBooking?.id === bookingId) {
         setOpenedVenueBooking(null);
       }
-      showToast('Бронирование успешно отменено', 'success');
+      showToast(t.app.bookingCancelled, 'success');
       await fetchMyBookings();
       await fetchGrounds();
       await fetchLobbies();
     } catch (err: any) {
       console.error('[App] cancelBooking error:', err);
-      showToast(err.message || 'Не удалось отменить бронирование', 'error');
+      showToast(localizeApiError(err.message, currentLang, t.app.bookingCancelFailed), 'error');
     }
   };
 
@@ -1429,13 +1425,13 @@ export const App: React.FC = () => {
       if (openedVenueBooking?.id === bookingId) {
         setOpenedVenueBooking(null);
       }
-      showToast('Вы отказались от участия в игре', 'info');
+      showToast(t.app.leftGame, 'info');
       await fetchMyBookings();
       await fetchMyRequests();
       await fetchGrounds();
     } catch (err: any) {
       console.error('[App] leaveBooking error:', err);
-      showToast(err.message || 'Не удалось отказаться от участия', 'error');
+      showToast(localizeApiError(err.message, currentLang, t.app.leaveGameFailed), 'error');
     }
   };
 
@@ -1454,12 +1450,12 @@ export const App: React.FC = () => {
       }
     } catch (err: any) {
       console.warn('[App] finish/leave booking backend error:', err);
-      showToast(err?.message || 'Не удалось завершить бронирование. Проверьте время сеанса и геопозицию.', 'error');
+      showToast(localizeApiError(err?.message, currentLang, t.app.completeBookingError), 'error');
       return;
     }
 
     if (!completeRes || completeRes.success === false) {
-      showToast(completeRes?.message || 'Не удалось завершить бронирование', 'error');
+      showToast(localizeApiError(completeRes?.message, currentLang, t.app.completeBookingFailed), 'error');
       return;
     }
 
@@ -1470,18 +1466,17 @@ export const App: React.FC = () => {
     }
 
     if (completeRes?.doorUnlocked) {
-      showToast('✅ Бронь завершена. Дверь разблокирована для выхода!', 'success');
+      showToast(t.app.bookingCompletedUnlocked, 'success');
       (navigator as any).vibrate?.(100);
     }
 
     if (isParticipant) {
-      // Participant left: completely remove from active list, clear opened screen & state
       setBookings((prev) => prev.filter((b) => b.id !== bookingId));
       setOpenedVenueBooking(null);
       setCurrentBookingSuccess(null);
       setActiveTab('map');
       if (!completeRes?.doorUnlocked) {
-        showToast('Вы вышли из совместной игры', 'info');
+        showToast(t.app.leftSharedGame, 'info');
       }
     } else {
       // Organizer finished: mark booking as completed, open venue closed modal
@@ -1517,12 +1512,12 @@ export const App: React.FC = () => {
               if (res && res.success) {
                 setExitUnlockedTimer(5);
                 (navigator as any).vibrate?.(100);
-                showToast('✅ Дверь открыта! Проходите (5 сек)', 'success');
+                showToast(t.app.doorOpened5s, 'success');
               } else {
-                showToast(res?.message || 'Не удалось открыть замок', 'error');
+                showToast(localizeApiError(res?.message, currentLang, t.app.unlockFailed), 'error');
               }
             } catch (err: any) {
-              showToast(err.message || 'Ошибка открытия замка', 'error');
+              showToast(localizeApiError(err.message, currentLang, t.app.unlockError), 'error');
             } finally {
               setIsExitUnlocking(false);
             }
@@ -1533,12 +1528,12 @@ export const App: React.FC = () => {
               if (res && res.success) {
                 setExitUnlockedTimer(5);
                 (navigator as any).vibrate?.(100);
-                showToast('✅ Дверь открыта! Проходите (5 сек)', 'success');
+                showToast(t.app.doorOpened5s, 'success');
               } else {
-                showToast(res?.message || 'Не удалось открыть замок', 'error');
+                showToast(localizeApiError(res?.message, currentLang, t.app.unlockFailed), 'error');
               }
             } catch (err: any) {
-              showToast(err.message || 'Ошибка открытия замка', 'error');
+              showToast(localizeApiError(err.message, currentLang, t.app.unlockError), 'error');
             } finally {
               setIsExitUnlocking(false);
             }
@@ -1550,14 +1545,14 @@ export const App: React.FC = () => {
         if (res && res.success) {
           setExitUnlockedTimer(5);
           (navigator as any).vibrate?.(100);
-          showToast('✅ Дверь открыта! Проходите (5 сек)', 'success');
+          showToast(t.app.doorOpened5s, 'success');
         } else {
-          showToast(res?.message || 'Не удалось открыть замок', 'error');
+          showToast(localizeApiError(res?.message, currentLang, t.app.unlockFailed), 'error');
         }
         setIsExitUnlocking(false);
       }
     } catch (err: any) {
-      showToast(err.message || 'Ошибка открытия замка', 'error');
+      showToast(localizeApiError(err.message, currentLang, t.app.unlockError), 'error');
       setIsExitUnlocking(false);
     }
   };
@@ -1566,7 +1561,7 @@ export const App: React.FC = () => {
   const handleBookingUpdated = async (updatedBooking: Booking) => {
     setBookings((prev) => prev.map((b) => (b.id === updatedBooking.id ? updatedBooking : b)));
     setOpenedVenueBooking(updatedBooking);
-    showToast('Бронь успешно продлена на 1 час!', 'success');
+    showToast(t.app.bookingExtended1h, 'success');
     await fetchMyBookings();
     await fetchGrounds();
   };
@@ -1583,7 +1578,7 @@ export const App: React.FC = () => {
       setCurrentBookingSuccess(null);
       setOpenedVenueBooking(booking);
       if (booking.isOpened) {
-        showToast('Замок разблокирован! Добро пожаловать на площадку 🎉', 'success');
+        showToast(t.app.lockUnlockedWelcome, 'success');
       }
     } else {
       // In WAITING state (now < startTime - 10 min) -> open Waiting Screen with countdown timer
@@ -1789,7 +1784,7 @@ export const App: React.FC = () => {
                   </div>
                 )}
 
-                {/* Centered Floating Список Button matching Figma #4103:3829 */}
+                {/* Centered Floating List Button matching Figma #4103:3829 */}
                 {!isPickingMapPoint && (
                   <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
                     <Button
@@ -1799,7 +1794,7 @@ export const App: React.FC = () => {
                       className="pointer-events-auto h-9 w-[96px] px-2.5 rounded-[10px] bg-background hover:bg-secondary border-border shadow-sm text-sm font-medium text-foreground gap-1"
                     >
                       <List className="w-4 h-4 shrink-0" />
-                      <span>Список</span>
+                      <span>{t.listView}</span>
                     </Button>
                   </div>
                 )}
@@ -1990,7 +1985,7 @@ export const App: React.FC = () => {
           setIsUrlEventModalOpen(true);
         }}
         onJoinRequestSent={() => {
-          showToast('Вы отправили заявку на присоединение к игре. Подождите, пока владелец брони её согласует.', 'success');
+          showToast(t.app.joinRequestSent, 'success');
         }}
         onRequireAuth={(pending) => {
           if (pending) {
@@ -2100,7 +2095,7 @@ export const App: React.FC = () => {
           }
           setSelectedLobbyId(lob.id);
           setIsLobbyDetailModalOpen(true);
-          showToast('Вы успешно вступили в команду!', 'success');
+          showToast(t.app.teamJoined, 'success');
         }}
       />
 
@@ -2119,7 +2114,7 @@ export const App: React.FC = () => {
         inviteCode={urlInviteCode}
         currentUser={userProfile}
         onJoined={() => {
-          showToast('Вы успешно присоединились к мероприятию!', 'success');
+          showToast(t.app.eventJoined, 'success');
         }}
       />
 
@@ -2225,7 +2220,7 @@ export const App: React.FC = () => {
           inviteCode={teamJoinInviteCode}
           isAuthenticated={isAuthenticated}
           onSuccess={(team) => {
-            showToast(`Вы успешно присоединились к команде «${team.name}»!`, 'success');
+            showToast(formatTemplate(t.app.teamJoinedNamed, { name: team.name }), 'success');
             setIsTeamJoinModalOpen(false);
             setSelectedTeamUrlId(team.id);
             setIsTournamentsModalOpen(true);
@@ -2237,14 +2232,14 @@ export const App: React.FC = () => {
       {/* Floating Exit Door Unlock Bar (5-minute Grace Period) on Map/Main screen */}
       {exitGraceBooking && exitGraceSeconds > 0 && !isVenueClosedModalOpen && !openedVenueBooking && (
         <aside
-          aria-label="Быстрый выход с площадки"
+          aria-label={t.app.quickExitAria}
           className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 w-[calc(100vw-2rem)] max-w-sm animate-fade-in"
         >
           {exitUnlockedTimer !== null && exitUnlockedTimer > 0 ? (
             <div className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 text-white shadow-xl flex items-center justify-center gap-2 border border-emerald-400 animate-pulse text-center">
               <CheckCircle2 className="w-5 h-5 text-white shrink-0" />
               <span className="font-extrabold text-xs sm:text-sm">
-                ✅ Дверь открыта! Проходите ({exitUnlockedTimer} сек)
+                {formatTemplate(t.app.exitDoorOpenedTimer, { sec: exitUnlockedTimer })}
               </span>
             </div>
           ) : (
@@ -2257,18 +2252,20 @@ export const App: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="text-base">🚪</span>
                 <span className="text-left font-bold leading-tight">
-                  {isExitUnlocking ? 'Открываем замок...' : 'Открыть дверь для выхода'}
+                  {isExitUnlocking ? t.app.exitUnlocking : t.app.exitUnlockButton}
                 </span>
               </div>
               <span className="font-mono text-[11px] bg-white/20 px-2 py-0.5 rounded-lg shrink-0">
-                доступно {Math.floor(exitGraceSeconds / 60)}:{(exitGraceSeconds % 60).toString().padStart(2, '0')}
+                {formatTemplate(t.app.availableCountdown, {
+                  time: `${Math.floor(exitGraceSeconds / 60)}:${(exitGraceSeconds % 60).toString().padStart(2, '0')}`,
+                })}
               </span>
             </button>
           )}
         </aside>
       )}
 
-      {/* Панель поиска / переключения Карта/Площадки ↔ Мои Брони / фильтры */}
+      {/* Bottom panel: grounds search / toggle / filters */}
       {!isPickingMapPoint && (activeTab === 'map' || activeTab === 'bookings') && (
         <GroundsBottomPanel
           activeTab={activeTab}
@@ -2303,7 +2300,7 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Нижняя панель раздела «Сыграем» (Все | Мои + Фильтр + Создать) */}
+      {/* Play bottom panel */}
       {!isPickingMapPoint && activeTab === 'requests' && (
         <PlayBottomPanel
           playScope={playScope}
@@ -2327,7 +2324,7 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Нижнее меню навигации - скрываем в режиме выбора точки на карте */}
+      {/* Bottom navigation bar (hidden while picking point on map) */}
       {!isPickingMapPoint && (
         <BottomNav
           activeTab={activeTab}
@@ -2345,7 +2342,7 @@ export const App: React.FC = () => {
       {/* Realtime In-App Push Notification Toast (Top Right) */}
       {realtimeNotification && (
         <aside
-          aria-label="Всплывающее уведомление"
+          aria-label={t.app.popupNotificationAria}
           className="fixed top-4 right-4 sm:top-5 sm:right-6 z-[10000] w-[calc(100vw-2rem)] sm:w-96 max-w-sm animate-fade-in"
         >
           <div
@@ -2369,7 +2366,7 @@ export const App: React.FC = () => {
                 </span>
                 <div className="min-w-0">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[#00B050]">
-                    Новое уведомление
+                    {t.app.newNotification}
                   </span>
                   <h4 className="text-xs font-bold text-slate-800 truncate">
                     {realtimeNotification.title}
@@ -2384,7 +2381,7 @@ export const App: React.FC = () => {
                   setRealtimeNotification(null);
                 }}
                 className="w-6 h-6 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center transition-colors shrink-0"
-                title="Закрыть"
+                title={t.close}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -2396,7 +2393,7 @@ export const App: React.FC = () => {
 
             {realtimeNotification.lobbyId && (
               <div className="flex items-center justify-end gap-1 text-[11px] font-bold text-[#00B050] group-hover:text-[#009643] transition-colors pt-1 border-t border-slate-100/80">
-                <span>Открыть сбор</span>
+                <span>{t.app.openLobby}</span>
                 <ChevronRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
               </div>
             )}

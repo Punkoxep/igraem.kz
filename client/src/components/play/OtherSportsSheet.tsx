@@ -7,7 +7,8 @@ import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
 import { EXTRA_PLAY_SPORTS } from '../../config/sports';
 import { SportType } from '../../types';
-import { Language, translations } from '../../i18n/translations';
+import { Language } from '../../i18n/translations';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface OtherSportsSheetProps {
   isOpen: boolean;
@@ -22,8 +23,9 @@ export const OtherSportsSheet: React.FC<OtherSportsSheetProps> = ({
   onClose,
   selectedSport,
   onSelectSport,
-  currentLang = 'ru',
+  currentLang,
 }) => {
+  const { t } = useLanguage(currentLang);
   const touchStartY = useRef<number | null>(null);
 
   useEffect(() => {
@@ -44,8 +46,6 @@ export const OtherSportsSheet: React.FC<OtherSportsSheetProps> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
-
-  const t = translations[currentLang] || translations.ru;
 
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStartY.current = e.touches[0].clientY;
@@ -82,13 +82,13 @@ export const OtherSportsSheet: React.FC<OtherSportsSheetProps> = ({
             id="other-sports-sheet-title"
             className="text-base leading-6 font-bold text-foreground"
           >
-            {t.allSportsTitle || 'Все виды спорта'}
+            {t.allSportsTitle}
           </h2>
           <button
             type="button"
             data-testid="other-sports-close"
             onClick={onClose}
-            aria-label={t.close || 'Закрыть'}
+            aria-label={t.close}
             className="w-8 h-8 rounded-lg flex items-center justify-center text-foreground hover:bg-secondary transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />

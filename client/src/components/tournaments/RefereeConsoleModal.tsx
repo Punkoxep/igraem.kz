@@ -12,6 +12,22 @@ import {
   Shield,
   Loader2,
 } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { formatTemplate, getIntlLocale, localizeApiError } from '../../i18n/helpers';
+
+function formatEventsCount(
+  count: number,
+  forms: { one: string; few: string; many: string },
+  lang: 'ru' | 'kk' | 'en'
+): string {
+  if (lang === 'kk') return `${count} ${forms.one}`;
+  if (lang === 'en') return `${count} ${count === 1 ? forms.one : forms.many}`;
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} ${forms.one}`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} ${forms.few}`;
+  return `${count} ${forms.many}`;
+}
 
 interface RefereeConsoleModalProps {
   isOpen: boolean;
@@ -28,6 +44,12 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
   sportType = 'FOOTBALL',
   onMatchUpdated,
 }) => {
+  const { lang, t } = useLanguage();
+  const tm = t.tournamentsMod;
+  const ref = tm.referee;
+  const stagesMap = tm.stages as Record<string, string>;
+  const rolesMap = tm.roles as Record<string, string>;
+
   if (!isOpen) return null;
 
   const normalizedSport = (sportType || match.tournament?.sportType || 'FOOTBALL').toUpperCase();
@@ -78,10 +100,10 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
         setCurrentMatch(res.data);
         onMatchUpdated(res.data);
       } else {
-        throw new Error(res.message || 'Ошибка выполнения действия');
+        throw new Error(localizeApiError(res.message, lang, ref.actionFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка запроса к серверу');
+      setError(localizeApiError(err.message, lang, ref.serverError));
     } finally {
       setLoading(false);
     }
@@ -98,7 +120,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
         onMatchUpdated(res.data);
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка запуска матча');
+      setError(localizeApiError(err.message, lang, ref.startError));
     } finally {
       setLoading(false);
     }
@@ -129,26 +151,28 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <h3 className="text-sm font-bold leading-tight">Судейский пульт</h3>
+                <h3 className="text-sm font-bold leading-tight">{ref.title}</h3>
                 {isLive && (
                   <span className="px-1.5 py-0.5 bg-red-500 text-white text-[9px] font-black rounded-md animate-pulse">
-                    LIVE
+                    {tm.statuses.LIVE}
                   </span>
                 )}
                 {isCompleted && (
                   <span className="px-1.5 py-0.5 bg-[#00B050] text-white text-[9px] font-bold rounded-md">
-                    ЗАВЕРШЕН
+                    {tm.statuses.COMPLETED_UPPER}
                   </span>
                 )}
               </div>
               <p className="text-[11px] text-slate-400">
-                {currentMatch.tournament?.title} • {currentMatch.stage}
+                {currentMatch.tournament?.title} • {stagesMap[currentMatch.stage] || currentMatch.stage}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label={tm.common.close}
+            title={tm.common.close}
             className="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -170,11 +194,11 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
             <div className="flex-1 flex flex-col items-center text-center">
               <TeamEmblem config={currentMatch.teamA?.emblemConfig} size="md" />
               <span className="text-xs font-bold text-slate-800 mt-1 truncate max-w-[110px]">
-                {currentMatch.teamA?.name || 'Команда А'}
+                {currentMatch.teamA?.name || ref.teamA}
               </span>
               {normalizedSport === 'FOOTBALL' && (
                 <span className="text-[10px] text-slate-500 font-semibold">
-                  Фолы: <span className={foulsA >= 5 ? 'text-red-500 font-bold' : ''}>{foulsA}</span>
+                  {ref.foulsLabel} <span className={foulsA >= 5 ? 'text-red-500 font-bold' : ''}>{foulsA}</span>
                 </span>
               )}
             </div>
@@ -186,7 +210,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
               </div>
               {normalizedSport === 'VOLLEYBALL' && (
                 <div className="text-xs font-bold text-[#00B050] mt-0.5">
-                  Партия: {currentSetA} : {currentSetB}
+                  {formatTemplate(ref.setLabel, { a: currentSetA, b: currentSetB })}
                 </div>
               )}
               {sets.length > 0 && (
@@ -200,11 +224,11 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
             <div className="flex-1 flex flex-col items-center text-center">
               <TeamEmblem config={currentMatch.teamB?.emblemConfig} size="md" />
               <span className="text-xs font-bold text-slate-800 mt-1 truncate max-w-[110px]">
-                {currentMatch.teamB?.name || 'Команда Б'}
+                {currentMatch.teamB?.name || ref.teamB}
               </span>
               {normalizedSport === 'FOOTBALL' && (
                 <span className="text-[10px] text-slate-500 font-semibold">
-                  Фолы: <span className={foulsB >= 5 ? 'text-red-500 font-bold' : ''}>{foulsB}</span>
+                  {ref.foulsLabel} <span className={foulsB >= 5 ? 'text-red-500 font-bold' : ''}>{foulsB}</span>
                 </span>
               )}
             </div>
@@ -216,10 +240,10 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                   <Users className="w-4 h-4 text-[#00B050]" />
-                  Явка состава на матч
+                  {ref.attendanceTitle}
                 </span>
                 <span className="text-[10px] font-bold text-[#00B050] bg-[#E8F8F0] px-2 py-0.5 rounded-md">
-                  Отмечено: {attendedIds.length}
+                  {formatTemplate(ref.checkedInCount, { count: attendedIds.length })}
                 </span>
               </div>
 
@@ -248,12 +272,12 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         {player.facePhotoData ? (
                           <img
                             src={player.facePhotoData}
-                            alt="Face"
+                            alt={player.user?.full_name || tm.common.player}
                             className="w-6 h-6 rounded-full object-cover shrink-0 border border-slate-200"
                           />
                         ) : (
                           <div className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 font-bold flex items-center justify-center text-[10px] shrink-0">
-                            {(player.user?.full_name || 'И').charAt(0).toUpperCase()}
+                            {(player.user?.full_name || tm.common.playerInitial).charAt(0).toUpperCase()}
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
@@ -289,12 +313,12 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         {player.facePhotoData ? (
                           <img
                             src={player.facePhotoData}
-                            alt="Face"
+                            alt={player.user?.full_name || tm.common.player}
                             className="w-6 h-6 rounded-full object-cover shrink-0 border border-slate-200"
                           />
                         ) : (
                           <div className="w-6 h-6 rounded-full bg-slate-200 text-slate-700 font-bold flex items-center justify-center text-[10px] shrink-0">
-                            {(player.user?.full_name || 'И').charAt(0).toUpperCase()}
+                            {(player.user?.full_name || tm.common.playerInitial).charAt(0).toUpperCase()}
                           </div>
                         )}
                         <div className="min-w-0 flex-1">
@@ -316,7 +340,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                 className="w-full py-3 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md active:scale-98 cursor-pointer"
               >
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 fill-white" />}
-                <span>Сохранить чек-ин и Начать матч (LIVE)</span>
+                <span>{ref.startMatchBtn}</span>
               </button>
             </div>
           )}
@@ -330,10 +354,10 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>
                     {foulsA >= 6
-                      ? `⚠️ Команда ${currentMatch.teamA?.name}: 6-й фол! Назначается дабл-пенальти (10м)!`
+                      ? formatTemplate(ref.sixthFoulWarning, { team: currentMatch.teamA?.name || ref.teamA })
                       : foulsB >= 6
-                      ? `⚠️ Команда ${currentMatch.teamB?.name}: 6-й фол! Назначается дабл-пенальти (10м)!`
-                      : 'Внимание: 5 командных фолов! Следующий фол повлечет 10-метровый штрафной.'}
+                      ? formatTemplate(ref.sixthFoulWarning, { team: currentMatch.teamB?.name || ref.teamB })
+                      : ref.fifthFoulWarning}
                   </span>
                 </div>
               )}
@@ -341,13 +365,13 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
               {/* Стритбол: Досрочная победа 21 очко */}
               {streetballSuddenDeath && (
                 <div className="p-3 bg-[#E8F8F0] border border-[#00B050] rounded-xl text-xs font-bold text-[#00B050] flex items-center justify-between">
-                  <span>🏆 21 очко набрано! Правило досрочной победы!</span>
+                  <span>{ref.streetball21Title}</span>
                   <button
                     type="button"
                     onClick={() => handleAction('FINISH_MATCH')}
                     className="px-2.5 py-1 bg-[#00B050] text-white rounded-lg text-xs font-bold"
                   >
-                    Завершить
+                    {ref.finishBtn}
                   </button>
                 </div>
               )}
@@ -364,7 +388,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         half === '1' ? 'bg-white text-slate-900 shadow-2xs' : ''
                       }`}
                     >
-                      1-й тайм
+                      {ref.half1}
                     </button>
                     <button
                       type="button"
@@ -373,7 +397,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         half === '2' ? 'bg-white text-slate-900 shadow-2xs' : ''
                       }`}
                     >
-                      2-й тайм
+                      {ref.half2}
                     </button>
                   </div>
 
@@ -384,14 +408,14 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                       onClick={() => setPickerModal({ isOpen: true, type: 'GOAL', team: 'A' })}
                       className="py-3 px-2 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md active:scale-95 cursor-pointer"
                     >
-                      <span>⚽ +1 Гол ({currentMatch.teamA?.name})</span>
+                      <span>{formatTemplate(ref.addGoal, { team: currentMatch.teamA?.name || ref.teamA })}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPickerModal({ isOpen: true, type: 'GOAL', team: 'B' })}
                       className="py-3 px-2 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md active:scale-95 cursor-pointer"
                     >
-                      <span>⚽ +1 Гол ({currentMatch.teamB?.name})</span>
+                      <span>{formatTemplate(ref.addGoal, { team: currentMatch.teamB?.name || ref.teamB })}</span>
                     </button>
                   </div>
 
@@ -404,7 +428,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         onClick={() => handleAction('SCORE_EVENT', { type: 'FOUL', team: 'A' })}
                         className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg"
                       >
-                        + Фол A
+                        {ref.addFoulA}
                       </button>
                       <button
                         type="button"
@@ -413,7 +437,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         }
                         className="px-2.5 py-2 bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold rounded-lg"
                       >
-                        🟨 ЖК
+                        {ref.yellowCardShort}
                       </button>
                       <button
                         type="button"
@@ -422,7 +446,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         }
                         className="px-2.5 py-2 bg-red-100 hover:bg-red-200 text-red-800 font-bold rounded-lg"
                       >
-                        🟥 КК
+                        {ref.redCardShort}
                       </button>
                     </div>
 
@@ -433,7 +457,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         onClick={() => handleAction('SCORE_EVENT', { type: 'FOUL', team: 'B' })}
                         className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg"
                       >
-                        + Фол B
+                        {ref.addFoulB}
                       </button>
                       <button
                         type="button"
@@ -442,7 +466,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         }
                         className="px-2.5 py-2 bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold rounded-lg"
                       >
-                        🟨 ЖК
+                        {ref.yellowCardShort}
                       </button>
                       <button
                         type="button"
@@ -451,7 +475,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         }
                         className="px-2.5 py-2 bg-red-100 hover:bg-red-200 text-red-800 font-bold rounded-lg"
                       >
-                        🟥 КК
+                        {ref.redCardShort}
                       </button>
                     </div>
                   </div>
@@ -467,14 +491,14 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                       onClick={() => handleAction('SCORE_EVENT', { type: 'POINT', team: 'A' })}
                       className="py-4 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-base shadow-md active:scale-95 cursor-pointer"
                     >
-                      +1 Очко ({currentMatch.teamA?.name})
+                      {formatTemplate(ref.addPoint, { team: currentMatch.teamA?.name || ref.teamA })}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleAction('SCORE_EVENT', { type: 'POINT', team: 'B' })}
                       className="py-4 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-base shadow-md active:scale-95 cursor-pointer"
                     >
-                      +1 Очко ({currentMatch.teamB?.name})
+                      {formatTemplate(ref.addPoint, { team: currentMatch.teamB?.name || ref.teamB })}
                     </button>
                   </div>
 
@@ -485,7 +509,14 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                       className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md active:scale-98 cursor-pointer animate-bounce"
                     >
                       <CheckCircle className="w-4 h-4" />
-                      <span>✓ Завершить партию ({currentSetA > currentSetB ? currentMatch.teamA?.name : currentMatch.teamB?.name})</span>
+                      <span>
+                        {formatTemplate(ref.finishSetBtn, {
+                          team:
+                            (currentSetA > currentSetB
+                              ? currentMatch.teamA?.name
+                              : currentMatch.teamB?.name) || '',
+                        })}
+                      </span>
                     </button>
                   )}
                 </div>
@@ -559,10 +590,10 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                   onClick={() => handleAction('UNDO')}
                   disabled={historyStack.length === 0 || loading}
                   className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs flex items-center gap-1.5 transition-all disabled:opacity-40 cursor-pointer"
-                  title="Отменить последнее действие"
+                  title={ref.undoTitle}
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>↩ Отменить</span>
+                  <span>{ref.undoBtn}</span>
                 </button>
 
                 <button
@@ -572,7 +603,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                   className="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all shadow-md active:scale-98 cursor-pointer"
                 >
                   <CheckCircle className="w-4 h-4 text-[#00B050]" />
-                  <span>🏁 Завершить матч (Подписать протокол)</span>
+                  <span>{ref.finishMatchBtn}</span>
                 </button>
               </div>
             </div>
@@ -582,7 +613,9 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
           {timeline.length > 0 && (
             <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
               <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                Хроника матча ({timeline.length} событий)
+                {formatTemplate(ref.timelineHeader, {
+                  events: formatEventsCount(timeline.length, tm.plurals.events, lang),
+                })}
               </span>
               <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                 {timeline.map((event: any, idx: number) => (
@@ -591,14 +624,27 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                     className="flex items-center justify-between text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/80"
                   >
                     <span className="font-semibold text-slate-800">
-                      {event.type === 'GOAL' && `⚽ Гол: ${event.playerName} (${event.team === 'A' ? currentMatch.teamA?.name : currentMatch.teamB?.name})`}
-                      {event.type === 'CARD' && `${event.cardType === 'YELLOW' ? '🟨 ЖК' : '🟥 КК'}: ${event.playerName}`}
-                      {event.type === 'FOUL' && `Фол: Команда ${event.team}`}
-                      {event.type === 'SET_FINISHED' && `Партия завершена: Победитель ${event.winner}`}
-                      {event.type === 'POINTS' && `+${event.points} очк: Команда ${event.team}`}
+                      {event.type === 'GOAL' &&
+                        formatTemplate(ref.eventGoal, {
+                          player: event.isAutogoal ? ref.ownGoalShort : event.playerName || tm.common.player,
+                          team: (event.team === 'A' ? currentMatch.teamA?.name : currentMatch.teamB?.name) || event.team,
+                        })}
+                      {event.type === 'CARD' &&
+                        formatTemplate(ref.eventCard, {
+                          card: event.cardType === 'YELLOW' ? ref.yellowCardShort : ref.redCardShort,
+                          player: event.playerName || tm.common.player,
+                        })}
+                      {event.type === 'FOUL' && formatTemplate(ref.eventFoul, { team: event.team })}
+                      {event.type === 'SET_FINISHED' && formatTemplate(ref.eventSetFinished, { winner: event.winner })}
+                      {event.type === 'POINTS' &&
+                        formatTemplate(ref.eventPoints, { points: event.points, team: event.team })}
                     </span>
                     <span className="text-[10px] text-slate-400">
-                      {new Date(event.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                      {new Date(event.time).toLocaleTimeString(getIntlLocale(lang), {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}
                     </span>
                   </div>
                 ))}
@@ -613,7 +659,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
             <div className="bg-white rounded-2xl p-4 w-full max-w-xs shadow-xl border border-slate-200 space-y-3">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                 <h4 className="text-xs font-bold text-slate-800">
-                  {pickerModal.type === 'GOAL' ? 'Выберите автора гола' : 'Выберите игрока'}
+                  {pickerModal.type === 'GOAL' ? ref.pickGoalScorer : ref.pickPlayer}
                 </h4>
                 <button
                   type="button"
@@ -635,7 +681,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                           type: 'GOAL',
                           team: pickerModal.team,
                           playerId: p.userId,
-                          playerName: p.user?.full_name || 'Игрок',
+                          playerName: p.user?.full_name || tm.common.player,
                           jerseyNumber: p.jerseyNumber,
                         });
                       } else {
@@ -643,7 +689,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                           type: 'CARD',
                           team: pickerModal.team,
                           playerId: p.userId,
-                          playerName: p.user?.full_name || 'Игрок',
+                          playerName: p.user?.full_name || tm.common.player,
                           cardType: pickerModal.cardType || 'YELLOW',
                         });
                       }
@@ -652,7 +698,7 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                     className="w-full text-left p-2 rounded-lg hover:bg-slate-100 text-xs font-medium text-slate-800 flex items-center justify-between"
                   >
                     <span>#{p.jerseyNumber} {p.user?.full_name}</span>
-                    <span className="text-[10px] text-slate-400">{p.role}</span>
+                    <span className="text-[10px] text-slate-400">{rolesMap[p.role] || p.role}</span>
                   </button>
                 ))}
 
@@ -664,13 +710,13 @@ export const RefereeConsoleModal: React.FC<RefereeConsoleModalProps> = ({
                         type: 'GOAL',
                         team: pickerModal.team,
                         isAutogoal: true,
-                        playerName: 'Автогол',
+                        playerName: ref.ownGoalShort,
                       });
                       setPickerModal({ isOpen: false, type: 'GOAL', team: 'A' });
                     }}
                     className="w-full text-left p-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-900"
                   >
-                    ⚽ Автогол соперника
+                    {ref.opponentOwnGoal}
                   </button>
                 )}
               </div>

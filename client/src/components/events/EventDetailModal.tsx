@@ -9,6 +9,8 @@ import {
   Share2, Check, Users, Key, AlertCircle, Loader2, ExternalLink
 } from 'lucide-react';
 import { api, SportEvent, UserProfile } from '../../services/api';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { getIntlLocale, localizeApiError } from '../../i18n/helpers';
 
 /**
  * Пропсы модального окна просмотра деталей турнира/мероприятия.
@@ -49,6 +51,8 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
   inviteCode,
   onJoined,
 }) => {
+  const { t, lang } = useLanguage();
+
   if (!isOpen) return null;
 
   const [event, setEvent] = useState<SportEvent | null>(initialEvent || null);
@@ -74,10 +78,10 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
       if (res.success && res.data) {
         setEvent(res.data);
       } else {
-        setError(res.message || 'Мероприятие не найдено');
+        setError(localizeApiError(res.message, lang, t.eventsMod.eventNotFound));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка загрузки мероприятия');
+      setError(localizeApiError(err.message, lang, t.eventsMod.eventLoadError));
     } finally {
       setLoading(false);
     }
@@ -122,10 +126,10 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
           onJoined(res.data);
         }
       } else {
-        setError(res.message || 'Не удалось присоединиться к турниру');
+        setError(localizeApiError(res.message, lang, t.eventsMod.joinError));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка при вступлении в мероприятие');
+      setError(localizeApiError(err.message, lang, t.eventsMod.joinNetworkError));
     } finally {
       setJoining(false);
     }
@@ -141,12 +145,12 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
           coords ? { eventId: event.id, latitude: coords.latitude, longitude: coords.longitude } : { eventId: event.id }
         );
         if (res.success) {
-          setUnlockMsg({ text: res.message || 'Замок успешно открыт!', type: 'success' });
+          setUnlockMsg({ text: localizeApiError(res.message, lang, t.eventsMod.unlockSuccess), type: 'success' });
         } else {
-          setUnlockMsg({ text: res.message || 'Не удалось открыть замок', type: 'error' });
+          setUnlockMsg({ text: localizeApiError(res.message, lang, t.eventsMod.unlockError), type: 'error' });
         }
       } catch (err: any) {
-        setUnlockMsg({ text: err.message || 'Ошибка при открытии замка', type: 'error' });
+        setUnlockMsg({ text: localizeApiError(err.message, lang, t.eventsMod.unlockRequestError), type: 'error' });
       } finally {
         setUnlocking(false);
         setTimeout(() => setUnlockMsg(null), 5000);
@@ -170,25 +174,25 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
       case 'APPROVED':
         return (
           <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-            Одобрено
+            {t.eventsMod.statusApproved}
           </span>
         );
       case 'PENDING':
         return (
           <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-400 border border-amber-500/30">
-            На модерации
+            {t.eventsMod.statusPending}
           </span>
         );
       case 'REJECTED':
         return (
           <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-400 border border-rose-500/30">
-            Отклонено
+            {t.eventsMod.statusRejected}
           </span>
         );
       case 'COMPLETED':
         return (
           <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-500/20 text-gray-400 border border-gray-500/30">
-            Завершено
+            {t.eventsMod.statusCompleted}
           </span>
         );
       default:
@@ -200,7 +204,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
   const formatDate = (dateStr: string) => {
     try {
       const d = new Date(dateStr);
-      return d.toLocaleDateString('ru-RU', {
+      return d.toLocaleDateString(getIntlLocale(lang), {
         day: 'numeric',
         month: 'long',
         year: 'numeric',
@@ -219,6 +223,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
         {/* Close Button */}
         <button
           onClick={onClose}
+          aria-label={t.eventsMod.close}
           className="absolute top-4 right-4 z-20 p-2 rounded-full bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white transition backdrop-blur-sm"
         >
           <X size={20} />
@@ -227,18 +232,18 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
         {loading ? (
           <div className="p-16 flex flex-col items-center justify-center gap-3">
             <Loader2 className="w-8 h-8 text-emerald-500 animate-spin" />
-            <span className="text-zinc-400 text-sm">Загрузка данных турнира...</span>
+            <span className="text-zinc-400 text-sm">{t.eventsMod.loadingEventDetails}</span>
           </div>
         ) : error && !event ? (
           <div className="p-8 text-center">
             <AlertCircle className="w-12 h-12 text-rose-500 mx-auto mb-3" />
-            <h3 className="text-lg font-bold text-white mb-1">Ошибка</h3>
+            <h3 className="text-lg font-bold text-white mb-1">{t.eventsMod.errorTitle}</h3>
             <p className="text-zinc-400 text-sm mb-6">{error}</p>
             <button
               onClick={onClose}
               className="px-5 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white font-medium transition"
             >
-              Закрыть
+              {t.eventsMod.close}
             </button>
           </div>
         ) : event ? (
@@ -267,12 +272,12 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 {getStatusBadge(event.status)}
                 {isOrganizer && (
                   <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    Вы организатор
+                    {t.eventsMod.youAreOrganizer}
                   </span>
                 )}
                 {isParticipant && !isOrganizer && (
                   <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-500/20 text-blue-400 border border-blue-500/30">
-                    Вы участник
+                    {t.eventsMod.youAreParticipant}
                   </span>
                 )}
               </div>
@@ -283,7 +288,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                   {event.logo_url ? (
                     <img
                       src={event.logo_url}
-                      alt="Logo"
+                      alt={t.eventsMod.logoAlt}
                       className="w-full h-full object-contain rounded-xl"
                       onError={(e) => {
                         (e.target as HTMLElement).style.display = 'none';
@@ -338,7 +343,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 <div className="flex items-center gap-3 p-3.5 rounded-xl bg-zinc-800/60 border border-zinc-800">
                   <Calendar className="w-5 h-5 text-emerald-400 shrink-0" />
                   <div>
-                    <div className="text-xs text-zinc-400">Дата проведения</div>
+                    <div className="text-xs text-zinc-400">{t.eventsMod.eventDateLabel}</div>
                     <div className="font-semibold text-sm">{formatDate(event.date)}</div>
                   </div>
                 </div>
@@ -346,7 +351,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 <div className="flex items-center gap-3 p-3.5 rounded-xl bg-zinc-800/60 border border-zinc-800">
                   <Clock className="w-5 h-5 text-emerald-400 shrink-0" />
                   <div>
-                    <div className="text-xs text-zinc-400">Время мероприятия</div>
+                    <div className="text-xs text-zinc-400">{t.eventsMod.eventTimeLabel}</div>
                     <div className="font-semibold text-sm">
                       {event.start_time} — {event.end_time}
                     </div>
@@ -357,7 +362,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                   <div className="flex items-center gap-3 p-3.5 rounded-xl bg-zinc-800/60 border border-zinc-800 sm:col-span-2">
                     <MapPin className="w-5 h-5 text-emerald-400 shrink-0" />
                     <div>
-                      <div className="text-xs text-zinc-400">Спортивная площадка</div>
+                      <div className="text-xs text-zinc-400">{t.eventsMod.sportGroundLabel}</div>
                       <div className="font-semibold text-sm">{event.ground.name}</div>
                       {event.ground.address && (
                         <div className="text-xs text-zinc-400 mt-0.5">{event.ground.address}</div>
@@ -369,7 +374,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 <div className="flex items-center gap-3 p-3.5 rounded-xl bg-zinc-800/60 border border-zinc-800 sm:col-span-2">
                   <Phone className="w-5 h-5 text-emerald-400 shrink-0" />
                   <div>
-                    <div className="text-xs text-zinc-400">Контакты организатора</div>
+                    <div className="text-xs text-zinc-400">{t.eventsMod.organizerContactsLabel}</div>
                     <div className="font-semibold text-sm">
                       {event.contact_name} ({event.contact_phone})
                     </div>
@@ -381,7 +386,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
               {event.description && (
                 <div className="p-4 rounded-xl bg-zinc-800/40 border border-zinc-800 space-y-1.5">
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    О мероприятии
+                    {t.eventsMod.aboutEventTitle}
                   </h4>
                   <p className="text-sm text-zinc-300 whitespace-pre-wrap leading-relaxed">
                     {event.description}
@@ -394,7 +399,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Users className="w-5 h-5 text-emerald-400" />
-                    <h3 className="font-bold text-base text-white">Участники</h3>
+                    <h3 className="font-bold text-base text-white">{t.eventsMod.participantsTitle}</h3>
                     <span className="px-2 py-0.5 rounded-full text-xs bg-zinc-800 text-zinc-300 font-medium">
                       {event.participants?.length || 0}
                     </span>
@@ -408,12 +413,12 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                     {copied ? (
                       <>
                         <Check size={14} />
-                        <span>Скопировано!</span>
+                        <span>{t.eventsMod.copiedExcl}</span>
                       </>
                     ) : (
                       <>
                         <Share2 size={14} />
-                        <span>Ссылка для участников</span>
+                        <span>{t.eventsMod.shareParticipantsLink}</span>
                       </>
                     )}
                   </button>
@@ -422,7 +427,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 {event.participants && event.participants.length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
                     {event.participants.map((p) => {
-                      const initial = p.user?.full_name?.charAt(0).toUpperCase() || 'У';
+                      const initial = p.user?.full_name?.charAt(0).toUpperCase() || t.eventsMod.participantInitial;
                       return (
                         <div
                           key={p.id}
@@ -433,13 +438,13 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="text-sm font-medium text-white truncate">
-                              {p.user?.full_name || 'Участник'}
+                              {p.user?.full_name || t.eventsMod.participantFallback}
                               {p.user_id === currentUser?.id && (
-                                <span className="text-xs text-emerald-400 ml-1.5">(вы)</span>
+                                <span className="text-xs text-emerald-400 ml-1.5">({t.eventsMod.youLabel})</span>
                               )}
                             </div>
                             <div className="text-xs text-zinc-500">
-                              {new Date(p.joined_at).toLocaleDateString('ru-RU')}
+                              {new Date(p.joined_at).toLocaleDateString(getIntlLocale(lang))}
                             </div>
                           </div>
                         </div>
@@ -448,7 +453,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                   </div>
                 ) : (
                   <div className="p-4 rounded-xl bg-zinc-800/30 border border-zinc-800/50 text-center text-zinc-500 text-xs">
-                    Участников пока нет. Отправьте ссылку друзьям и участникам команды!
+                    {t.eventsMod.noParticipantsDetail}
                   </div>
                 )}
               </div>
@@ -468,7 +473,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                   ) : (
                     <Key className="w-4 h-4" />
                   )}
-                  <span>Открыть замок площадки</span>
+                  <span>{t.eventsMod.unlockGroundBtn}</span>
                 </button>
               ) : null}
 
@@ -486,7 +491,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                   ) : (
                     <Trophy className="w-4 h-4" />
                   )}
-                  <span>{joinSuccess ? 'Вы вступили в турнир!' : 'Вступить в турнир'}</span>
+                  <span>{joinSuccess ? t.eventsMod.joinedTournament : t.eventsMod.joinTournament}</span>
                 </button>
               )}
 
@@ -494,7 +499,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({
                 onClick={onClose}
                 className="px-5 py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-medium transition ml-auto"
               >
-                Закрыть
+                {t.eventsMod.close}
               </button>
             </div>
           </div>

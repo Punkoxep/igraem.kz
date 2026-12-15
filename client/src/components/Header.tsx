@@ -6,6 +6,7 @@ import React from 'react';
 import { ChevronDown, Check } from 'lucide-react';
 import { CityName, PublicCity } from '../types';
 import { Language, translations } from '../i18n/translations';
+import { localizeCityName } from '../i18n/helpers';
 import { Logo } from './Logo';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,7 +27,7 @@ interface HeaderProps {
   onOpenTournaments?: () => void;
 }
 
-const FALLBACK_CITY_NAMES: CityName[] = ['Темиртау'];
+const FALLBACK_CITY_ITEMS = [{ key: 'temirtau', name: 'Temirtau', slug: 'temirtau' }];
 
 export const Header: React.FC<HeaderProps> = ({
   currentCity,
@@ -38,7 +39,7 @@ export const Header: React.FC<HeaderProps> = ({
   const cityItems: { key: string; name: string; slug: string }[] =
     cities && cities.length > 0
       ? cities.map((c) => ({ key: c.id || c.slug, name: c.name, slug: c.slug }))
-      : FALLBACK_CITY_NAMES.map((name) => ({ key: name, name, slug: name.toLowerCase() }));
+      : FALLBACK_CITY_ITEMS;
 
   return (
     <header className="shrink-0 w-full max-w-full relative z-30 px-3 py-3 bg-background flex items-center justify-between gap-2 box-border overflow-visible border-b border-border">
@@ -56,9 +57,9 @@ export const Header: React.FC<HeaderProps> = ({
             size="sm"
             data-testid="city-selector-trigger"
             className="h-7 px-2.5 rounded-[6px] text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0 bg-secondary hover:bg-secondary/80 text-foreground border-0 shadow-none"
-            title="Выбор города"
+            title={t.selectCityTitle}
           >
-            <span>{currentCity}</span>
+            <span>{localizeCityName(currentCity, currentLang)}</span>
             <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
           </Button>
         </DropdownMenuTrigger>
@@ -74,7 +75,7 @@ export const Header: React.FC<HeaderProps> = ({
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           {cityItems.map((city) => {
-            const isSelected = currentCity === city.name;
+            const isSelected = currentCity === city.name || localizeCityName(currentCity, currentLang) === localizeCityName(city, currentLang);
             return (
               <DropdownMenuItem
                 key={city.key}
@@ -86,7 +87,7 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'text-foreground'
                 }`}
               >
-                <span>{city.name}</span>
+                <span>{localizeCityName(city, currentLang)}</span>
                 {isSelected && <Check className="w-3.5 h-3.5 text-primary" />}
               </DropdownMenuItem>
             );

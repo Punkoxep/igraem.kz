@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { TeamEmblem } from './TeamEmblem';
 import { EmblemShape, EmblemIcon, TeamEmblemConfig } from '../../types';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface TeamEmblemBuilderProps {
   value: TeamEmblemConfig;
@@ -8,27 +9,20 @@ interface TeamEmblemBuilderProps {
   teamName?: string;
 }
 
-const SHAPES: { id: EmblemShape; label: string }[] = [
-  { id: 'shield', label: 'Щит' },
-  { id: 'circle', label: 'Круг' },
-  { id: 'hexagon', label: 'Шестиугольник' },
-  { id: 'diamond', label: 'Ромб' },
-  { id: 'banner', label: 'Штандарт' },
-  { id: 'star', label: 'Звезда' },
-];
+const SHAPE_IDS: EmblemShape[] = ['shield', 'circle', 'hexagon', 'diamond', 'banner', 'star'];
 
-const ICONS: { id: EmblemIcon; label: string; emoji: string }[] = [
-  { id: 'ball', label: 'Мяч', emoji: '⚽' },
-  { id: 'trophy', label: 'Кубок', emoji: '🏆' },
-  { id: 'crown', label: 'Корона', emoji: '👑' },
-  { id: 'bolt', label: 'Молния', emoji: '⚡' },
-  { id: 'flame', label: 'Огонь', emoji: '🔥' },
-  { id: 'wolf', label: 'Волк', emoji: '🐺' },
-  { id: 'eagle', label: 'Беркут', emoji: '🦅' },
-  { id: 'lion', label: 'Лев', emoji: '🦁' },
-  { id: 'shield', label: 'Защита', emoji: '🛡️' },
-  { id: 'star', label: 'Звезда', emoji: '⭐' },
-  { id: 'text', label: 'Буквы', emoji: '🔤' },
+const ICONS: { id: EmblemIcon; emoji: string }[] = [
+  { id: 'ball', emoji: '⚽' },
+  { id: 'trophy', emoji: '🏆' },
+  { id: 'crown', emoji: '👑' },
+  { id: 'bolt', emoji: '⚡' },
+  { id: 'flame', emoji: '🔥' },
+  { id: 'wolf', emoji: '🐺' },
+  { id: 'eagle', emoji: '🦅' },
+  { id: 'lion', emoji: '🦁' },
+  { id: 'shield', emoji: '🛡️' },
+  { id: 'star', emoji: '⭐' },
+  { id: 'text', emoji: '🔤' },
 ];
 
 const SPORT_COLORS = [
@@ -49,8 +43,11 @@ const SPORT_COLORS = [
 export const TeamEmblemBuilder: React.FC<TeamEmblemBuilderProps> = ({
   value,
   onChange,
-  teamName = 'Команда',
+  teamName,
 }) => {
+  const { t } = useLanguage();
+  const em = t.tournamentsMod.emblem;
+  const effectiveTeamName = teamName || t.tournamentsMod.defaultTeamName;
   const [activeTab, setActiveTab] = useState<'shape' | 'colors' | 'icon'>('shape');
 
   const update = (patch: Partial<TeamEmblemConfig>) => {
@@ -61,15 +58,15 @@ export const TeamEmblemBuilder: React.FC<TeamEmblemBuilderProps> = ({
     <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-3">
       {/* Live Preview Header */}
       <div className="flex items-center gap-3 bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
-        <TeamEmblem config={value} name={teamName} size="xl" />
+        <TeamEmblem config={value} name={effectiveTeamName} size="xl" />
         <div className="flex-1 min-w-0">
           <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
-            Векторный герб команды
+            {em.vectorCrest}
           </span>
-          <h4 className="text-sm font-bold text-slate-800 truncate">{teamName || 'Название команды'}</h4>
+          <h4 className="text-sm font-bold text-slate-800 truncate">{teamName || em.teamNamePlaceholder}</h4>
           <p className="text-[11px] text-slate-500 mt-0.5">
-            Форма: <span className="font-semibold text-slate-700">{value.shape}</span> • Иконка:{' '}
-            <span className="font-semibold text-slate-700">{value.icon}</span>
+            {em.shapeLabel} <span className="font-semibold text-slate-700">{em.shapes[value.shape] || value.shape}</span> • {em.iconLabel}{' '}
+            <span className="font-semibold text-slate-700">{em.icons[value.icon] || value.icon}</span>
           </p>
         </div>
       </div>
@@ -83,7 +80,7 @@ export const TeamEmblemBuilder: React.FC<TeamEmblemBuilderProps> = ({
             activeTab === 'shape' ? 'bg-white text-slate-900 shadow-2xs' : 'hover:text-slate-900'
           }`}
         >
-          1. Форма
+          {em.tabShape}
         </button>
         <button
           type="button"
@@ -92,7 +89,7 @@ export const TeamEmblemBuilder: React.FC<TeamEmblemBuilderProps> = ({
             activeTab === 'colors' ? 'bg-white text-slate-900 shadow-2xs' : 'hover:text-slate-900'
           }`}
         >
-          2. Цвета
+          {em.tabColors}
         </button>
         <button
           type="button"
@@ -101,26 +98,26 @@ export const TeamEmblemBuilder: React.FC<TeamEmblemBuilderProps> = ({
             activeTab === 'icon' ? 'bg-white text-slate-900 shadow-2xs' : 'hover:text-slate-900'
           }`}
         >
-          3. Символ
+          {em.tabIcon}
         </button>
       </div>
 
       {/* Tab 1: Shape Selector */}
       {activeTab === 'shape' && (
         <div className="grid grid-cols-3 gap-1.5 animate-fade-in">
-          {SHAPES.map((s) => (
+          {SHAPE_IDS.map((shapeId) => (
             <button
-              key={s.id}
+              key={shapeId}
               type="button"
-              onClick={() => update({ shape: s.id })}
+              onClick={() => update({ shape: shapeId })}
               className={`p-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
-                value.shape === s.id
+                value.shape === shapeId
                   ? 'bg-[#E8F8F0] border-[#00B050] text-[#00B050] font-bold shadow-2xs'
                   : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
             >
-              <TeamEmblem config={{ ...value, shape: s.id }} size="sm" />
-              <span className="text-[10px] truncate">{s.label}</span>
+              <TeamEmblem config={{ ...value, shape: shapeId }} size="sm" />
+              <span className="text-[10px] truncate">{em.shapes[shapeId]}</span>
             </button>
           ))}
         </div>
@@ -131,7 +128,7 @@ export const TeamEmblemBuilder: React.FC<TeamEmblemBuilderProps> = ({
         <div className="space-y-3 animate-fade-in">
           <div>
             <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
-              Основной цвет щита:
+              {em.primaryColor}
             </label>
             <div className="grid grid-cols-6 gap-2">
               {SPORT_COLORS.map((c) => (
@@ -151,7 +148,7 @@ export const TeamEmblemBuilder: React.FC<TeamEmblemBuilderProps> = ({
 
           <div>
             <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
-              Цвет окантовки и символа:
+              {em.accentColor}
             </label>
             <div className="grid grid-cols-6 gap-2">
               {SPORT_COLORS.map((c) => (
@@ -187,7 +184,7 @@ export const TeamEmblemBuilder: React.FC<TeamEmblemBuilderProps> = ({
                 }`}
               >
                 <span className="text-lg leading-none">{i.emoji}</span>
-                <span className="text-[10px] truncate">{i.label}</span>
+                <span className="text-[10px] truncate">{em.icons[i.id]}</span>
               </button>
             ))}
           </div>
@@ -195,14 +192,14 @@ export const TeamEmblemBuilder: React.FC<TeamEmblemBuilderProps> = ({
           {value.icon === 'text' && (
             <div className="mt-2 bg-white p-2.5 rounded-xl border border-slate-200">
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                Аббревиатура на гербе (1-3 буквы):
+                {em.initialsLabel}
               </label>
               <input
                 type="text"
                 maxLength={3}
                 value={value.initials || ''}
                 onChange={(e) => update({ initials: e.target.value.toUpperCase() })}
-                placeholder={teamName.slice(0, 3).toUpperCase()}
+                placeholder={effectiveTeamName.slice(0, 3).toUpperCase()}
                 className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg uppercase font-black tracking-widest text-center"
               />
             </div>

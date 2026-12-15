@@ -29,6 +29,41 @@ import {
   Trash2,
   Lock,
 } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
+import {
+  formatTemplate,
+  getIntlLocale,
+  localizeApiError,
+  localizeSportName,
+} from '../../i18n/helpers';
+
+function formatCount(
+  count: number,
+  forms: { one: string; few: string; many: string },
+  lang: 'ru' | 'kk' | 'en'
+): string {
+  if (lang === 'kk') return `${count} ${forms.one}`;
+  if (lang === 'en') return `${count} ${count === 1 ? forms.one : forms.many}`;
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} ${forms.one}`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} ${forms.few}`;
+  return `${count} ${forms.many}`;
+}
+
+function getTeamWord(
+  count: number,
+  forms: { one: string; few: string; many: string },
+  lang: 'ru' | 'kk' | 'en'
+): string {
+  if (lang === 'kk') return forms.one;
+  if (lang === 'en') return count === 1 ? forms.one : forms.many;
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return forms.one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms.few;
+  return forms.many;
+}
 
 interface TournamentsModalProps {
   isOpen: boolean;
@@ -61,7 +96,30 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
   onPickOnMap,
   onTournamentCreated,
 }) => {
+  const { lang, t } = useLanguage();
+  const tm = t.tournamentsMod;
+
   if (!isOpen) return null;
+
+  const getSportLabel = (sport?: string | null) => {
+    const key = (sport || '').toUpperCase();
+    if (key === 'STREETBALL') return tm.sports.streetball;
+    return localizeSportName(sport, lang);
+  };
+
+  const getFormatLabel = (format?: string | null) =>
+    (tm.formats as Record<string, string>)[format || ''] || format || '';
+
+  const getStatusLabel = (status?: string | null, isDetail = false) => {
+    if (status === 'REGISTRATION') {
+      return isDetail ? tm.statuses.REGISTRATION_OPEN : tm.statuses.REGISTRATION;
+    }
+    if (status === 'SEEDED') return tm.statuses.SEEDED;
+    if (status === 'IN_PROGRESS') {
+      return isDetail ? tm.statuses.IN_PROGRESS_DETAIL : tm.statuses.IN_PROGRESS;
+    }
+    return tm.statuses.COMPLETED;
+  };
 
   // Главная вкладка: 'tournaments' | 'teams' | 'create_tournament' | 'create_team' | 'detail' | 'team_detail' | 'edit_tournament'
   const [activeTab, setActiveTab] = useState<
@@ -234,7 +292,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
         setActiveTab('detail');
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка загрузки данных турнира');
+      setError(localizeApiError(err.message, lang, tm.errors.loadTournament));
     } finally {
       setLoading(false);
     }
@@ -249,10 +307,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
         setSelectedTeam(res.data);
         setActiveTab('team_detail');
       } else {
-        throw new Error(res.message || 'Команда не найдена');
+        throw new Error(localizeApiError(res.message, lang, tm.errors.teamNotFound));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка загрузки данных команды');
+      setError(localizeApiError(err.message, lang, tm.errors.loadTeam));
     } finally {
       setLoading(false);
     }
@@ -265,7 +323,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
       return;
     }
     if (!newTeamName.trim()) {
-      setError('Введите название команды');
+      setError(tm.errors.enterTeamName);
       return;
     }
     setLoading(true);
@@ -281,10 +339,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
         await fetchMyTeams();
         await fetchTeamDetail(res.data.id);
       } else {
-        throw new Error(res.message || 'Не удалось создать команду');
+        throw new Error(localizeApiError(res.message, lang, tm.errors.createTeamFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка создания команды');
+      setError(localizeApiError(err.message, lang, tm.errors.createTeamError));
     } finally {
       setLoading(false);
     }
@@ -303,7 +361,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
       return;
     }
     if (!newTournTitle.trim()) {
-      setError('Введите название турнира');
+      setError(tm.errors.enterTournamentTitle);
       return;
     }
 
@@ -320,7 +378,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
     if (tournLocationMode === 'VENUE') {
       if (!newTournSelectedGrounds || newTournSelectedGrounds.length === 0) {
-        setError('Выберите хотя бы одну стационарную площадку');
+        setError(tm.errors.selectStationaryVenue);
         return;
       }
       payload.groundIds = newTournSelectedGrounds;
@@ -329,11 +387,11 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
       payload.customLng = null;
     } else {
       if (!newTournCustomAddress.trim()) {
-        setError('Укажите адрес или название стадиона');
+        setError(tm.errors.enterCustomAddress);
         return;
       }
       if (newTournLat === null || newTournLng === null) {
-        setError('Пожалуйста, выберите точку на карте (кнопка «На карте»)');
+        setError(tm.errors.pickPointOnMap);
         return;
       }
       payload.customAddress = newTournCustomAddress.trim();
@@ -352,10 +410,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
         await fetchTournaments();
         fetchTournamentDetail(res.data.id);
       } else {
-        throw new Error(res.message || 'Не удалось создать турнир');
+        throw new Error(localizeApiError(res.message, lang, tm.errors.createTournamentFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка создания турнира');
+      setError(localizeApiError(err.message, lang, tm.errors.createTournamentError));
     } finally {
       setLoading(false);
     }
@@ -371,10 +429,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
         setApplyModalOpen(false);
         fetchTournamentDetail(selectedTournament.id);
       } else {
-        throw new Error(res.message || 'Не удалось подать заявку');
+        throw new Error(localizeApiError(res.message, lang, tm.errors.applyFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка подачи заявки');
+      setError(localizeApiError(err.message, lang, tm.errors.applyError));
     } finally {
       setLoading(false);
     }
@@ -389,10 +447,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
       if (res.success) {
         fetchTournamentDetail(selectedTournament.id);
       } else {
-        throw new Error(res.message || 'Ошибка генерации сетки');
+        throw new Error(localizeApiError(res.message, lang, tm.errors.generateBracketFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка при генерации сетки');
+      setError(localizeApiError(err.message, lang, tm.errors.generateBracketError));
     } finally {
       setLoading(false);
     }
@@ -404,7 +462,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
       await api.updateTournamentApplication(selectedTournament.id, appId, status);
       fetchTournamentDetail(selectedTournament.id);
     } catch (err: any) {
-      setError(err.message || 'Ошибка изменения статуса заявки');
+      setError(localizeApiError(err.message, lang, tm.errors.updateApplicationError));
     }
   };
 
@@ -414,7 +472,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
       await api.verifyTournamentPlayerPhoto(selectedTournament.id, rosterId, status);
       fetchTournamentDetail(selectedTournament.id);
     } catch (err: any) {
-      setError(err.message || 'Ошибка верификации игрока');
+      setError(localizeApiError(err.message, lang, tm.errors.verifyPlayerError));
     }
   };
 
@@ -474,7 +532,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
     if (!selectedTournament) return;
 
     if (!editTournTitle.trim()) {
-      setError('Введите название турнира');
+      setError(tm.errors.enterTournamentTitle);
       return;
     }
 
@@ -493,7 +551,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
     if (editTournLocationMode === 'VENUE') {
       if (!editTournSelectedGrounds || editTournSelectedGrounds.length === 0) {
-        setError('Выберите хотя бы одну стационарную площадку');
+        setError(tm.errors.selectStationaryVenue);
         return;
       }
       payload.groundIds = editTournSelectedGrounds;
@@ -502,7 +560,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
       payload.customLng = null;
     } else {
       if (!editTournCustomAddress.trim()) {
-        setError('Укажите адрес или название стадиона');
+        setError(tm.errors.enterCustomAddress);
         return;
       }
       payload.customAddress = editTournCustomAddress.trim();
@@ -521,10 +579,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
         fetchTournaments();
         if (onTournamentCreated) onTournamentCreated(res.data);
       } else {
-        throw new Error(res.message || 'Не удалось обновить турнир');
+        throw new Error(localizeApiError(res.message, lang, tm.errors.updateTournamentFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка обновления турнира');
+      setError(localizeApiError(err.message, lang, tm.errors.updateTournamentError));
     } finally {
       setLoading(false);
     }
@@ -532,7 +590,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
   const handleDeleteTournament = async () => {
     if (!selectedTournament) return;
-    if (!window.confirm('Вы уверены, что хотите полностью удалить этот турнир? Это действие необратимо.')) return;
+    if (!window.confirm(tm.errors.deleteTournamentConfirm)) return;
     setLoading(true);
     try {
       const res = await api.deleteTournament(selectedTournament.id);
@@ -542,10 +600,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
         fetchTournaments();
         if (onTournamentCreated) onTournamentCreated(null as any);
       } else {
-        setError(res.message || 'Не удалось удалить турнир');
+        setError(localizeApiError(res.message, lang, tm.errors.deleteTournamentFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка при удалении турнира');
+      setError(localizeApiError(err.message, lang, tm.errors.deleteTournamentError));
     } finally {
       setLoading(false);
     }
@@ -577,14 +635,14 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
       const payload: any = {};
       if (manualAddMode === 'EXISTING') {
         if (!selectedTeamIdForManual) {
-          setError('Выберите команду из списка');
+          setError(tm.errors.selectTeamFromList);
           setManualAddLoading(false);
           return;
         }
         payload.teamId = selectedTeamIdForManual;
       } else {
         if (!manualNewTeamName.trim() || manualNewTeamName.trim().length < 3) {
-          setError('Введите корректное название команды (от 3 символов)');
+          setError(tm.errors.enterValidTeamName);
           setManualAddLoading(false);
           return;
         }
@@ -600,10 +658,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
         setManualAddTeamModalOpen(false);
         setManualNewTeamName('');
       } else {
-        setError(res.message || 'Не удалось добавить команду');
+        setError(localizeApiError(res.message, lang, tm.errors.manualAddFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка при добавлении команды');
+      setError(localizeApiError(err.message, lang, tm.errors.manualAddError));
     } finally {
       setManualAddLoading(false);
     }
@@ -611,7 +669,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
   const handleRemoveTeamFromTournament = async (teamId: string) => {
     if (!selectedTournament) return;
-    if (!window.confirm('Вы уверены, что хотите удалить эту команду из турнира?')) return;
+    if (!window.confirm(tm.errors.removeTeamConfirm)) return;
     setLoading(true);
     try {
       const res = await api.removeTeamFromTournament(selectedTournament.id, teamId);
@@ -621,10 +679,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
           setSelectedTournament(updatedRes.data);
         }
       } else {
-        setError(res.message || 'Не удалось удалить команду');
+        setError(localizeApiError(res.message, lang, tm.errors.removeTeamFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка при удалении команды');
+      setError(localizeApiError(err.message, lang, tm.errors.removeTeamError));
     } finally {
       setLoading(false);
     }
@@ -649,27 +707,30 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 {activeTab === 'detail' && selectedTournament
                   ? selectedTournament.title
                   : activeTab === 'edit_tournament' && selectedTournament
-                  ? `Редактирование: ${selectedTournament.title}`
+                  ? formatTemplate(tm.modal.titleEdit, { title: selectedTournament.title })
                   : activeTab === 'team_detail' && selectedTeam
                   ? selectedTeam.name
-                  : 'Турнирный движок'}
+                  : tm.modal.titleMain}
               </h2>
               <p className="text-[11px] text-slate-500">
                 {activeTab === 'detail' && selectedTournament
-                  ? `${selectedTournament.sportType} • ${selectedTournament.format} • ${selectedTournament.status}`
+                  ? `${getSportLabel(selectedTournament.sportType)} • ${getFormatLabel(selectedTournament.format)} • ${getStatusLabel(selectedTournament.status, true)}`
                   : activeTab === 'edit_tournament'
-                  ? 'Изменение параметров, регламента и места проведения'
+                  ? tm.modal.subtitleEdit
                   : activeTab === 'team_detail' && selectedTeam
-                  ? `${selectedTeam.sportType} • Состав команды • ${selectedTeam.roster?.length || 0} игроков`
-                  : 'Официальные соревнования, команды и судейские протоколы'}
+                  ? formatTemplate(tm.modal.subtitleTeam, {
+                      sport: getSportLabel(selectedTeam.sportType),
+                      players: formatCount(selectedTeam.roster?.length || 0, tm.plurals.players, lang),
+                    })
+                  : tm.modal.subtitleMain}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Закрыть"
-            title="Закрыть"
+            aria-label={tm.common.close}
+            title={tm.common.close}
             className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -692,7 +753,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               }`}
             >
               <Trophy className="w-3.5 h-3.5" />
-              <span>Турниры</span>
+              <span>{tm.modal.tabTournaments}</span>
             </button>
             <button
               type="button"
@@ -707,7 +768,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               }`}
             >
               <Users className="w-3.5 h-3.5" />
-              <span>Мои команды</span>
+              <span>{tm.modal.tabMyTeams}</span>
             </button>
             <button
               type="button"
@@ -722,7 +783,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               }`}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Создать турнир</span>
+              <span>{tm.modal.tabCreateTournament}</span>
             </button>
             <button
               type="button"
@@ -737,7 +798,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               }`}
             >
               <Shield className="w-3.5 h-3.5" />
-              <span>Создать команду</span>
+              <span>{tm.modal.tabCreateTeam}</span>
             </button>
           </div>
         )}
@@ -755,82 +816,85 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
           {activeTab === 'tournaments' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700">Все открытые и активные турниры</span>
-                <span className="text-[10px] font-semibold text-slate-400">{tournaments.length} турниров</span>
+                <span className="text-xs font-bold text-slate-700">{tm.modal.allTournamentsTitle}</span>
+                <span className="text-[10px] font-semibold text-slate-400">
+                  {formatCount(tournaments.length, tm.plurals.tournaments, lang)}
+                </span>
               </div>
 
               {tournaments.length === 0 ? (
                 <div className="p-8 text-center bg-slate-50 rounded-2xl border border-slate-200">
                   <Trophy className="w-10 h-10 mx-auto text-slate-300 mb-2" />
-                  <p className="text-xs font-semibold text-slate-600">Турниры пока не созданы</p>
+                  <p className="text-xs font-semibold text-slate-600">{tm.modal.emptyTournamentsTitle}</p>
                   <p className="text-[10px] text-slate-400 mt-0.5">
-                    Станьте организатором первого турнира в вашем городе!
+                    {tm.modal.emptyTournamentsHint}
                   </p>
                   <button
                     type="button"
                     onClick={() => setActiveTab('create_tournament')}
                     className="mt-3 px-3 py-1.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl transition-all shadow-xs"
                   >
-                    + Создать турнир
+                    {tm.modal.emptyCreateBtn}
                   </button>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {tournaments.map((t) => (
+                  {tournaments.map((item) => (
                     <div
-                      key={t.id}
-                      onClick={() => fetchTournamentDetail(t.id)}
+                      key={item.id}
+                      onClick={() => fetchTournamentDetail(item.id)}
                       className="bg-white p-3.5 rounded-2xl border border-slate-200 hover:border-[#00B050] hover:shadow-md transition-all cursor-pointer space-y-2"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-bold px-2 py-0.5 bg-slate-100 rounded-md text-slate-700 uppercase">
-                          {t.sportType}
+                          {getSportLabel(item.sportType)}
                         </span>
                         <span
                           className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                            t.status === 'REGISTRATION'
+                            item.status === 'REGISTRATION'
                               ? 'bg-[#E8F8F0] text-[#00B050]'
-                              : t.status === 'IN_PROGRESS' || t.status === 'SEEDED'
+                              : item.status === 'IN_PROGRESS' || item.status === 'SEEDED'
                               ? 'bg-amber-100 text-amber-800'
                               : 'bg-slate-100 text-slate-600'
                           }`}
                         >
-                          {t.status === 'REGISTRATION'
-                            ? 'Регистрация'
-                            : t.status === 'SEEDED'
-                            ? 'Сетка сформирована'
-                            : t.status === 'IN_PROGRESS'
-                            ? 'Идут матчи'
-                            : 'Завершен'}
+                          {getStatusLabel(item.status, false)}
                         </span>
                       </div>
 
-                      <h4 className="text-sm font-bold text-slate-900 leading-tight">{t.title}</h4>
+                      <h4 className="text-sm font-bold text-slate-900 leading-tight">{item.title}</h4>
 
                       <div className="text-[11px] text-slate-500 space-y-1">
                         <div className="flex items-center gap-1">
                           <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span>{new Date(t.startDate).toLocaleDateString()} {t.startTime ? `в ${t.startTime}` : ''}</span>
+                          <span>
+                            {new Date(item.startDate).toLocaleDateString(getIntlLocale(lang))}{' '}
+                            {item.startTime ? formatTemplate(tm.common.atTime, { time: item.startTime }) : ''}
+                          </span>
                         </div>
                         <div className="flex items-start gap-1 text-slate-600">
                           <MapPin className="w-3 h-3 text-[#00B050] shrink-0 mt-0.5" />
                           <span className="leading-snug break-words">
-                            {t.customAddress ||
-                              (t.grounds && t.grounds.length > 0
-                                ? t.grounds.map((g) => `${g.name || g.title || 'Корт'} (${g.address})`).join(', ')
-                                : (venues.filter((v) => t.groundIds?.includes(v.id)).map((v) => `${v.title} (${v.address})`).join(', ') || 'Локация уточняется'))}
+                            {item.customAddress ||
+                              (item.grounds && item.grounds.length > 0
+                                ? item.grounds.map((g) => `${g.name || g.title || tm.common.court} (${g.address})`).join(', ')
+                                : (venues.filter((v) => item.groundIds?.includes(v.id)).map((v) => `${v.title} (${v.address})`).join(', ') || tm.common.locationTbd))}
                           </span>
                         </div>
                         <div className="flex items-center gap-1">
                           <Users className="w-3 h-3 text-slate-400 shrink-0" />
                           <span>
-                            {t._count?.applications || 0} / {t.maxTeams} команд
+                            {item._count?.applications || 0} / {item.maxTeams} {getTeamWord(item.maxTeams, tm.plurals.teams, lang)}
                           </span>
                         </div>
                       </div>
 
                       <div className="pt-1 flex items-center justify-between text-xs font-bold text-[#00B050]">
-                        <span>{t.entryFee === 0 ? 'Бесплатно' : `${t.entryFee} ₸ / команда`}</span>
+                        <span>
+                          {item.entryFee === 0
+                            ? tm.common.free
+                            : formatTemplate(tm.common.currencyPerTeam, { fee: item.entryFee })}
+                        </span>
                         <ChevronRight className="w-4 h-4 text-slate-400" />
                       </div>
                     </div>
@@ -844,23 +908,23 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
           {activeTab === 'teams' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-700">Мои постоянные команды</span>
+                <span className="text-xs font-bold text-slate-700">{tm.modal.myTeamsTitle}</span>
                 <button
                   type="button"
                   onClick={() => setActiveTab('create_team')}
                   className="px-2.5 py-1 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Создать</span>
+                  <span>{tm.common.create}</span>
                 </button>
               </div>
 
               {myTeams.length === 0 ? (
                 <div className="p-8 text-center bg-slate-50 rounded-2xl border border-slate-200">
                   <Shield className="w-10 h-10 mx-auto text-slate-300 mb-2" />
-                  <p className="text-xs font-semibold text-slate-600">У вас еще нет команд</p>
+                  <p className="text-xs font-semibold text-slate-600">{tm.modal.emptyTeamsTitle}</p>
                   <p className="text-[10px] text-slate-400 mt-0.5">
-                    Создайте команду со своим векторным гербом и пригласите игроков!
+                    {tm.modal.emptyTeamsHint}
                   </p>
                 </div>
               ) : (
@@ -879,12 +943,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                               {team.name}
                             </h4>
                             <span className="text-[10px] font-bold px-1.5 py-0.5 bg-slate-100 rounded text-slate-600 shrink-0">
-                              {team.sportType}
+                              {getSportLabel(team.sportType)}
                             </span>
                           </div>
                           <p className="text-[11px] text-slate-500 mt-0.5">
-                            Капитан: <span className="font-semibold text-slate-700">{team.captain?.full_name || 'Организатор'}</span> •{' '}
-                            {team.roster?.length || team._count?.roster || 0} игроков
+                            {tm.common.captain}: <span className="font-semibold text-slate-700">{team.captain?.full_name || tm.common.organizer}</span> •{' '}
+                            {formatCount(team.roster?.length || team._count?.roster || 0, tm.plurals.players, lang)}
                           </p>
                         </div>
                       </div>
@@ -896,7 +960,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                         }}
                         className="shrink-0 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1 cursor-pointer"
                       >
-                        <span>Открыть состав</span>
+                        <span>{tm.modal.openRosterBtn}</span>
                         <ChevronRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -910,11 +974,11 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
           {activeTab === 'create_tournament' && (
             <form onSubmit={handleCreateTournamentSubmit} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Название турнира *</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.tournamentForm.titleLabel}</label>
                 <input
                   type="text"
                   required
-                  placeholder="Например: Кубок Металлургов 2026"
+                  placeholder={tm.tournamentForm.titlePlaceholder}
                   value={newTournTitle}
                   onChange={(e) => setNewTournTitle(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
@@ -923,51 +987,51 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Вид спорта</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.sportLabel}</label>
                   <select
                     value={newTournSport}
                     onChange={(e) => setNewTournSport(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
                   >
-                    <option value="FOOTBALL">⚽ Футбол 5х5</option>
-                    <option value="VOLLEYBALL">🏐 Волейбол</option>
-                    <option value="STREETBALL">🏀 Стритбол 3х3</option>
-                    <option value="BASKETBALL">🏀 Баскетбол</option>
-                    <option value="TENNIS">🎾 Теннис</option>
+                    <option value="FOOTBALL">{tm.sports.football5x5}</option>
+                    <option value="VOLLEYBALL">{tm.sports.volleyballOpt}</option>
+                    <option value="STREETBALL">{tm.sports.streetball3x3Opt}</option>
+                    <option value="BASKETBALL">{tm.sports.basketballOpt}</option>
+                    <option value="TENNIS">{tm.sports.tennisOpt}</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Формат сетки</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.formatLabel}</label>
                   <select
                     value={newTournFormat}
                     onChange={(e) => setNewTournFormat(e.target.value as any)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
                   >
-                    <option value="SINGLE_ELIMINATION">Олимпийская (на вылет)</option>
-                    <option value="ROUND_ROBIN">Круговая (каждый с каждым)</option>
-                    <option value="DOUBLE_ELIMINATION">Double Elimination (с нижней сеткой)</option>
+                    <option value="SINGLE_ELIMINATION">{tm.formats.SINGLE_ELIMINATION}</option>
+                    <option value="ROUND_ROBIN">{tm.formats.ROUND_ROBIN}</option>
+                    <option value="DOUBLE_ELIMINATION">{tm.formats.DOUBLE_ELIMINATION}</option>
                   </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Команд (макс)</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.maxTeamsLabel}</label>
                   <select
                     value={newTournMaxTeams}
                     onChange={(e) => setNewTournMaxTeams(Number(e.target.value))}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
                   >
-                    <option value={4}>4 команды</option>
-                    <option value={8}>8 команд</option>
-                    <option value={16}>16 команд</option>
-                    <option value={32}>32 команды</option>
+                    <option value={4}>{formatCount(4, tm.plurals.teams, lang)}</option>
+                    <option value={8}>{formatCount(8, tm.plurals.teams, lang)}</option>
+                    <option value={16}>{formatCount(16, tm.plurals.teams, lang)}</option>
+                    <option value={32}>{formatCount(32, tm.plurals.teams, lang)}</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Мин. состав</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.minPlayersLabel}</label>
                   <input
                     type="number"
                     min={1}
@@ -979,7 +1043,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Взнос (₸)</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.feeLabel}</label>
                   <input
                     type="number"
                     min={0}
@@ -993,7 +1057,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
               {/* Блок «Место проведения турнира *» */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">Место проведения турнира *</label>
+                <label className="block text-xs font-semibold text-slate-700">{tm.tournamentForm.locationLabel}</label>
 
                 {/* Переключатель из двух кнопок */}
                 <div className="grid grid-cols-2 gap-2">
@@ -1007,7 +1071,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     }`}
                   >
                     <MapPin className="w-3.5 h-3.5" />
-                    <span>📍 Стационарная площадка (TTLock)</span>
+                    <span>{tm.tournamentForm.modeVenue}</span>
                   </button>
                   <button
                     type="button"
@@ -1019,7 +1083,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     }`}
                   >
                     <Navigation className="w-3.5 h-3.5" />
-                    <span>🗺️ Своя локация / На карте</span>
+                    <span>{tm.tournamentForm.modeCustom}</span>
                   </button>
                 </div>
 
@@ -1054,7 +1118,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="text-xs font-bold truncate">{v.title}</span>
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100 text-[#00873D] text-[9px] font-extrabold border border-emerald-200 shrink-0">
-                                  🔒 TTLock (Автодоступ)
+                                  {tm.common.autoAccessBadge}
                                 </span>
                               </div>
                               <div className="text-[10px] text-slate-500 break-words">{v.address}</div>
@@ -1064,7 +1128,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       })}
                     </div>
                     <p className="text-[10px] text-slate-400">
-                      💡 Выберите 1 или несколько кортов города для проведения матчей турнира
+                      {tm.tournamentForm.venuesHint}
                     </p>
                   </div>
                 ) : (
@@ -1072,7 +1136,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     <div className="flex gap-2">
                       <input
                         type="text"
-                        placeholder="Адрес / Стадион (например: Проспект Металлургов, 25/3 (Стадион Строитель))"
+                        placeholder={tm.tournamentForm.customAddressPlaceholder}
                         value={newTournCustomAddress}
                         onChange={(e) => setNewTournCustomAddress(e.target.value)}
                         className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#00B050] outline-hidden transition-all"
@@ -1082,19 +1146,21 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                         data-testid="pick-tournament-location-btn"
                         onClick={handlePickOnMap}
                         className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
-                        title="Выбрать точку на карте"
+                        title={tm.tournamentForm.pickOnMapTitle}
                       >
                         <MapPin className="w-3.5 h-3.5 text-[#00B050]" />
-                        <span>📍 Выбрать на карте</span>
+                        <span>{tm.tournamentForm.pickOnMapBtn}</span>
                       </button>
                     </div>
                     {newTournLat && newTournLng ? (
                       <p className="text-[11px] text-[#00B050] flex items-center gap-1 font-medium break-words">
-                        ✓ Выбрана точка: {newTournCustomAddress || `${newTournLat.toFixed(5)}, ${newTournLng.toFixed(5)}`}
+                        {formatTemplate(tm.tournamentForm.pointSelected, {
+                          point: newTournCustomAddress || `${newTournLat.toFixed(5)}, ${newTournLng.toFixed(5)}`,
+                        })}
                       </p>
                     ) : (
                       <p className="text-[10px] text-slate-400">
-                        Нажмите кнопку «На карте», чтобы указать точные координаты стадиона или дворовой коробки
+                        {tm.tournamentForm.pickHintCreate}
                       </p>
                     )}
                   </div>
@@ -1104,7 +1170,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               {/* Дата старта турнира и время начала */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Дата старта турнира</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.tournamentForm.startDateLabel}</label>
                   <input
                     type="date"
                     value={newTournStartDate}
@@ -1113,7 +1179,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Время первых матчей</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.tournamentForm.startTimeLabel}</label>
                   <input
                     type="time"
                     value={newTournStartTime}
@@ -1129,7 +1195,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 className="w-full py-3 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm shadow-md active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
               >
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trophy className="w-4 h-4" />}
-                <span>Создать турнир и открыть регистрацию</span>
+                <span>{tm.tournamentForm.createSubmitBtn}</span>
               </button>
             </form>
           )}
@@ -1138,12 +1204,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
           {activeTab === 'create_team' && (
             <form onSubmit={handleCreateTeamSubmit} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Название команды *</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.teamForm.nameLabel}</label>
                 <input
                   type="text"
                   required
                   maxLength={50}
-                  placeholder="Например: ФК Шахтер или Беркут"
+                  placeholder={tm.teamForm.namePlaceholder}
                   value={newTeamName}
                   onChange={(e) => setNewTeamName(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
@@ -1151,17 +1217,17 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Вид спорта</label>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.teamForm.sportLabel}</label>
                 <select
                   value={newTeamSport}
                   onChange={(e) => setNewTeamSport(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
                 >
-                  <option value="FOOTBALL">⚽ Футбол</option>
-                  <option value="VOLLEYBALL">🏐 Волейбол</option>
-                  <option value="STREETBALL">🏀 Стритбол</option>
-                  <option value="BASKETBALL">🏀 Баскетбол</option>
-                  <option value="TENNIS">🎾 Теннис</option>
+                  <option value="FOOTBALL">{tm.sports.footballOpt}</option>
+                  <option value="VOLLEYBALL">{tm.sports.volleyballOpt}</option>
+                  <option value="STREETBALL">{tm.sports.streetballOpt}</option>
+                  <option value="BASKETBALL">{tm.sports.basketballOpt}</option>
+                  <option value="TENNIS">{tm.sports.tennisOpt}</option>
                 </select>
               </div>
 
@@ -1174,7 +1240,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 className="w-full py-3 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm shadow-md active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
               >
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
-                <span>Создать команду</span>
+                <span>{tm.teamForm.submitBtn}</span>
               </button>
             </form>
           )}
@@ -1192,7 +1258,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   }}
                   className="text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
                 >
-                  <span>← Все турниры</span>
+                  <span>{tm.detail.backToAll}</span>
                 </button>
 
                 <div className="flex items-center gap-2">
@@ -1203,7 +1269,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       className="px-3 py-1.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>Подать заявку</span>
+                      <span>{tm.detail.applyBtn}</span>
                     </button>
                   )}
 
@@ -1215,7 +1281,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer flex items-center gap-1"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>⚡ Сформировать сетку</span>
+                      <span>{tm.detail.generateBracketBtn}</span>
                     </button>
                   )}
 
@@ -1226,20 +1292,20 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                         type="button"
                         onClick={handleStartEditTournament}
                         className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl border border-slate-200 shadow-2xs cursor-pointer flex items-center gap-1 transition-all"
-                        title="Редактировать параметры турнира"
+                        title={tm.detail.editTitle}
                       >
                         <Pencil className="w-3.5 h-3.5 text-blue-600" />
-                        <span>✏️ Редактировать турнир</span>
+                        <span>{tm.detail.editBtn}</span>
                       </button>
                       <button
                         type="button"
                         onClick={handleDeleteTournament}
                         disabled={loading}
                         className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold rounded-xl border border-rose-200 shadow-2xs cursor-pointer flex items-center gap-1 transition-all"
-                        title="Полностью удалить турнир"
+                        title={tm.detail.deleteTitle}
                       >
                         <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                        <span>🗑️ Удалить турнир</span>
+                        <span>{tm.detail.deleteBtn}</span>
                       </button>
                     </>
                   )}
@@ -1253,13 +1319,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     {selectedTournament.title}
                   </h3>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 shrink-0">
-                    {selectedTournament.status === 'REGISTRATION'
-                      ? 'Идет регистрация'
-                      : selectedTournament.status === 'SEEDED'
-                      ? 'Сетка сформирована'
-                      : selectedTournament.status === 'IN_PROGRESS'
-                      ? 'В процессе'
-                      : 'Завершен'}
+                    {getStatusLabel(selectedTournament.status, true)}
                   </span>
                 </div>
 
@@ -1267,15 +1327,17 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   <div className="flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     <span>
-                      {new Date(selectedTournament.startDate).toLocaleDateString()}{' '}
-                      {selectedTournament.startTime ? `в ${selectedTournament.startTime}` : ''}
+                      {new Date(selectedTournament.startDate).toLocaleDateString(getIntlLocale(lang))}{' '}
+                      {selectedTournament.startTime
+                        ? formatTemplate(tm.common.atTime, { time: selectedTournament.startTime })
+                        : ''}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     <span>
                       {selectedTournament._count?.applications || selectedTournament.applications?.length || 0} /{' '}
-                      {selectedTournament.maxTeams} команд
+                      {selectedTournament.maxTeams} {getTeamWord(selectedTournament.maxTeams, tm.plurals.teams, lang)}
                     </span>
                   </div>
                 </div>
@@ -1284,15 +1346,15 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 <div className="flex items-start gap-1.5 text-xs text-slate-700 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                   <MapPin className="w-4 h-4 text-[#00B050] shrink-0 mt-0.5" />
                   <div className="leading-snug break-words">
-                    <span className="font-semibold text-slate-800">Место проведения: </span>
+                    <span className="font-semibold text-slate-800">{tm.detail.locationLabel}</span>
                     <span>
                       {selectedTournament.customAddress ||
                         (selectedTournament.grounds && selectedTournament.grounds.length > 0
-                          ? selectedTournament.grounds.map((g) => `${g.name || g.title || 'Корт'} (${g.address})`).join(', ')
+                          ? selectedTournament.grounds.map((g) => `${g.name || g.title || tm.common.court} (${g.address})`).join(', ')
                           : venues
                               .filter((v) => selectedTournament.groundIds?.includes(v.id))
                               .map((v) => `${v.title} (${v.address})`)
-                              .join(', ') || 'Локация уточняется')}
+                              .join(', ') || tm.common.locationTbd)}
                     </span>
                   </div>
                 </div>
@@ -1307,7 +1369,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     detailSubTab === 'bracket' ? 'bg-white text-slate-900 shadow-2xs' : ''
                   }`}
                 >
-                  Сетка и Матчи
+                  {tm.detail.subTabBracket}
                 </button>
                 <button
                   type="button"
@@ -1316,7 +1378,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     detailSubTab === 'teams' ? 'bg-white text-slate-900 shadow-2xs' : ''
                   }`}
                 >
-                  Команды ({selectedTournament.applications?.length || 0})
+                  {formatTemplate(tm.detail.subTabTeams, { count: selectedTournament.applications?.length || 0 })}
                 </button>
                 {selectedTournament.format === 'ROUND_ROBIN' && (
                   <button
@@ -1326,7 +1388,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       detailSubTab === 'standings' ? 'bg-white text-slate-900 shadow-2xs' : ''
                     }`}
                   >
-                    Таблица
+                    {tm.detail.subTabStandings}
                   </button>
                 )}
                 <button
@@ -1336,7 +1398,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     detailSubTab === 'rules' ? 'bg-white text-slate-900 shadow-2xs' : ''
                   }`}
                 >
-                  Регламент
+                  {tm.detail.subTabRules}
                 </button>
               </div>
 
@@ -1348,7 +1410,9 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   canManageMatches={Boolean(isOrganizer)}
                   tournamentLocation={
                     selectedTournament.customAddress ||
-                    (selectedTournament.grounds && selectedTournament.grounds[0] ? (selectedTournament.grounds[0].name || selectedTournament.grounds[0].title || 'Корт') : undefined)
+                    (selectedTournament.grounds && selectedTournament.grounds[0]
+                      ? (selectedTournament.grounds[0].name || selectedTournament.grounds[0].title || tm.common.court)
+                      : undefined)
                   }
                 />
               )}
@@ -1365,10 +1429,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                           loadAllTeamsForManualAdd();
                         }}
                         className="px-3 py-1.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl shadow-xs cursor-pointer flex items-center gap-1.5 transition-all"
-                        title="Добавить команду вручную"
+                        title={tm.detail.manualAddTitle}
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>➕ Добавить команду вручную</span>
+                        <span>{tm.detail.manualAddBtn}</span>
                       </button>
                     </div>
                   )}
@@ -1384,7 +1448,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                           <div>
                             <h4 className="text-sm font-bold text-slate-900 leading-tight">{app.team.name}</h4>
                             <p className="text-[11px] text-slate-500">
-                              Капитан: {app.team.captain?.full_name} • {app.team.roster?.length || 0} игроков
+                              {tm.common.captain}: {app.team.captain?.full_name} • {formatCount(app.team.roster?.length || 0, tm.plurals.players, lang)}
                             </p>
                           </div>
                         </div>
@@ -1401,10 +1465,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                             }`}
                           >
                             {app.status === 'APPROVED'
-                              ? 'Одобрена'
+                              ? tm.appStatuses.APPROVED
                               : app.status === 'REJECTED'
-                              ? 'Отклонена'
-                              : 'На проверке'}
+                              ? tm.appStatuses.REJECTED
+                              : tm.appStatuses.PENDING}
                           </span>
 
                           {canManageTournament && app.status === 'PENDING' && (
@@ -1414,14 +1478,14 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                                 onClick={() => handleApproveTeamApplication(app.id, 'APPROVED')}
                                 className="px-2 py-1 bg-[#00B050] text-white text-[10px] font-bold rounded-lg cursor-pointer"
                               >
-                                ✓ Одобрить
+                                {tm.detail.approveBtn}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleApproveTeamApplication(app.id, 'REJECTED')}
                                 className="px-2 py-1 bg-red-100 text-red-700 text-[10px] font-bold rounded-lg cursor-pointer"
                               >
-                                ✕ Отклонить
+                                {tm.detail.rejectBtn}
                               </button>
                             </div>
                           )}
@@ -1431,7 +1495,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                               type="button"
                               onClick={() => handleRemoveTeamFromTournament(app.team.id)}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                              title="Удалить из турнира"
+                              title={tm.common.deleteFromTournament}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1442,7 +1506,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       {/* Roster & Face photos grid */}
                       <div className="pt-2 border-t border-slate-100">
                         <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1.5">
-                          Заявленный состав игроков:
+                          {tm.detail.declaredRoster}
                         </span>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                           {(app.team.roster || []).map((player) => (
@@ -1453,24 +1517,24 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                               {player.facePhotoData ? (
                                 <img
                                   src={player.facePhotoData}
-                                  alt={player.user?.full_name || 'Игрок'}
+                                  alt={player.user?.full_name || tm.common.player}
                                   className="w-8 h-8 rounded-full object-cover shrink-0 border border-slate-300"
                                 />
                               ) : (
                                 <div className="w-8 h-8 rounded-full bg-slate-200 text-slate-600 font-bold flex items-center justify-center text-xs shrink-0">
-                                  {(player.user?.full_name || 'И').charAt(0).toUpperCase()}
+                                  {(player.user?.full_name || tm.common.playerInitial).charAt(0).toUpperCase()}
                                 </div>
                               )}
                               <div className="min-w-0 flex-1">
                                 <div className="text-[11px] font-bold text-slate-800 leading-tight">
-                                  #{player.jerseyNumber} {player.user?.full_name || 'Игрок'}
+                                  #{player.jerseyNumber} {player.user?.full_name || tm.common.player}
                                 </div>
                                 <div className="text-[10px] text-slate-500 mt-0.5">
                                   {player.role === 'CAPTAIN'
-                                    ? '👑 Капитан'
+                                    ? tm.roles.badgeCAPTAIN
                                     : player.role === 'GOALKEEPER'
-                                    ? '🧤 Вратарь'
-                                    : '⚽ Игрок'}
+                                    ? tm.roles.badgeGOALKEEPER
+                                    : tm.roles.badgePLAYER}
                                 </div>
                               </div>
                             </div>
@@ -1488,13 +1552,13 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px]">
                       <tr>
-                        <th className="p-2.5">Команда</th>
-                        <th className="p-2.5 text-center">И</th>
-                        <th className="p-2.5 text-center">В</th>
-                        <th className="p-2.5 text-center">Н</th>
-                        <th className="p-2.5 text-center">П</th>
-                        <th className="p-2.5 text-center">Мячи</th>
-                        <th className="p-2.5 text-center font-black text-slate-900">Очки</th>
+                        <th className="p-2.5">{tm.detail.standingsTeam}</th>
+                        <th className="p-2.5 text-center">{tm.detail.standingsPlayed}</th>
+                        <th className="p-2.5 text-center">{tm.detail.standingsWon}</th>
+                        <th className="p-2.5 text-center">{tm.detail.standingsDrawn}</th>
+                        <th className="p-2.5 text-center">{tm.detail.standingsLost}</th>
+                        <th className="p-2.5 text-center">{tm.detail.standingsGoals}</th>
+                        <th className="p-2.5 text-center font-black text-slate-900">{tm.detail.standingsPoints}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1538,18 +1602,18 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   onClick={() => setActiveTab('detail')}
                   className="text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
                 >
-                  <span>← Назад к турниру</span>
+                  <span>{tm.tournamentForm.backToTournament}</span>
                 </button>
-                <span className="text-xs font-bold text-slate-700">Редактирование параметров турнира</span>
+                <span className="text-xs font-bold text-slate-700">{tm.tournamentForm.editHeader}</span>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Название турнира *</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.tournamentForm.titleLabel}</label>
                 <input
                   type="text"
                   required
                   maxLength={80}
-                  placeholder="Например: Кубок Металлургов 2026"
+                  placeholder={tm.tournamentForm.titlePlaceholder}
                   value={editTournTitle}
                   onChange={(e) => setEditTournTitle(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
@@ -1558,52 +1622,52 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Вид спорта</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.sportLabel}</label>
                   <select
                     value={editTournSport}
                     onChange={(e) => setEditTournSport(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
                   >
-                    <option value="FOOTBALL">⚽ Футбол</option>
-                    <option value="VOLLEYBALL">🏐 Волейбол</option>
-                    <option value="BASKETBALL">🏀 Баскетбол</option>
-                    <option value="STREETBALL">🏀 Стритбол 3х3</option>
-                    <option value="TENNIS">🎾 Теннис</option>
-                    <option value="OTHER">🏆 Другое</option>
+                    <option value="FOOTBALL">{tm.sports.footballOpt}</option>
+                    <option value="VOLLEYBALL">{tm.sports.volleyballOpt}</option>
+                    <option value="BASKETBALL">{tm.sports.basketballOpt}</option>
+                    <option value="STREETBALL">{tm.sports.streetball3x3Opt}</option>
+                    <option value="TENNIS">{tm.sports.tennisOpt}</option>
+                    <option value="OTHER">{tm.sports.otherOpt}</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Формат сетки</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.formatLabel}</label>
                   <select
                     value={editTournFormat}
                     onChange={(e) => setEditTournFormat(e.target.value as any)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
                   >
-                    <option value="SINGLE_ELIMINATION">Олимпийская (Playoff)</option>
-                    <option value="DOUBLE_ELIMINATION">Double Elimination</option>
-                    <option value="ROUND_ROBIN">Круговая (Лига)</option>
+                    <option value="SINGLE_ELIMINATION">{tm.formats.editSingle}</option>
+                    <option value="DOUBLE_ELIMINATION">{tm.formats.editDouble}</option>
+                    <option value="ROUND_ROBIN">{tm.formats.editRoundRobin}</option>
                   </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-4 gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Команд</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.maxTeamsEditLabel}</label>
                   <select
                     value={editTournMaxTeams}
                     onChange={(e) => setEditTournMaxTeams(Number(e.target.value))}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-hidden"
                   >
-                    <option value={4}>4 команды</option>
-                    <option value={8}>8 команд</option>
-                    <option value={16}>16 команд</option>
-                    <option value={32}>32 команды</option>
+                    <option value={4}>{formatCount(4, tm.plurals.teams, lang)}</option>
+                    <option value={8}>{formatCount(8, tm.plurals.teams, lang)}</option>
+                    <option value={16}>{formatCount(16, tm.plurals.teams, lang)}</option>
+                    <option value={32}>{formatCount(32, tm.plurals.teams, lang)}</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Мин. состав</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.minPlayersLabel}</label>
                   <input
                     type="number"
                     min={1}
@@ -1615,7 +1679,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Взнос (₸)</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.feeLabel}</label>
                   <input
                     type="number"
                     min={0}
@@ -1627,7 +1691,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Матч (мин)</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.tournamentForm.durationLabel}</label>
                   <input
                     type="number"
                     min={10}
@@ -1642,7 +1706,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
               {/* Блок «Место проведения турнира *» */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">Место проведения турнира *</label>
+                <label className="block text-xs font-semibold text-slate-700">{tm.tournamentForm.locationLabel}</label>
 
                 {/* Переключатель из двух кнопок */}
                 <div className="grid grid-cols-2 gap-2">
@@ -1656,7 +1720,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     }`}
                   >
                     <MapPin className="w-3.5 h-3.5" />
-                    <span>📍 Стационарная площадка (TTLock)</span>
+                    <span>{tm.tournamentForm.modeVenue}</span>
                   </button>
                   <button
                     type="button"
@@ -1668,7 +1732,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     }`}
                   >
                     <Navigation className="w-3.5 h-3.5" />
-                    <span>🗺️ Своя локация / На карте</span>
+                    <span>{tm.tournamentForm.modeCustom}</span>
                   </button>
                 </div>
 
@@ -1703,7 +1767,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="text-xs font-bold truncate">{v.title}</span>
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100 text-[#00873D] text-[9px] font-extrabold border border-emerald-200 shrink-0">
-                                  🔒 TTLock (Автодоступ)
+                                  {tm.common.autoAccessBadge}
                                 </span>
                               </div>
                               <div className="text-[10px] text-slate-500 break-words">{v.address}</div>
@@ -1713,7 +1777,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       })}
                     </div>
                     <p className="text-[10px] text-slate-400">
-                      💡 Выберите 1 или несколько кортов города для проведения матчей турнира
+                      {tm.tournamentForm.venuesHint}
                     </p>
                   </div>
                 ) : (
@@ -1721,7 +1785,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     <div className="flex gap-2">
                       <input
                         type="text"
-                        placeholder="Адрес / Стадион (например: Проспект Металлургов, 25/3 (Стадион Строитель))"
+                        placeholder={tm.tournamentForm.customAddressPlaceholder}
                         value={editTournCustomAddress}
                         onChange={(e) => setEditTournCustomAddress(e.target.value)}
                         className="flex-1 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#00B050] outline-hidden transition-all"
@@ -1731,19 +1795,21 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                         data-testid="pick-tournament-location-btn"
                         onClick={handlePickOnMap}
                         className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 flex items-center gap-1 shrink-0 cursor-pointer transition-colors"
-                        title="Выбрать точку на карте"
+                        title={tm.tournamentForm.pickOnMapTitle}
                       >
                         <MapPin className="w-3.5 h-3.5 text-[#00B050]" />
-                        <span>📍 Выбрать на карте</span>
+                        <span>{tm.tournamentForm.pickOnMapBtn}</span>
                       </button>
                     </div>
                     {editTournLat && editTournLng ? (
                       <p className="text-[11px] text-[#00B050] flex items-center gap-1 font-medium break-words">
-                        ✓ Выбрана точка: {editTournCustomAddress || `${editTournLat.toFixed(5)}, ${editTournLng.toFixed(5)}`}
+                        {formatTemplate(tm.tournamentForm.pointSelected, {
+                          point: editTournCustomAddress || `${editTournLat.toFixed(5)}, ${editTournLng.toFixed(5)}`,
+                        })}
                       </p>
                     ) : (
                       <p className="text-[10px] text-slate-400">
-                        Нажмите кнопку «Выбрать на карте», чтобы указать точные координаты стадиона или дворовой коробки
+                        {tm.tournamentForm.pickHintEdit}
                       </p>
                     )}
                   </div>
@@ -1753,7 +1819,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               {/* Дата старта турнира и время начала */}
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Дата начала</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.tournamentForm.editStartDateLabel}</label>
                   <input
                     type="date"
                     value={editTournStartDate}
@@ -1762,7 +1828,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Время первых матчей</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.tournamentForm.startTimeLabel}</label>
                   <input
                     type="time"
                     value={editTournStartTime}
@@ -1774,12 +1840,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
               {/* Регламент турнира */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Регламент и правила проведения турнира</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">{tm.tournamentForm.rulesLabel}</label>
                 <textarea
                   rows={4}
                   value={editTournRules}
                   onChange={(e) => setEditTournRules(e.target.value)}
-                  placeholder="Опишите регламент, форму проведения, правила судейства и награждения..."
+                  placeholder={tm.tournamentForm.rulesPlaceholder}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden resize-none font-mono"
                 />
               </div>
@@ -1790,7 +1856,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   onClick={() => setActiveTab('detail')}
                   className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                 >
-                  Отмена
+                  {tm.common.cancel}
                 </button>
                 <button
                   type="submit"
@@ -1798,7 +1864,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   className="flex-1 py-2.5 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs sm:text-sm shadow-md active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
                 >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                  <span>💾 Сохранить изменения</span>
+                  <span>{tm.tournamentForm.saveChangesBtn}</span>
                 </button>
               </div>
             </form>
@@ -1818,11 +1884,11 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   }}
                   className="text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer"
                 >
-                  <span>← Назад к списку команд</span>
+                  <span>{tm.teamDetail.backToTeams}</span>
                 </button>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200/60">
-                    {selectedTeam.sportType}
+                    {getSportLabel(selectedTeam.sportType)}
                   </span>
                 </div>
               </div>
@@ -1834,16 +1900,19 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 </div>
                 <div className="min-w-0 flex-1">
                   <span className="text-[10px] uppercase font-bold text-emerald-400 tracking-wider block">
-                    Постоянная команда
+                    {tm.teamDetail.permanentTeam}
                   </span>
                   <h3 className="text-base sm:text-xl font-black text-white break-words leading-tight mt-0.5">
                     {selectedTeam.name}
                   </h3>
                   <p className="text-xs text-slate-300 mt-1">
-                    Капитан: <span className="font-semibold text-white">{selectedTeam.captain?.full_name || 'Организатор'}</span>
+                    {tm.common.captain}: <span className="font-semibold text-white">{selectedTeam.captain?.full_name || tm.common.organizer}</span>
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Состав: {selectedTeam.roster?.length || 0} игроков • Участий в турнирах: {selectedTeam.applications?.length || 0}
+                    {formatTemplate(tm.teamDetail.rosterAndTournaments, {
+                      players: formatCount(selectedTeam.roster?.length || 0, tm.plurals.players, lang),
+                      tournaments: selectedTeam.applications?.length || 0,
+                    })}
                   </p>
                 </div>
               </div>
@@ -1855,10 +1924,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   <div className="bg-[#E8F8F0]/50 border border-[#00B050]/30 rounded-2xl p-4 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
-                        Инвайт-ссылка для игроков команды:
+                        {tm.teamDetail.inviteLinkLabel}
                       </span>
                       <span className="text-[10px] font-semibold text-emerald-600">
-                        Только по ссылке
+                        {tm.teamDetail.byLinkOnly}
                       </span>
                     </div>
 
@@ -1885,19 +1954,19 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                         {copySuccess ? (
                           <>
                             <Check className="w-3.5 h-3.5" />
-                            <span>✓ Скопировано!</span>
+                            <span>{tm.teamDetail.copiedBtn}</span>
                           </>
                         ) : (
                           <>
                             <Copy className="w-3.5 h-3.5" />
-                            <span>📋 Копировать</span>
+                            <span>{tm.teamDetail.copyBtn}</span>
                           </>
                         )}
                       </button>
                     </div>
 
                     <p className="text-[11px] text-slate-500 leading-snug">
-                      💡 Отправьте эту ссылку игрокам. При переходе они смогут выбрать игровой номер, амплуа, добавить фото (по желанию) и сразу вступить в вашу команду.
+                      {tm.teamDetail.inviteHint}
                     </p>
                   </div>
                 );
@@ -1909,7 +1978,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   <div className="flex items-center justify-between">
                     <h4 className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
                       <Camera className="w-4 h-4 text-[#00B050]" />
-                      <span>Обновление фото и игрового номера</span>
+                      <span>{tm.teamDetail.editMemberTitle}</span>
                     </h4>
                     <button
                       type="button"
@@ -1923,7 +1992,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Игровой номер (1-99)
+                        {tm.teamJoin.jerseyLabel}
                       </label>
                       <input
                         type="number"
@@ -1937,14 +2006,14 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">Амплуа</label>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tm.teamJoin.roleLabel}</label>
                       <select
                         value={editingMember.role}
                         onChange={(e) => setEditingMember({ ...editingMember, role: e.target.value })}
                         className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 outline-hidden"
                       >
-                        <option value="PLAYER">Полевой игрок</option>
-                        <option value="GOALKEEPER">Вратарь</option>
+                        <option value="PLAYER">{tm.roles.PLAYER}</option>
+                        <option value="GOALKEEPER">{tm.roles.GOALKEEPER}</option>
                       </select>
                     </div>
                   </div>
@@ -1961,7 +2030,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       onClick={() => setEditingMember(null)}
                       className="px-3 py-1.5 bg-white text-slate-600 text-xs font-bold rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer"
                     >
-                      Отмена
+                      {tm.common.cancel}
                     </button>
                     <button
                       type="button"
@@ -1979,10 +2048,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                             setEditingMember(null);
                             await fetchTeamDetail(selectedTeam.id);
                           } else {
-                            throw new Error(res.message || 'Ошибка обновления данных');
+                            throw new Error(localizeApiError(res.message, lang, tm.errors.updateMemberFailed));
                           }
                         } catch (err: any) {
-                          setError(err.message || 'Не удалось обновить данные игрока');
+                          setError(localizeApiError(err.message, lang, tm.errors.updateMemberError));
                         } finally {
                           setLoading(false);
                         }
@@ -1991,7 +2060,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       className="px-4 py-1.5 bg-[#00B050] hover:bg-[#009643] text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer"
                     >
                       {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                      <span>Сохранить</span>
+                      <span>{tm.common.save}</span>
                     </button>
                   </div>
                 </div>
@@ -2001,16 +2070,16 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    Сетка игроков в команде ({selectedTeam.roster?.length || 0})
+                    {formatTemplate(tm.teamDetail.rosterGridTitle, { count: selectedTeam.roster?.length || 0 })}
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    Состав и игровые номера
+                    {tm.teamDetail.rosterGridSubtitle}
                   </span>
                 </div>
 
                 {(!selectedTeam.roster || selectedTeam.roster.length === 0) ? (
                   <div className="p-6 text-center bg-slate-50 rounded-2xl border border-slate-200">
-                    <p className="text-xs font-semibold text-slate-500">В составе пока нет игроков</p>
+                    <p className="text-xs font-semibold text-slate-500">{tm.teamDetail.noPlayersYet}</p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2033,12 +2102,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                             {member.facePhotoData ? (
                               <img
                                 src={member.facePhotoData}
-                                alt={member.user?.full_name || 'Игрок'}
+                                alt={member.user?.full_name || tm.common.player}
                                 className="w-12 h-12 rounded-xl object-cover border border-slate-200 shadow-2xs"
                               />
                             ) : (
                               <div className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-sm font-bold text-slate-500">
-                                {(member.user?.full_name || 'И').charAt(0).toUpperCase()}
+                                {(member.user?.full_name || tm.common.playerInitial).charAt(0).toUpperCase()}
                               </div>
                             )}
                             <div className="absolute -bottom-1.5 -right-1.5">
@@ -2052,11 +2121,11 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <h5 className="text-xs sm:text-sm font-bold text-slate-900 break-words leading-tight">
-                                {member.user?.full_name || 'Участник'}
+                                {member.user?.full_name || tm.common.participant}
                               </h5>
                               {isSelf && (
                                 <span className="text-[9px] font-bold px-1.5 py-0.2 bg-emerald-100 text-emerald-800 rounded shrink-0">
-                                  Вы
+                                  {tm.common.you}
                                 </span>
                               )}
                             </div>
@@ -2064,17 +2133,17 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                             <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
                               <span>
                                 {member.role === 'CAPTAIN'
-                                  ? '👑 Капитан'
+                                  ? tm.roles.badgeCAPTAIN
                                   : member.role === 'GOALKEEPER'
-                                  ? '🧤 Вратарь'
-                                  : '⚽ Игрок'}
+                                  ? tm.roles.badgeGOALKEEPER
+                                  : tm.roles.badgePLAYER}
                               </span>
                             </div>
 
                             {/* Inline Jersey Edit Mode for Captain */}
                             {isInlineEditing ? (
                               <div className="mt-2 flex items-center gap-1.5">
-                                <span className="text-[10px] text-slate-500 font-semibold">Новый №:</span>
+                                <span className="text-[10px] text-slate-500 font-semibold">{tm.teamDetail.newNumberLabel}</span>
                                 <input
                                   type="number"
                                   min={1}
@@ -2095,10 +2164,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                                         setInlineJerseyUserId(null);
                                         await fetchTeamDetail(selectedTeam.id);
                                       } else {
-                                        throw new Error(res.message || 'Ошибка обновления номера');
+                                        throw new Error(localizeApiError(res.message, lang, tm.errors.updateNumberFailed));
                                       }
                                     } catch (err: any) {
-                                      setError(err.message || 'Не удалось обновить номер');
+                                      setError(localizeApiError(err.message, lang, tm.errors.updateNumberError));
                                     } finally {
                                       setLoading(false);
                                     }
@@ -2134,7 +2203,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                                   className="text-[10px] font-bold text-emerald-800 bg-emerald-100/70 hover:bg-emerald-200/70 px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
                                 >
                                   <Camera className="w-3 h-3" />
-                                  <span>Обновить фото и номер</span>
+                                  <span>{tm.teamDetail.updatePhotoAndNumber}</span>
                                 </button>
                               )}
 
@@ -2148,7 +2217,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                                       setInlineJerseyNum(member.jerseyNumber);
                                     }}
                                     className="text-[10px] font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                                    title="Изменить номер игрока"
+                                    title={tm.teamDetail.changeNumberTitle}
                                   >
                                     <Pencil className="w-2.5 h-2.5" />
                                     <span>№</span>
@@ -2157,7 +2226,15 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                                   <button
                                     type="button"
                                     onClick={async () => {
-                                      if (!confirm(`Исключить игрока ${member.user?.full_name || ''} из команды?`)) return;
+                                      if (
+                                        !confirm(
+                                          formatTemplate(tm.teamDetail.removePlayerConfirm, {
+                                            name: member.user?.full_name || '',
+                                          })
+                                        )
+                                      ) {
+                                        return;
+                                      }
                                       setLoading(true);
                                       try {
                                         const res = await api.removeTeamMember(selectedTeam.id, member.userId);
@@ -2165,16 +2242,16 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                                           await fetchTeamDetail(selectedTeam.id);
                                           await fetchMyTeams();
                                         } else {
-                                          throw new Error(res.message || 'Ошибка при удалении');
+                                          throw new Error(localizeApiError(res.message, lang, tm.errors.removePlayerFailed));
                                         }
                                       } catch (err: any) {
-                                        setError(err.message || 'Не удалось удалить игрока');
+                                        setError(localizeApiError(err.message, lang, tm.errors.removePlayerError));
                                       } finally {
                                         setLoading(false);
                                       }
                                     }}
                                     className="text-[10px] font-semibold text-red-600 bg-red-50 hover:bg-red-100 px-2 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                                    title="Исключить игрока"
+                                    title={tm.teamDetail.removePlayerTitle}
                                   >
                                     <span>✕</span>
                                   </button>
@@ -2193,7 +2270,9 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    Участие в турнирах ({selectedTeam.applications?.length || 0})
+                    {formatTemplate(tm.teamDetail.participationTitle, {
+                      count: selectedTeam.applications?.length || 0,
+                    })}
                   </span>
                   <button
                     type="button"
@@ -2205,13 +2284,13 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl flex items-center gap-1 cursor-pointer shadow-2xs"
                   >
                     <Trophy className="w-3.5 h-3.5" />
-                    <span>Заявить команду на турнир</span>
+                    <span>{tm.teamDetail.applyTeamBtn}</span>
                   </button>
                 </div>
 
                 {(!selectedTeam.applications || selectedTeam.applications.length === 0) ? (
                   <p className="text-xs text-slate-500">
-                    Команда пока не участвует в официальных турнирах. Нажмите «Заявить команду на турнир», чтобы подать заявку!
+                    {tm.teamDetail.noParticipationHint}
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -2222,11 +2301,13 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       >
                         <div className="min-w-0 flex-1">
                           <h6 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                            {appItem.tournament?.title || 'Турнир'}
+                            {appItem.tournament?.title || tm.common.tournament}
                           </h6>
                           <p className="text-[10px] text-slate-500 mt-0.5">
-                            {appItem.tournament?.sportType} • Старт:{' '}
-                            {appItem.tournament?.startDate ? new Date(appItem.tournament.startDate).toLocaleDateString() : 'Скоро'}
+                            {getSportLabel(appItem.tournament?.sportType)} • {tm.teamDetail.startLabel}{' '}
+                            {appItem.tournament?.startDate
+                              ? new Date(appItem.tournament.startDate).toLocaleDateString(getIntlLocale(lang))
+                              : tm.common.soon}
                           </p>
                         </div>
                         <span
@@ -2239,10 +2320,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                           }`}
                         >
                           {appItem.status === 'APPROVED'
-                            ? '✓ Заявка одобрена'
+                            ? tm.appStatuses.teamAPPROVED
                             : appItem.status === 'REJECTED'
-                            ? '✕ Отклонена'
-                            : '⏳ На рассмотрении'}
+                            ? tm.appStatuses.teamREJECTED
+                            : tm.appStatuses.teamPENDING}
                         </span>
                       </div>
                     ))}
@@ -2258,7 +2339,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
           <div className="absolute inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-2xl p-4 w-full max-w-sm shadow-2xl border border-slate-200 space-y-3">
               <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <h4 className="text-xs font-bold text-slate-900">Подать заявку на участие</h4>
+                <h4 className="text-xs font-bold text-slate-900">{tm.applyModal.title}</h4>
                 <button
                   type="button"
                   onClick={() => setApplyModalOpen(false)}
@@ -2270,10 +2351,10 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Выберите вашу команду (где вы капитан):
+                  {tm.applyModal.selectCaptainTeam}
                 </label>
                 {myTeams.length === 0 ? (
-                  <p className="text-xs text-slate-500">У вас еще нет созданных команд.</p>
+                  <p className="text-xs text-slate-500">{tm.applyModal.noTeams}</p>
                 ) : (
                   <div className="space-y-1.5">
                     {myTeams.map((team) => (
@@ -2307,7 +2388,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 disabled={!selectedTeamToApply || loading}
                 className="w-full py-2.5 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs transition-all shadow-md active:scale-98 disabled:opacity-50 cursor-pointer"
               >
-                Отправить заявку
+                {tm.applyModal.submitBtn}
               </button>
             </div>
           </div>
@@ -2320,7 +2401,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
               <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                 <div className="flex items-center gap-2">
                   <Plus className="w-4 h-4 text-[#00B050]" />
-                  <h3 className="text-sm font-bold text-slate-900">Добавить команду в турнир</h3>
+                  <h3 className="text-sm font-bold text-slate-900">{tm.manualAddModal.title}</h3>
                 </div>
                 <button
                   type="button"
@@ -2342,7 +2423,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  Выбрать существующую
+                  {tm.manualAddModal.modeExisting}
                 </button>
                 <button
                   type="button"
@@ -2353,7 +2434,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                       : 'text-slate-500 hover:text-slate-800'
                   }`}
                 >
-                  Создать новую команду
+                  {tm.manualAddModal.modeNew}
                 </button>
               </div>
 
@@ -2361,23 +2442,23 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 {manualAddMode === 'EXISTING' ? (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Выберите команду из списка
+                      {tm.manualAddModal.selectTeamLabel}
                     </label>
                     {manualAddLoading ? (
                       <div className="py-4 flex justify-center text-slate-400">
                         <Loader2 className="w-5 h-5 animate-spin" />
                       </div>
                     ) : allTeams.length === 0 ? (
-                      <p className="text-xs text-slate-500 py-2">Команды не найдены</p>
+                      <p className="text-xs text-slate-500 py-2">{tm.manualAddModal.noTeamsFound}</p>
                     ) : (
                       <select
                         value={selectedTeamIdForManual}
                         onChange={(e) => setSelectedTeamIdForManual(e.target.value)}
                         className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
                       >
-                        {allTeams.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name} ({t.sportType}) • Капитан: {t.captain?.full_name || 'Не указан'}
+                        {allTeams.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name} ({getSportLabel(item.sportType)}) • {tm.common.captain}: {item.captain?.full_name || tm.common.notSpecified}
                           </option>
                         ))}
                       </select>
@@ -2386,12 +2467,12 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                 ) : (
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Название новой команды *
+                      {tm.manualAddModal.newTeamLabel}
                     </label>
                     <input
                       type="text"
                       required
-                      placeholder="Например: Спартак-2"
+                      placeholder={tm.manualAddModal.newTeamPlaceholder}
                       value={manualNewTeamName}
                       onChange={(e) => setManualNewTeamName(e.target.value)}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#00B050] outline-hidden"
@@ -2405,7 +2486,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     onClick={() => setManualAddTeamModalOpen(false)}
                     className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                   >
-                    Отмена
+                    {tm.common.cancel}
                   </button>
                   <button
                     type="submit"
@@ -2413,7 +2494,7 @@ export const TournamentsModal: React.FC<TournamentsModalProps> = ({
                     className="flex-1 py-2 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs shadow-md active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     {manualAddLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                    <span>Добавить в турнир</span>
+                    <span>{tm.manualAddModal.submitBtn}</span>
                   </button>
                 </div>
               </form>

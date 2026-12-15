@@ -1,0 +1,142 @@
+/**
+ * @file matchers.ts
+ * @description Technical keyword/regex matchers for interpreting canonical backend enums,
+ * addresses, and user search queries without duplicating Cyrillic literals across modules.
+ */
+
+export const EXTRA_SPORT_KEYWORDS = {
+  tennis: ['tennis', 'теннис', 'тенис'],
+  workout: ['workout', 'воркаут'],
+  litrbol: ['litrbol', 'литрбол'],
+  dota2: ['dota', 'дота'],
+  cs: ['counter strike', 'cs', 'кс'],
+} as const;
+
+export const TODAY_LABELS = new Set(['сегодня', 'бүгін', 'today']);
+export const TOMORROW_LABELS = new Set(['завтра', 'ертең', 'tomorrow']);
+
+export const GENERIC_ADDRESS_FRAGMENTS = [
+  'произвольн',
+  'своя локац',
+  'точка на карте',
+  'координаты:',
+  'еркін',
+  'картадағы нүкте',
+  'координаттар:',
+  'custom location',
+  'point on map',
+  'coordinates:',
+] as const;
+
+export const SCHOOL_DAY_VACATION_CODES = new Set(['NONE', 'VACATION', 'КАНИКУЛЫ']);
+export const SCHOOL_DAY_SIX_DAY_CODES = new Set(['6-DAY', 'MON_SAT', '6-ДНЕВКА']);
+
+export const SCHOOL_COURT_HINT_REGEX = /школ|лицей|гимназ|school|мектеп/i;
+
+export const CITY_COORDS_BY_SLUG: Record<string, { lat: number; lng: number; zoom: number }> = {
+  temirtau: { lat: 50.060371, lng: 72.993374, zoom: 16 },
+  karaganda: { lat: 49.802, lng: 73.102, zoom: 12 },
+  astana: { lat: 51.1694, lng: 71.4491, zoom: 12 },
+  almaty: { lat: 43.2389, lng: 76.8897, zoom: 12 },
+};
+
+export const CITY_SLUG_ALIASES: Record<string, 'temirtau' | 'karaganda' | 'astana' | 'almaty'> = {
+  temirtau: 'temirtau',
+  'темиртау': 'temirtau',
+  'теміртау': 'temirtau',
+  karaganda: 'karaganda',
+  karagandy: 'karaganda',
+  'караганда': 'karaganda',
+  'караганды': 'karaganda',
+  'қарағанды': 'karaganda',
+  astana: 'astana',
+  'астана': 'astana',
+  almaty: 'almaty',
+  'алматы': 'almaty',
+};
+
+export const CITY_TRANSLATIONS: Record<
+  'temirtau' | 'karaganda' | 'astana' | 'almaty',
+  { ru: string; kk: string; en: string }
+> = {
+  temirtau: { ru: 'Темиртау', kk: 'Теміртау', en: 'Temirtau' },
+  karaganda: { ru: 'Караганды', kk: 'Қарағанды', en: 'Karaganda' },
+  astana: { ru: 'Астана', kk: 'Астана', en: 'Astana' },
+  almaty: { ru: 'Алматы', kk: 'Алматы', en: 'Almaty' },
+};
+
+export const BOOKING_DEFAULT_AMENITIES = [
+  'Lighting',
+  'Artificial turf',
+  'Smart lock TTLock',
+] as const;
+
+export const TEMIRTAU_STROITEL_NAME_REGEX = /строитель/i;
+export const TEMIRTAU_MIRA_STREET_REGEX = /мира/i;
+export const TEMIRTAU_METALLURGOV_STREET: Record<'ru' | 'kk' | 'en', string> = {
+  ru: 'проспект Металлургов',
+  kk: 'Металлургтер даңғылы',
+  en: 'Metallurgov Ave',
+};
+export const HOUSE_PREFIX: Record<'ru' | 'kk' | 'en', string> = {
+  ru: 'д.',
+  kk: 'үй',
+  en: 'No.',
+};
+
+export const ERROR_PATTERN_TRANSLATIONS: Array<{
+  pattern: RegExp;
+  kk: string;
+  en: string;
+}> = [
+  {
+    pattern: /неверн(ые|ый)?\s*(имя|логин|телефон|парол)/i,
+    kk: 'Телефон нөмірі немесе құпиясөз қате',
+    en: 'Invalid phone number or password',
+  },
+  {
+    pattern: /пользователь не найден/i,
+    kk: 'Пайдаланушы табылмады',
+    en: 'User not found',
+  },
+  {
+    pattern: /уже зарегистрирован/i,
+    kk: 'Бұл телефон нөмірі немесе Email тіркелген',
+    en: 'This phone number or email is already registered',
+  },
+  {
+    pattern: /аккаунт.*заблокирован/i,
+    kk: 'Сіздің аккаунтыңыз уақытша бұғатталды',
+    en: 'Your account is temporarily suspended',
+  },
+  {
+    pattern: /слот.*занят|время.*занято/i,
+    kk: 'Таңдалған уақыт бос емес',
+    en: 'Selected time slot is already booked',
+  },
+  {
+    pattern: /слишком много запросов|превышен лимит/i,
+    kk: 'Сұраныстар тым көп. Сәл кейінірек қайталап көріңіз',
+    en: 'Too many requests. Please try again later',
+  },
+  {
+    pattern: /доступ запрещен|нет прав|требуются права/i,
+    kk: 'Қолжетімділік шектелген',
+    en: 'Access denied',
+  },
+  {
+    pattern: /не удалось открыть замок/i,
+    kk: 'Құлыпты ашу мүмкін болмады',
+    en: 'Failed to unlock the gate',
+  },
+  {
+    pattern: /срок действия.*истек|токен недействителен/i,
+    kk: 'Сілтеменің мерзімі аяқталды немесе жарамсыз',
+    en: 'Link expired or invalid token',
+  },
+  {
+    pattern: /ошибка сети|failed to fetch/i,
+    kk: 'Желі қатесі. Қосылымды тексеріңіз',
+    en: 'Network error. Please check your connection',
+  },
+];

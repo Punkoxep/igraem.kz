@@ -1,3 +1,6 @@
+import { translations } from '../i18n/translations';
+import { getActiveLanguage } from '../i18n/helpers';
+
 /**
  * Converts a url-safe base64 string to a Uint8Array for VAPID applicationServerKey
  */
@@ -31,14 +34,16 @@ export async function registerServiceWorkerAndSubscribe(
   vapidPublicKey: string,
   forceRenew: boolean = false
 ): Promise<PushSubscription | null> {
+  const lang = getActiveLanguage();
+  const ut = translations[lang].utils;
   if (!isPushSupported()) {
-    throw new Error('Ваш браузер или устройство не поддерживает Web Push уведомления');
+    throw new Error(ut.pushNotSupported);
   }
 
   // 1. Request notification permission
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
-    throw new Error('Разрешение на отправку уведомлений отклонено');
+    throw new Error(ut.pushPermissionDenied);
   }
 
   // 2. Register Service Worker with root scope

@@ -8,12 +8,15 @@ import { Bell, CheckCheck, X, ExternalLink, Loader2 } from 'lucide-react';
 import { InAppNotification } from '../../types';
 import { api } from '../../services/api';
 import { playNotificationSound, triggerVibration } from '../../utils/soundAndVibrate';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { formatTemplate, getIntlLocale } from '../../i18n/helpers';
 
 interface NotificationBellProps {
   onOpenLobby?: (lobbyId: string) => void;
 }
 
 export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby }) => {
+  const { lang, t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -109,7 +112,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
           if (!isOpen) fetchNotifications();
         }}
         className="w-8 h-8 rounded-full bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 flex items-center justify-center border border-slate-200/80 shadow-2xs transition-all active:scale-95 cursor-pointer relative shrink-0"
-        title="Уведомления"
+        title={t.sectionNotifications}
+        aria-label={t.sectionNotifications}
       >
         <Bell className="w-4 h-4 text-slate-600" />
         {unreadCount > 0 && (
@@ -127,10 +131,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
             {/* Header */}
             <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-800">Уведомления</span>
+                <span className="text-xs font-bold text-slate-800">{t.sectionNotifications}</span>
                 {unreadCount > 0 && (
                   <span className="text-[10px] font-bold bg-[#E8F8F0] text-[#00B050] px-2 py-0.5 rounded-full border border-[#00B050]/20">
-                    +{unreadCount} новых
+                    {formatTemplate(t.bookingMod.newNotificationsCount, { count: unreadCount })}
                   </span>
                 )}
               </div>
@@ -141,7 +145,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
                   className="text-[11px] font-semibold text-[#00B050] hover:text-[#009643] flex items-center gap-1 transition-colors cursor-pointer"
                 >
                   <CheckCheck className="w-3.5 h-3.5" />
-                  Прочитать все
+                  {t.bookingMod.markAllRead}
                 </button>
               )}
             </div>
@@ -151,7 +155,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
               {notifications.length === 0 ? (
                 <div className="py-12 text-center text-slate-400 text-xs">
                   <Bell className="w-8 h-8 mx-auto text-slate-300 mb-2" />
-                  У вас пока нет уведомлений
+                  {t.bookingMod.noNotifications}
                 </div>
               ) : (
                 notifications.map((notif) => (
@@ -171,7 +175,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenLobby 
                           {notif.title}
                         </span>
                         <span className="text-[10px] text-slate-400 shrink-0 ml-1">
-                          {new Date(notif.createdAt).toLocaleTimeString([], {
+                          {new Date(notif.createdAt).toLocaleTimeString(getIntlLocale(lang), {
                             hour: '2-digit',
                             minute: '2-digit',
                           })}

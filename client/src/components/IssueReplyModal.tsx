@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, MessageSquare, Check } from 'lucide-react';
+import { useLanguage } from '../i18n/LanguageContext';
+import { formatTemplate, getIntlLocale } from '../i18n/helpers';
 
 export interface UnreadReply {
   id: string;
@@ -29,6 +31,7 @@ export const IssueReplyModal: React.FC<IssueReplyModalProps> = ({
   onMarkRead,
   onClose,
 }) => {
+  const { lang, t } = useLanguage();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -37,16 +40,20 @@ export const IssueReplyModal: React.FC<IssueReplyModalProps> = ({
   const currentReply = replies[currentIndex] || replies[0];
   if (!currentReply) return null;
 
-  const groundName = currentReply.ground?.name || 'спортивной площадке';
+  const locale = getIntlLocale(lang);
+  const groundName = currentReply.ground?.name || t.bookingMod.defaultGroundGenitive;
   const rawDate = currentReply.created_at || currentReply.createdAt;
   const d = rawDate ? new Date(rawDate) : null;
   const dateStr = d && !isNaN(d.getTime())
-    ? d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' })
+    ? d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
     : '';
 
   const repD = currentReply.repliedAt ? new Date(currentReply.repliedAt) : null;
   const repDateStr = repD && !isNaN(repD.getTime())
-    ? repD.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' в ' + repD.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+    ? formatTemplate(t.bookingMod.dateAtTime, {
+        date: repD.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' }),
+        time: repD.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }),
+      })
     : '';
 
   const handleAcknowledge = async () => {
@@ -77,10 +84,13 @@ export const IssueReplyModal: React.FC<IssueReplyModalProps> = ({
             </div>
             <div>
               <h3 className="font-extrabold text-base text-white tracking-tight flex items-center gap-2">
-                📩 Ответ от администрации IGRAEM.KZ
+                📩 {t.bookingMod.adminReplyTitle}
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                По вашей жалобе / обращению касательно {groundName} {dateStr ? `(${dateStr})` : ''}:
+                {formatTemplate(t.bookingMod.adminReplySubtitle, {
+                  ground: groundName,
+                  date: dateStr ? ` (${dateStr})` : '',
+                })}
               </p>
             </div>
           </div>
@@ -92,7 +102,7 @@ export const IssueReplyModal: React.FC<IssueReplyModalProps> = ({
           <div>
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1.5">
               <MessageSquare className="w-3.5 h-3.5 text-slate-400" />
-              Ваше исходное обращение:
+              {t.bookingMod.yourOriginalMessage}
             </span>
             <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 text-xs text-slate-300 italic whitespace-pre-wrap break-words leading-relaxed">
               «{currentReply.message}»
@@ -104,7 +114,7 @@ export const IssueReplyModal: React.FC<IssueReplyModalProps> = ({
             <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1.5 flex items-center justify-between">
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                Официальный ответ администрации:
+                {t.bookingMod.officialAdminReply}
               </span>
               {repDateStr && (
                 <span className="text-[10px] text-slate-400 font-normal lowercase">{repDateStr}</span>
@@ -117,25 +127,25 @@ export const IssueReplyModal: React.FC<IssueReplyModalProps> = ({
 
           {/* Status Badge */}
           <div className="flex items-center justify-between bg-slate-900/60 rounded-xl px-3 py-2 border border-slate-800/80 text-xs">
-            <span className="text-slate-400">Текущий статус обращения:</span>
+            <span className="text-slate-400">{t.bookingMod.currentIssueStatus}</span>
             {currentReply.status === 'RESOLVED' ? (
               <span className="inline-flex items-center gap-1 text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                🟢 Решено
+                🟢 {t.bookingMod.issueStatusResolved}
               </span>
             ) : currentReply.status === 'IN_PROGRESS' ? (
               <span className="inline-flex items-center gap-1 text-amber-400 font-bold bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20">
-                🟡 В работе
+                🟡 {t.bookingMod.issueStatusInProgress}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 text-sky-400 font-bold bg-sky-500/10 px-2 py-0.5 rounded-md border border-sky-500/20">
-                🔴 На рассмотрении
+                🔴 {t.bookingMod.issueStatusPending}
               </span>
             )}
           </div>
 
           {replies.length > 1 && (
             <div className="text-center text-[11px] text-slate-400 font-medium">
-              Ответ {currentIndex + 1} из {replies.length}
+              {formatTemplate(t.bookingMod.replyCounter, { current: currentIndex + 1, total: replies.length })}
             </div>
           )}
         </div>
@@ -149,7 +159,7 @@ export const IssueReplyModal: React.FC<IssueReplyModalProps> = ({
             className="w-full bg-[#00B050] hover:bg-[#009242] active:scale-[0.99] text-white font-extrabold py-3.5 px-4 rounded-xl text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50 cursor-pointer disabled:opacity-50"
           >
             <Check className="w-4 h-4 stroke-[3]" />
-            <span>{isSubmitting ? 'Сохранение...' : 'Понятно'}</span>
+            <span>{isSubmitting ? t.bookingMod.savingBtn : t.bookingRestricted.gotItButton}</span>
           </button>
         </div>
       </div>

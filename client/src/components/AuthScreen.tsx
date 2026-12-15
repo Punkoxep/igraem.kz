@@ -245,13 +245,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     if (typeof window === 'undefined') return;
 
     if (!GOOGLE_CLIENT_ID) {
-      setErrorMsg('Google вход временно недоступен (не настроен Client ID)');
+      setErrorMsg(t.googleClientIdMissing);
       return;
     }
 
     const googleIdApi = (window as any).google?.accounts?.id;
     if (!googleIdApi) {
-      setErrorMsg('Сервис Google Identity еще загружается. Попробуйте через пару секунд.');
+      setErrorMsg(t.googleIdentityLoading);
       return;
     }
 
@@ -281,7 +281,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     });
     googleIdApi.prompt((notification: any) => {
       if (notification?.isNotDisplayed?.() || notification?.isSkippedMoment?.()) {
-        setErrorMsg('Окно входа Google было заблокировано или закрыто. Разрешите всплывающие окна для этого сайта.');
+        setErrorMsg(t.googlePopupBlocked);
       }
     });
   };
@@ -440,8 +440,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               variant="ghost"
               size="icon-sm"
               onClick={onClose}
-              title={t.close || 'Закрыть'}
-              aria-label={t.close || 'Закрыть'}
+              title={translations[activeLang].close}
+              aria-label={translations[activeLang].close}
               className="absolute top-3 right-3 rounded-lg text-muted-foreground hover:text-foreground"
             >
               <X className="size-4" />
@@ -457,7 +457,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   variant="outline"
                   className="h-9 gap-1 rounded-lg border-border bg-card px-2.5 text-sm font-medium text-foreground shadow-none hover:bg-accent"
                 >
-                  <span>{LANGUAGE_NAMES[activeLang] || 'Русский'}</span>
+                  <span>{LANGUAGE_NAMES[activeLang]}</span>
                   <ChevronDown className="size-4 text-foreground" />
                 </Button>
               </DropdownMenuTrigger>
@@ -608,7 +608,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     onClick={() => switchView('login')}
                     className="h-9 w-full rounded-lg bg-primary text-sm font-medium text-primary-foreground hover:bg-auth-bg shadow-none"
                   >
-                    {t.backToLoginBtn || 'Вернуться ко входу'}
+                    {t.backToLoginBtn}
                   </Button>
                 </div>
               ) : (

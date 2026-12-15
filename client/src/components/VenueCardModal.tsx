@@ -10,7 +10,14 @@ import {
 import { Venue, TimeSlot, Booking, PickupLobby } from '../types';
 import { calculateDistanceMeters, formatDistance } from '../utils/geo';
 import { api, UserProfile, SportEvent } from '../services/api';
-import { Language, translations } from '../i18n/translations';
+import { Language } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
+import { formatTemplate, localizeApiError } from '../i18n/helpers';
+import {
+  SCHOOL_COURT_HINT_REGEX,
+  SCHOOL_DAY_SIX_DAY_CODES,
+  SCHOOL_DAY_VACATION_CODES,
+} from '../i18n/matchers';
 import { getSportIcon, getSportLabel } from '../config/sports';
 import { BookingBlockedModal } from './BookingBlockedModal';
 import { Button } from '@/components/ui/button';
@@ -51,8 +58,7 @@ interface VenueCardModalProps {
   onJoinRequestSent?: () => void;
 }
 
-const getUpcomingDays = () => {
-  const dayNames = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+const getUpcomingDays = (dayNames: readonly string[]) => {
   const days = [];
   const today = new Date();
 
@@ -106,7 +112,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
   userCoords,
   userBookings = [],
   userProfile,
-  currentLang = 'ru',
+  currentLang,
   onClose,
   onBook,
   isFavorite,
@@ -116,18 +122,18 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
   filterDateStr,
   onJoinRequestSent,
 }) => {
-  if (!venue) return null;
+  const { lang, t } = useLanguage(currentLang);
 
-  const t = translations[currentLang];
+  if (!venue) return null;
 
   // Calculate real GPS distance in meters/km if user geolocation is enabled
   const distanceText = useMemo(() => {
     if (!userCoords || !venue || !userCoords.lat || !userCoords.lng) return null;
     const meters = calculateDistanceMeters(userCoords.lat, userCoords.lng, venue.lat, venue.lng);
-    return formatDistance(meters);
-  }, [userCoords, venue]);
+    return formatDistance(meters, lang);
+  }, [userCoords, venue, lang]);
 
-  const upcomingDays = useMemo(() => getUpcomingDays(), []);
+  const upcomingDays = useMemo(() => getUpcomingDays(t.calendar.weekdaysSunFirst), [t.calendar.weekdaysSunFirst]);
   const [selectedDateIdx, setSelectedDateIdx] = useState(0);
 
   // Synchronize selected date with filterDateStr if provided
@@ -154,13 +160,13 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
     if (!userProfile) return null;
     if (userProfile.is_blocked) {
       return {
-        reason: 'Блокировка аккаунта администрацией',
+        reason: t.bookingMod.accountBlockedByAdmin,
         blockedUntil: userProfile.banned_until,
       };
     }
     if (userProfile.is_banned && userProfile.banned_until && new Date(userProfile.banned_until) > new Date()) {
       return {
-        reason: 'Неявка или опоздание на забронированное время (нарушение правил площадки)',
+        reason: t.bookingRestricted.defaultReason,
         blockedUntil: userProfile.banned_until,
       };
     }
@@ -170,13 +176,15 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       );
       if (active) {
         return {
-          reason: active.reason || 'Неявка или опоздание на забронированное время (нарушение правил площадки)',
+          reason: active.reason
+            ? localizeApiError(active.reason, lang, t.bookingRestricted.defaultReason)
+            : t.bookingRestricted.defaultReason,
           blockedUntil: active.banned_until,
         };
       }
     }
     return null;
-  }, [userProfile, venue?.id]);
+  }, [userProfile, venue?.id, lang, t]);
 
   const activeDay = upcomingDays[selectedDateIdx] || upcomingDays[0];
 
@@ -298,8 +306,8 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       return { state: 'past' as const, label: slotTime };
     }
 
-    // State 2: Школьные часы (уроки физкультуры)
-    const isSchoolCourt = venue.isSchoolCourt !== false || (venue.title && venue.title.toLowerCase().includes('школ'));
+    // State 2: School hours (PE lessons)
+    const isSchoolCourt = venue.isSchoolCourt !== false || Boolean(venue.title && SCHOOL_COURT_HINT_REGEX.test(venue.title));
     const schoolStart = venue.schoolHoursStart || '08:00';
     const schoolEnd = venue.schoolHoursEnd || '17:00';
     const schoolDays = venue.schoolDays || '5-day';
@@ -315,14 +323,13 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
 
     let isSchoolDay = false;
     const sDays = (schoolDays || '').toUpperCase();
-    if (sDays === 'VACATION' || sDays === 'NONE' || sDays === 'КАНИКУЛЫ') {
-      isSchoolDay = false; // Каникулы: слоты НЕ блокируются, доступны для брони
+    if (SCHOOL_DAY_VACATION_CODES.has(sDays)) {
+      isSchoolDay = false;
     } else if (sDays === '7-DAY' || sDays === 'ALL' || sDays === 'EVERYDAY') {
-      isSchoolDay = true; // Все дни (0..6)
-    } else if (sDays === '6-DAY' || sDays === 'MON_SAT' || sDays === '6-ДНЕВКА') {
-      isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6; // Пн–Сб (1..6)
+      isSchoolDay = true;
+    } else if (SCHOOL_DAY_SIX_DAY_CODES.has(sDays)) {
+      isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 6;
     } else {
-      // '5-day' / 'MON_FRI' (Пн–Пт: 1..5) - default
       isSchoolDay = dayOfWeek >= 1 && dayOfWeek <= 5;
     }
 
@@ -339,8 +346,8 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       return {
         state: 'school' as const,
         isSchoolHours: true,
-        label: `${slotTime} (🏫 Уроки)`,
-        badge: '🏫 Уроки',
+        label: `${slotTime} (${t.bookingMod.schoolHoursBadge})`,
+        badge: t.bookingMod.schoolHoursBadge,
       };
     }
 
@@ -349,16 +356,16 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       return sA < eB && eA > sB;
     };
 
-    // State 2.5: Турнир / Мероприятие (Approved Event)
-    const tournament = approvedTournaments.find((t) =>
-      overlaps(slotStart, slotEnd, t.start_time, t.end_time)
+    // State 2.5: Approved Event / Tournament
+    const tournament = approvedTournaments.find((ev) =>
+      overlaps(slotStart, slotEnd, ev.start_time, ev.end_time)
     );
     if (tournament) {
       return {
         state: 'tournament' as const,
         isTournament: true,
         label: `${slotTime} (🏆 ${tournament.title})`,
-        badge: '🏆 Турнир',
+        badge: t.bookingMod.tournamentBadge,
         tournament,
       };
     }
@@ -387,27 +394,27 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       (apiBooking && (apiBooking.isParticipant || apiBooking.is_participant)) ||
       (myLocalBooking && myLocalBooking.isParticipant);
 
-    // State 3: «Ваша бронь» (создатель бронирования)
+    // State 3: Your booking (host)
     if (isHost) {
       return {
         state: 'my_booking' as const,
-        label: `${slotTime} (Ваша бронь)`,
-        badge: 'Ваша бронь',
+        label: `${slotTime} (${t.bookingMod.yourBookingBadge})`,
+        badge: t.bookingMod.yourBookingBadge,
         booking: apiBooking || myLocalBooking,
       };
     }
 
-    // State 3.2: «Вы участвуете» (одобренный участник совместной игры)
+    // State 3.2: Participating (approved guest)
     if (isParticipant) {
       return {
         state: 'my_booking' as const,
-        label: `${slotTime} (Вы участвуете)`,
-        badge: 'Вы участвуете',
+        label: `${slotTime} (${t.bookingMod.participatingBadge})`,
+        badge: t.bookingMod.participatingBadge,
         booking: apiBooking || myLocalBooking,
       };
     }
 
-    // State 4: «Занято другим пользователем»
+    // State 4: Occupied by another user
     const isVenueOcc = venue.occupiedSlots?.some((occ) => {
       const occDate = occ.booking_date;
       if (occDate !== targetFullDate && occDate !== targetIsoDate) return false;
@@ -417,18 +424,18 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
     if (apiBooking || isVenueOcc) {
       return {
         state: 'occupied' as const,
-        label: `${slotTime} (Занято)`,
-        badge: 'Занято',
+        label: `${slotTime} (${t.bookingMod.occupiedBadge})`,
+        badge: t.bookingMod.occupiedBadge,
         booking: apiBooking,
       };
     }
 
-    // State 5: «Свободный слот»
+    // State 5: Available slot
     return {
       state: 'available' as const,
       label: slotTime,
     };
-  }, [selectedDateIdx, upcomingDays, venue, groundBookings, userBookings]);
+  }, [selectedDateIdx, upcomingDays, venue, groundBookings, userBookings, approvedTournaments, t]);
 
   // Availability summary for filter slots on the currently selected day
   const filterAvailability = useMemo(() => {
@@ -454,7 +461,10 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       if (info.state === 'available') {
         freeSlots.push(slotTime);
       } else {
-        busySlots.push({ slot: slotTime, reason: info.badge || (info.state === 'past' ? 'Прошедшее время' : 'Занято') });
+        busySlots.push({
+          slot: slotTime,
+          reason: info.badge || (info.state === 'past' ? t.bookingMod.pastTimeReason : t.bookingMod.occupiedBadge),
+        });
       }
     });
 
@@ -471,7 +481,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       isPartialMatch,
       isNone,
     };
-  }, [filterSlots, selectedDateIdx, getSlotInfo]);
+  }, [filterSlots, selectedDateIdx, getSlotInfo, t]);
 
   // Contiguous slot selection logic for available slots
   const handleSlotClick = (slotTime: string) => {
@@ -484,7 +494,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
     if (clickedIdx === -1) return;
 
     if (maxAllowedHoursToday <= 0) {
-      setSlotWarningMsg('Вы исчерпали суточный лимит бронирований (3 часа в сутки на пользователя).');
+      setSlotWarningMsg(t.bookingMod.dailyLimitExhausted);
       return;
     }
 
@@ -534,9 +544,9 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       // Check 3h limit & daily limit
       if (selectedSlotTimes.length >= 3 || selectedSlotTimes.length >= maxAllowedHoursToday) {
         if (selectedSlotTimes.length >= maxAllowedHoursToday && maxAllowedHoursToday < 3) {
-          setSlotWarningMsg(`Доступно для бронирования не более ${maxAllowedHoursToday} ч на эту дату (суточный лимит: 3 ч).`);
+          setSlotWarningMsg(formatTemplate(t.bookingMod.maxHoursForDateWarning, { hours: maxAllowedHoursToday }));
         } else {
-          setSlotWarningMsg('В одной брони можно выбрать максимум 3 часа подряд.');
+          setSlotWarningMsg(t.bookingMod.maxContiguousWarning);
         }
         setSelectedSlotTimes([slotTime]);
         return;
@@ -548,14 +558,14 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
         return sInfo.state === 'school' || sInfo.state === 'occupied' || sInfo.state === 'past' || sInfo.state === 'my_booking' || (sInfo.state as any) === 'tournament';
       });
       if (hasBlocked) {
-        setSlotWarningMsg('Выбранный интервал включает зарезервированные школьные часы, турниры или занятые слоты.');
+        setSlotWarningMsg(t.bookingMod.intervalIncludesBlocked);
         setSelectedSlotTimes([slotTime]);
         return;
       }
       setSelectedSlotTimes(newIndices.map((i) => TIME_SLOTS_GRID[i].time));
     } else {
       // Non-contiguous -> inform user and reset to newly clicked slot
-      setSlotWarningMsg('В одной брони можно выбрать только непрерывное время. Для разного времени создайте отдельные брони.');
+      setSlotWarningMsg(t.bookingMod.contiguousOnlyWarning);
       setSelectedSlotTimes([slotTime]);
     }
   };
@@ -590,7 +600,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
   const handleActionClick = async () => {
     if (selectedSlotTimes.length > 0 && startTime && endTime) {
       if (hasAnySchoolHourSelected) {
-        setSlotWarningMsg('Данное время зарезервировано для школьных занятий');
+        setSlotWarningMsg(t.bookingMod.schoolTimeReserved);
         return;
       }
 
@@ -601,7 +611,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
 
       if (isSelectedSlotOccupied) {
         if (isFull) {
-          setSlotWarningMsg('Все места на эту игру уже заняты (15/15)');
+          setSlotWarningMsg(t.bookingMod.gameFullWarning);
           return;
         }
         if (!userProfile && onRequireAuth) {
@@ -621,10 +631,10 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
                 setIsJoinSuccessModalOpen(true);
               }
             } else {
-              setSlotWarningMsg(res.message || 'Не удалось отправить заявку');
+              setSlotWarningMsg(localizeApiError(res.message, lang, t.bookingMod.joinRequestFailed));
             }
           } catch (err: any) {
-            setSlotWarningMsg(err.message || 'Ошибка при отправке заявки');
+            setSlotWarningMsg(localizeApiError(err.message, lang, t.bookingMod.joinRequestError));
           }
         }
       } else {
@@ -656,9 +666,9 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
 
   const activeDayLabel =
     selectedDateIdx === 0
-      ? `Сегодня (${activeDay.day}, ${activeDay.fullDateStr.slice(0, 5)})`
+      ? `${t.today} (${activeDay.day}, ${activeDay.fullDateStr.slice(0, 5)})`
       : selectedDateIdx === 1
-      ? `Завтра (${activeDay.day}, ${activeDay.fullDateStr.slice(0, 5)})`
+      ? `${t.tomorrow} (${activeDay.day}, ${activeDay.fullDateStr.slice(0, 5)})`
       : `${activeDay.day}, ${activeDay.fullDateStr}`;
 
   return (
@@ -682,7 +692,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
         <div className="px-4 pt-3 pb-3 border-b border-border flex items-start justify-between gap-3 shrink-0">
           <div className="space-y-1 min-w-0 flex-1">
             <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-xs font-normal border-0">
-              {getSportIcon(venue.sport)} {getSportLabel(venue.sport)}
+              {getSportIcon(venue.sport)} {getSportLabel(venue.sport, undefined, lang)}
             </Badge>
 
             <h2 className="text-lg font-bold text-foreground tracking-tight leading-snug">
@@ -712,8 +722,8 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
                   ? 'bg-mint-surface text-destructive hover:bg-mint-surface/80'
                   : 'bg-secondary text-muted-foreground hover:text-foreground'
               }`}
-              aria-label="В избранное"
-              title="В избранное"
+              aria-label={t.bookingMod.addToFavorites}
+              title={t.bookingMod.addToFavorites}
             >
               <Heart
                 className={`w-4 h-4 transition-colors ${
@@ -728,8 +738,8 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
               size="icon"
               onClick={onClose}
               className="h-9 w-9 rounded-lg bg-secondary text-muted-foreground hover:text-foreground shadow-none"
-              aria-label="Закрыть"
-              title="Закрыть"
+              aria-label={t.close}
+              title={t.close}
             >
               <X className="w-4 h-4" />
             </Button>
@@ -743,15 +753,15 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
             <Info className="w-4 h-4 text-muted-foreground shrink-0" />
             <AlertDescription className="text-xs text-muted-foreground">
               {maxAllowedHoursToday < 3
-                ? `Доступно ещё ${maxAllowedHoursToday} ч (лимит: 3 часа в день на пользователя)`
-                : 'Лимит: 3 часа в день на пользователя'}
+                ? formatTemplate(t.bookingMod.remainingDailyLimit, { hours: maxAllowedHoursToday })
+                : t.bookingMod.dailyLimitInfo}
             </AlertDescription>
           </Alert>
 
           {/* Section Title & Full-Width Date Selector Dropdown (#4036:3944) */}
           <div className="space-y-2.5">
             <h3 className="text-base font-bold text-foreground">
-              Выберите дату и время
+              {t.bookingMod.selectDateTimeHeading}
             </h3>
 
             <DropdownMenu>
@@ -775,9 +785,9 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
                 {upcomingDays.map((item, idx) => {
                   const labelText =
                     idx === 0
-                      ? `Сегодня (${item.day}, ${item.fullDateStr.slice(0, 5)})`
+                      ? `${t.today} (${item.day}, ${item.fullDateStr.slice(0, 5)})`
                       : idx === 1
-                      ? `Завтра (${item.day}, ${item.fullDateStr.slice(0, 5)})`
+                      ? `${t.tomorrow} (${item.day}, ${item.fullDateStr.slice(0, 5)})`
                       : `${item.day}, ${item.fullDateStr}`;
                   const isSelected = idx === selectedDateIdx;
                   return (
@@ -827,7 +837,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
                       type="button"
                       disabled
                       className="h-9 px-2 rounded-lg bg-secondary/70 text-muted-foreground/50 text-xs font-medium cursor-not-allowed flex items-center justify-center select-none"
-                      title="Время уже прошло"
+                      title={t.bookingMod.pastTimeTitle}
                     >
                       <span className="line-through">{slotItem.time}</span>
                     </button>
@@ -842,10 +852,10 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
                       type="button"
                       disabled
                       className="h-9 px-2.5 rounded-lg bg-secondary/80 text-muted-foreground/70 text-xs font-medium cursor-not-allowed flex items-center justify-between gap-1 select-none"
-                      title="Школьные часы: уроки физкультуры"
+                      title={t.bookingMod.schoolHoursTitle}
                     >
                       <span className="truncate">{slotItem.time}</span>
-                      <span className="text-[10px] shrink-0">🏫 Уроки</span>
+                      <span className="text-[10px] shrink-0">{t.bookingMod.schoolHoursBadge}</span>
                     </button>
                   );
                 }
@@ -856,10 +866,10 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
                     <div
                       key={idx}
                       className="h-9 px-2.5 rounded-lg bg-emerald-tint border border-primary/50 text-brand-dark text-xs font-semibold flex items-center justify-between gap-1 select-none"
-                      title="Ваше активное бронирование"
+                      title={t.bookingMod.yourActiveBookingTitle}
                     >
                       <span className="truncate">{slotItem.time}</span>
-                      <span className="text-[10px] shrink-0">Ваша</span>
+                      <span className="text-[10px] shrink-0">{t.bookingMod.yourShortBadge}</span>
                     </div>
                   );
                 }
@@ -876,11 +886,11 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
                           ? 'bg-warning-surface border-2 border-primary text-warning-foreground font-semibold'
                           : 'bg-warning-surface text-warning-foreground hover:bg-warning-surface/80'
                       }`}
-                      title="Слот забронирован — можно подать заявку на присоединение"
+                      title={t.bookingMod.occupiedSlotTitle}
                     >
                       <span className="truncate">{slotItem.time}</span>
                       <span className="text-[10px] font-semibold shrink-0">
-                        {isSelected ? 'Выбрано' : 'Занято'}
+                        {isSelected ? t.selectedCount : t.bookingMod.occupiedBadge}
                       </span>
                     </button>
                   );
@@ -925,8 +935,8 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
               <AlertCircle className="w-4 h-4 text-warning-foreground" />
               <AlertDescription className="text-xs font-medium text-warning-foreground">
                 {isFull
-                  ? 'Все места на эту игру уже заняты (15/15)'
-                  : 'Слот забронирован, но вы можете подать заявку, чтобы присоединиться к этой игре'}
+                  ? t.bookingMod.gameFullWarning
+                  : t.bookingMod.occupiedJoinHint}
               </AlertDescription>
             </Alert>
           )}
@@ -946,10 +956,10 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
           >
             {isSelectedSlotOccupied
               ? isFull
-                ? 'Все места заняты (15/15)'
-                : 'Присоединиться'
+                ? t.bookingMod.allSlotsFullBtn
+                : t.play.joinOffer
               : totalHours > 0
-              ? `${t.bookNow} (${startTime} – ${endTime} • ${totalHours} ч)`
+              ? `${t.bookNow} (${startTime} – ${endTime} • ${totalHours} ${t.hoursShort})`
               : t.bookNow}
           </Button>
         </div>
@@ -970,9 +980,9 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
             <Check className="w-6 h-6" />
           </div>
           <DialogHeader className="text-center sm:text-center">
-            <DialogTitle>Заявка отправлена</DialogTitle>
+            <DialogTitle>{t.bookingMod.joinRequestSentTitle}</DialogTitle>
             <DialogDescription className="text-center">
-              Вы отправили заявку на присоединение к игре. Подождите, пока владелец брони её согласует.
+              {t.app.joinRequestSent}
             </DialogDescription>
           </DialogHeader>
           <Button
@@ -983,7 +993,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
             }}
             className="w-full h-10 rounded-lg"
           >
-            Понятно
+            {t.bookingRestricted.gotItButton}
           </Button>
         </DialogContent>
       </Dialog>
@@ -994,7 +1004,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
         onClose={() => setIsBlockedModalOpen(false)}
         reason={activeRestriction?.reason}
         blockedUntil={activeRestriction?.blockedUntil}
-        currentLang={currentLang}
+        currentLang={lang}
       />
     </div>
   );

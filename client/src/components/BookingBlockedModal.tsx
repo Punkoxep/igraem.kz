@@ -1,6 +1,8 @@
 import React from 'react';
 import { X } from 'lucide-react';
-import { Language, translations } from '../i18n/translations';
+import { Language } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
+import { localizeApiError } from '../i18n/helpers';
 
 interface BookingBlockedModalProps {
   isOpen: boolean;
@@ -15,20 +17,12 @@ export const BookingBlockedModal: React.FC<BookingBlockedModalProps> = ({
   onClose,
   reason,
   blockedUntil,
-  currentLang = 'ru',
+  currentLang,
 }) => {
+  const { lang, t: dict } = useLanguage(currentLang);
   if (!isOpen) return null;
 
-  const t = translations[currentLang]?.bookingRestricted || {
-    title: 'Бронирование ограничено',
-    desc: 'Доступ к бронированию приостановлен за нарушение правил площадки (неявка/опоздание).',
-    until: 'Действует до:',
-    modalTitle: 'Ваш аккаунт временно заблокирован',
-    modalDesc: 'Вы не можете забронировать этот слот из-за несоблюдения регламента посещения.',
-    reasonLabel: 'Причина блокировки:',
-    defaultReason: 'Неявка или опоздание на забронированное время (нарушение правил площадки)',
-    gotItButton: 'Понятно',
-  };
+  const t = dict.bookingRestricted;
 
   const formatBlockedDate = (isoStr?: string | null) => {
     if (!isoStr) return '';
@@ -47,7 +41,7 @@ export const BookingBlockedModal: React.FC<BookingBlockedModalProps> = ({
   };
 
   const formattedDate = formatBlockedDate(blockedUntil);
-  const displayReason = reason || t.defaultReason;
+  const displayReason = reason ? localizeApiError(reason, lang, t.defaultReason) : t.defaultReason;
 
   return (
     <div
@@ -62,6 +56,7 @@ export const BookingBlockedModal: React.FC<BookingBlockedModalProps> = ({
         <button
           type="button"
           onClick={onClose}
+          aria-label={dict.close}
           className="absolute top-4 right-4 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -77,7 +72,7 @@ export const BookingBlockedModal: React.FC<BookingBlockedModalProps> = ({
         {/* Title */}
         <div>
           <h3 className="text-xl font-black text-[#0F172A] tracking-tight leading-snug">
-            {t.modalTitle || 'Ваш аккаунт временно заблокирован'}
+            {t.modalTitle}
           </h3>
         </div>
 
@@ -85,12 +80,12 @@ export const BookingBlockedModal: React.FC<BookingBlockedModalProps> = ({
         <div className="w-full bg-red-50 border border-red-200 rounded-2xl p-4 text-center shadow-xs">
           {formattedDate && (
             <div className="text-sm font-semibold text-red-900 mb-4 leading-snug">
-              <span>{t.until || 'Действует до:'} </span>
+              <span>{t.until} </span>
               <span className="font-bold">{formattedDate}</span>
             </div>
           )}
           <div className="text-sm font-semibold text-red-900 mb-1">
-            {t.reasonLabel || 'Причина блокировки:'}
+            {t.reasonLabel}
           </div>
           <div className="text-sm font-normal text-red-900 leading-relaxed">
             {displayReason}
@@ -103,7 +98,7 @@ export const BookingBlockedModal: React.FC<BookingBlockedModalProps> = ({
           onClick={onClose}
           className="w-full h-12 bg-[#00B050] hover:bg-[#009644] active:scale-98 text-white rounded-2xl font-bold text-sm shadow-md shadow-[#00B050]/20 transition-all cursor-pointer"
         >
-          {t.gotItButton || 'Понятно'}
+          {t.gotItButton}
         </button>
       </div>
     </div>

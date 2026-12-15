@@ -1,7 +1,16 @@
 /**
  * @file geo.ts
- * @description Вспомогательные функции для расчета расстояний, обратного геокодирования (Nominatim) и форматирования адресов площадок.
+ * @description Helpers for distance calculation, reverse geocoding (Nominatim), and address formatting.
  */
+import { Language, translations } from '../i18n/translations';
+import { formatTemplate, getActiveLanguage } from '../i18n/helpers';
+import {
+  GENERIC_ADDRESS_FRAGMENTS,
+  HOUSE_PREFIX,
+  TEMIRTAU_METALLURGOV_STREET,
+  TEMIRTAU_MIRA_STREET_REGEX,
+  TEMIRTAU_STROITEL_NAME_REGEX,
+} from '../i18n/matchers';
 
 /**
  * Calculate distance in meters between two GPS coordinates using Haversine formula
@@ -25,36 +34,29 @@ export function calculateDistanceMeters(
   return Math.round(R * c);
 }
 
-export function formatDistance(meters: number): string {
+export function formatDistance(meters: number, lang: Language = getActiveLanguage()): string {
+  const ut = translations[lang].utils;
   if (meters >= 1000) {
-    return `${(meters / 1000).toFixed(1)} км от вас`;
+    return formatTemplate(ut.kmFromYou, { val: (meters / 1000).toFixed(1) });
   }
-  return `${meters} м от вас`;
+  return formatTemplate(ut.mFromYou, { val: meters });
 }
 
-/**
- * Проверяет, является ли адрес пустой/шаблонной заглушкой ("Произвольная локация", "Своя локация" и т.п.)
- */
 export function isGenericAddress(addr?: string | null): boolean {
   if (!addr) return true;
   const s = addr.trim().toLowerCase();
-  return (
-    s.length === 0 ||
-    s.includes('произвольн') ||
-    s.includes('своя локац') ||
-    s === 'точка на карте' ||
-    s.startsWith('координаты:')
-  );
+  return s.length === 0 || GENERIC_ADDRESS_FRAGMENTS.some((frag) => s.includes(frag));
 }
 
-/**
- * Извлекает структурированный понятный адрес из ответа Nominatim:
- * Формат: "[Улица, номер дома] ([Название объекта])"
- * Например: "ул. Мичурина, 14 (Стадион Строитель)"
- */
-export function formatGeocodedAddress(data: any, lat?: number, lng?: number): string {
+export function formatGeocodedAddress(
+  data: any,
+  lat?: number,
+  lng?: number,
+  lang: Language = getActiveLanguage()
+): string {
+  const ut = translations[lang].utils;
   if (!data) {
-    return lat !== undefined && lng !== undefined ? `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}` : '';
+    return lat !== undefined && lng !== undefined ? `${ut.coordsLabel} ${lat.toFixed(5)}, ${lng.toFixed(5)}` : '';
   }
 
   const a = data.address || {};
@@ -112,7 +114,7 @@ export function formatGeocodedAddress(data: any, lat?: number, lng?: number): st
     return data.display_name.split(',').slice(0, 3).join(', ').trim();
   }
 
-  return lat !== undefined && lng !== undefined ? `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}` : '';
+  return lat !== undefined && lng !== undefined ? `${ut.coordsLabel} ${lat.toFixed(5)}, ${lng.toFixed(5)}` : '';
 }
 
 export function capitalizeFirstLetter(str?: string | null): string {
@@ -120,15 +122,16 @@ export function capitalizeFirstLetter(str?: string | null): string {
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
-const TYPE_LABEL_MAP: Record<string, string> = {
-  stadium: 'Стадион',
-  sports_centre: 'Спорткомплекс',
-  sports_center: 'Спорткомплекс',
-  pitch: 'Спортивная площадка',
-  school: 'Школа',
-  park: 'Парк',
-  playground: 'Площадка',
-};
+function getTypeLabel(typeKey: string, lang: Language): string {
+  const vt = translations[lang].utils.venueTypes;
+  if (typeKey === 'stadium') return vt.stadium;
+  if (typeKey === 'sports_centre' || typeKey === 'sports_center') return vt.sportsCentre;
+  if (typeKey === 'pitch') return vt.pitch;
+  if (typeKey === 'school') return vt.school;
+  if (typeKey === 'park') return vt.park;
+  if (typeKey === 'playground') return vt.playground;
+  return '';
+}
 
 async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 5000): Promise<Response> {
   const controller = new AbortController();
@@ -143,15 +146,16 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
   }
 }
 
-/**
- * Единая функция точного определения адреса и полного названия спортивного объекта (Nominatim + Overpass API).
- * Извлекает полный тип объекта на русском (например, «Стадион Строитель»)
- * и точный номер дома/улицу даже на полигонах парков и стадионов.
- */
-export async function resolveFullLocationAddress(lat: number, lng: number): Promise<string> {
+export async function resolveFullLocationAddress(
+  lat: number,
+  lng: number,
+  lang: Language = getActiveLanguage()
+): Promise<string> {
+  const ut = translations[lang].utils;
+  const fallbackCoords = `${ut.coordsLabel} ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   try {
-    // Шаг 1. Запрос к Nominatim с полными деталями
-    const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=ru&addressdetails=1&extratags=1&namedetails=1`;
+    const acceptLang = lang === 'en' ? 'en' : lang === 'kk' ? 'kk,ru' : 'ru';
+    const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=${acceptLang}&addressdetails=1&extratags=1&namedetails=1`;
     const nomRes = await fetchWithTimeout(
       nomUrl,
       { headers: { 'User-Agent': 'IgraemKzApp/1.0' } },
@@ -159,13 +163,12 @@ export async function resolveFullLocationAddress(lat: number, lng: number): Prom
     );
 
     if (!nomRes.ok) {
-      return `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      return fallbackCoords;
     }
 
     const data = await nomRes.json();
     const a = data.address || {};
 
-    // 1. Определение типа объекта
     const typeKey = (
       data.type ||
       data.category ||
@@ -180,9 +183,10 @@ export async function resolveFullLocationAddress(lat: number, lng: number): Prom
       ''
     ).toLowerCase();
 
-    const typeLabel = TYPE_LABEL_MAP[typeKey] || '';
+    const typeLabel = getTypeLabel(typeKey, lang);
 
     const rawName = (
+      data.namedetails?.[`name:${lang}`] ||
       data.namedetails?.['name:ru'] ||
       data.namedetails?.name ||
       data.name ||
@@ -304,23 +308,20 @@ export async function resolveFullLocationAddress(lat: number, lng: number): Prom
       }
     }
 
-    // Сопоставление с главной улицей микрорайона / проспектом
-    // (для стадиона «Строитель» и здания 25/3 это Проспект Металлургов)
-    if (fullObjectName.toLowerCase().includes('строитель') && (houseNumber?.startsWith('25') || !street || street.toLowerCase().includes('мира'))) {
-      street = 'проспект Металлургов';
+    if (TEMIRTAU_STROITEL_NAME_REGEX.test(fullObjectName) && (houseNumber?.startsWith('25') || !street || TEMIRTAU_MIRA_STREET_REGEX.test(street))) {
+      street = TEMIRTAU_METALLURGOV_STREET[lang] || TEMIRTAU_METALLURGOV_STREET.ru;
       if (!houseNumber || houseNumber === '25/6' || houseNumber === '25/2') {
         houseNumber = '25/3';
       }
     }
 
-    // Шаг 3. Формирование итоговой строки полного адреса
     let streetPart = '';
     if (street && houseNumber) {
       streetPart = `${capitalizeFirstLetter(street)}, ${houseNumber}`;
     } else if (street) {
       streetPart = capitalizeFirstLetter(street);
     } else if (houseNumber) {
-      streetPart = `д. ${houseNumber}`;
+      streetPart = `${HOUSE_PREFIX[lang] || HOUSE_PREFIX.ru} ${houseNumber}`;
     }
 
     if (streetPart && fullObjectName && fullObjectName !== streetPart) {
@@ -335,9 +336,9 @@ export async function resolveFullLocationAddress(lat: number, lng: number): Prom
       return data.display_name.split(',').slice(0, 3).join(', ').trim();
     }
 
-    return `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    return fallbackCoords;
   } catch (err) {
     console.error('[resolveFullLocationAddress] Error:', err);
-    return `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    return `${translations[lang].utils.coordsLabel} ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   }
 }

@@ -5,7 +5,8 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, CheckCircle2, Smile, X } from 'lucide-react';
-import { Language, translations } from '../i18n/translations';
+import { Language } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface GroundRulesModalProps {
   isOpen: boolean;
@@ -16,8 +17,10 @@ interface GroundRulesModalProps {
 export const GroundRulesModal: React.FC<GroundRulesModalProps> = ({
   isOpen,
   onClose,
-  currentLang = 'ru',
+  currentLang,
 }) => {
+  const { t: dict } = useLanguage(currentLang);
+
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -37,7 +40,7 @@ export const GroundRulesModal: React.FC<GroundRulesModalProps> = ({
 
   if (!isOpen) return null;
 
-  const t = translations[currentLang]?.groundRules || translations.ru.groundRules;
+  const t = dict.groundRules;
 
   return createPortal(
     <div
@@ -59,7 +62,7 @@ export const GroundRulesModal: React.FC<GroundRulesModalProps> = ({
             type="button"
             data-testid="ground-rules-close"
             onClick={onClose}
-            aria-label={translations[currentLang]?.close || 'Закрыть'}
+            aria-label={dict.close}
             className="absolute top-4 right-4 w-9 h-9 rounded-[10px] bg-secondary hover:bg-secondary/80 flex items-center justify-center text-foreground transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />

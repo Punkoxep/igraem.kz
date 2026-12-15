@@ -10,8 +10,8 @@ export interface FeatureDefinition {
 export const FEATURES: Record<string, FeatureDefinition> = {
   EVENTS_TOURNAMENTS: {
     key: 'events_tournaments',
-    name: 'Организация мероприятий и турниры',
-    description: 'Модуль турнирной сетки, соревнований и открытых мероприятий',
+    name: 'Events & Tournaments',
+    description: 'Tournaments, brackets, and public events module',
     status: 'testers', // 'testers' | 'public' | 'disabled'
   },
 };
@@ -38,24 +38,5 @@ export function useFeature(
   featureKey: string,
   user?: { roles?: string[]; role?: string } | null
 ): boolean {
-  return isFeatureEnabled(featureKey, user);
+  return React.useMemo(() => isFeatureEnabled(featureKey, user), [featureKey, user]);
 }
-
-export interface FeatureGateProps {
-  feature: string;
-  user?: { roles?: string[]; role?: string } | null;
-  children: React.ReactNode;
-  fallback?: React.ReactNode;
-}
-
-export const FeatureGate: React.FC<FeatureGateProps> = ({
-  feature,
-  user,
-  children,
-  fallback = null,
-}) => {
-  const enabled = isFeatureEnabled(feature, user);
-  return React.createElement(React.Fragment, null, enabled ? children : fallback);
-};
-
-export default FEATURES;

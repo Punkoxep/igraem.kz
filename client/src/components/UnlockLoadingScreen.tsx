@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ShieldCheck, Wifi, DoorOpen } from 'lucide-react';
 import { Booking } from '../types';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface UnlockLoadingScreenProps {
   booking: Booking;
@@ -10,6 +11,7 @@ interface UnlockLoadingScreenProps {
 export const UnlockLoadingScreen: React.FC<UnlockLoadingScreenProps> = ({
   onComplete,
 }) => {
+  const { t } = useLanguage();
   const [stage, setStage] = useState<1 | 2 | 3>(1);
   const [progress, setProgress] = useState(15);
 
@@ -65,9 +67,9 @@ export const UnlockLoadingScreen: React.FC<UnlockLoadingScreenProps> = ({
         {/* Dynamic Status Title Only */}
         <div className="relative z-10 py-1">
           <h3 className="text-base font-extrabold text-slate-900 tracking-tight animate-fade-in">
-            {stage === 1 && 'Проверка бронирования и GPS...'}
-            {stage === 2 && 'Отправка сигнала на смарт-замок...'}
-            {stage === 3 && 'Разблокировка двери площадки...'}
+            {stage === 1 && t.bookingMod.unlockStage1}
+            {stage === 2 && t.bookingMod.unlockStage2}
+            {stage === 3 && t.bookingMod.unlockStage3}
           </h3>
         </div>
 

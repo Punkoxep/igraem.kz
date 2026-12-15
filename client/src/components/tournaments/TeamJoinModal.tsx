@@ -4,6 +4,22 @@ import { api } from '../../services/api';
 import { TeamEmblem } from './TeamEmblem';
 import { FacePhotoCapture } from './FacePhotoCapture';
 import { X, Users, Check, AlertCircle, Loader2 } from 'lucide-react';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { localizeApiError, localizeSportName } from '../../i18n/helpers';
+
+function formatPlayersCount(
+  count: number,
+  forms: { one: string; few: string; many: string },
+  lang: 'ru' | 'kk' | 'en'
+): string {
+  if (lang === 'kk') return `${count} ${forms.one}`;
+  if (lang === 'en') return `${count} ${count === 1 ? forms.one : forms.many}`;
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${count} ${forms.one}`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${count} ${forms.few}`;
+  return `${count} ${forms.many}`;
+}
 
 interface TeamJoinModalProps {
   isOpen: boolean;
@@ -22,6 +38,10 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
   isAuthenticated,
   onRequireAuth,
 }) => {
+  const { lang, t } = useLanguage();
+  const tm = t.tournamentsMod;
+  const tj = tm.teamJoin;
+
   if (!isOpen) return null;
 
   const [code, setCode] = useState(inviteCode);
@@ -50,11 +70,11 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
         setTeam(res.data);
       } else {
         setTeam(null);
-        setError('Команда с таким инвайт-кодом не найдена');
+        setError(tj.notFound);
       }
     } catch (err: any) {
       setTeam(null);
-      setError(err.message || 'Ошибка поиска команды');
+      setError(localizeApiError(err.message, lang, tj.searchError));
     } finally {
       setLoadingTeam(false);
     }
@@ -71,7 +91,7 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
     }
 
     if (!code.trim()) {
-      setError('Введите инвайт-код команды');
+      setError(tj.enterCode);
       return;
     }
 
@@ -89,10 +109,10 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
         setJoinedSuccess(true);
         if (team && onSuccess) onSuccess(team);
       } else {
-        throw new Error(res.message || 'Не удалось вступить в команду');
+        throw new Error(localizeApiError(res.message, lang, tj.joinFailed));
       }
     } catch (err: any) {
-      setError(err.message || 'Ошибка при вступлении в команду');
+      setError(localizeApiError(err.message, lang, tj.joinError));
     } finally {
       setSubmitting(false);
     }
@@ -108,13 +128,15 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
               👥
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900 leading-tight">Вступление в команду</h3>
-              <p className="text-[11px] text-slate-500">По инвайт-ссылке или коду</p>
+              <h3 className="text-sm font-bold text-slate-900 leading-tight">{tj.title}</h3>
+              <p className="text-[11px] text-slate-500">{tj.subtitle}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label={tm.common.close}
+            title={tm.common.close}
             className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -135,16 +157,16 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
               <div className="w-14 h-14 mx-auto rounded-full bg-[#E8F8F0] border-2 border-[#00B050] flex items-center justify-center text-2xl">
                 🎉
               </div>
-              <h4 className="text-base font-bold text-slate-900">Вы успешно вступили в команду!</h4>
+              <h4 className="text-base font-bold text-slate-900">{tj.successTitle}</h4>
               <p className="text-xs text-slate-500">
-                Вы успешно добавлены в официальный состав команды.
+                {tj.successDesc}
               </p>
               <button
                 type="button"
                 onClick={onClose}
                 className="w-full py-2.5 bg-[#00B050] hover:bg-[#009643] text-white font-bold rounded-xl text-xs transition-all shadow-md"
               >
-                Отлично
+                {tm.common.great}
               </button>
             </div>
           ) : (
@@ -152,13 +174,13 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
               {/* Invite Code Input */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Инвайт-код команды (8 символов)
+                  {tj.codeLabel}
                 </label>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     maxLength={10}
-                    placeholder="Например: A1B2C3D4"
+                    placeholder={tj.codePlaceholder}
                     value={code}
                     onChange={(e) => {
                       const val = e.target.value.toUpperCase();
@@ -173,7 +195,7 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
                     disabled={loadingTeam || code.length < 4}
                     className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl text-xs font-semibold cursor-pointer"
                   >
-                    {loadingTeam ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Найти'}
+                    {loadingTeam ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : tm.common.find}
                   </button>
                 </div>
               </div>
@@ -184,15 +206,23 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
                   <TeamEmblem config={team.emblemConfig} name={team.name} size="lg" />
                   <div className="flex-1 min-w-0">
                     <span className="text-[10px] uppercase font-bold text-[#00B050] tracking-wider block">
-                      Команда найдена
+                      {tj.teamFound}
                     </span>
                     <h4 className="text-sm font-bold text-slate-900 truncate">{team.name}</h4>
                     <p className="text-[11px] text-slate-600">
-                      Капитан: <span className="font-semibold">{team.captain?.full_name || 'Организатор'}</span>
+                      {tm.common.captain}: <span className="font-semibold">{team.captain?.full_name || tm.common.organizer}</span>
                     </p>
                     <p className="text-[10px] text-slate-500">
-                      Вид спорта: <span className="font-semibold">{team.sportType}</span> • В составе:{' '}
-                      <span className="font-semibold">{team._count?.roster || 0} игроков</span>
+                      {tj.sportLabel}{' '}
+                      <span className="font-semibold">
+                        {team.sportType?.toUpperCase() === 'STREETBALL'
+                          ? tm.sports.streetball
+                          : localizeSportName(team.sportType, lang)}
+                      </span>{' '}
+                      • {tj.rosterLabel}{' '}
+                      <span className="font-semibold">
+                        {formatPlayersCount(team._count?.roster || 0, tm.plurals.players, lang)}
+                      </span>
                     </p>
                   </div>
                 </div>
@@ -202,7 +232,7 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Игровой номер (1-99)
+                    {tj.jerseyLabel}
                   </label>
                   <input
                     type="number"
@@ -215,14 +245,14 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">Амплуа</label>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">{tj.roleLabel}</label>
                   <select
                     value={role}
                     onChange={(e) => setRole(e.target.value as any)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:border-[#00B050] outline-hidden"
                   >
-                    <option value="PLAYER">Полевой игрок</option>
-                    <option value="GOALKEEPER">Вратарь</option>
+                    <option value="PLAYER">{tm.roles.PLAYER}</option>
+                    <option value="GOALKEEPER">{tm.roles.GOALKEEPER}</option>
                   </select>
                 </div>
               </div>
@@ -240,10 +270,10 @@ export const TeamJoinModal: React.FC<TeamJoinModalProps> = ({
                   {submitting ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Вступление...</span>
+                      <span>{tj.submitting}</span>
                     </>
                   ) : (
-                    <span>Вступить в состав команды</span>
+                    <span>{tj.submitBtn}</span>
                   )}
                 </button>
               </div>

@@ -17,6 +17,9 @@ import {
 } from 'lucide-react';
 import { Booking, ParticipantUser } from '../types';
 import { api } from '../services/api';
+import { TranslationDict } from '../i18n/translations';
+import { useLanguage } from '../i18n/LanguageContext';
+import { formatTemplate, localizeApiError } from '../i18n/helpers';
 import { GroundRulesModal } from './GroundRulesModal';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -95,18 +98,20 @@ function calculateSessionMetrics(booking: Booking) {
  * - If > 60 min: "X ч Y мин" (e.g. 95 min -> "1 ч 35 мин", 120 min -> "2 ч")
  * - If <= 60 min: "X мин" (e.g. "40 мин") or seconds when < 1 min ("45 сек")
  */
-function formatTimeRemaining(seconds: number): string {
-  if (seconds <= 0) return '0 мин';
-  if (seconds < 60) return `${seconds} сек`;
+function formatTimeRemaining(seconds: number, t: TranslationDict): string {
+  if (seconds <= 0) return `0 ${t.min}`;
+  if (seconds < 60) return formatTemplate(t.bookingMod.secsShort, { sec: seconds });
 
   const totalMinutes = Math.floor(seconds / 60);
   if (totalMinutes >= 60) {
     const hours = Math.floor(totalMinutes / 60);
     const minutes = totalMinutes % 60;
-    return minutes > 0 ? `${hours} ч ${minutes} мин` : `${hours} ч`;
+    return minutes > 0
+      ? formatTemplate(t.bookingMod.hoursMinsSpaced, { hours, mins: minutes })
+      : formatTemplate(t.bookingMod.hoursOnlySpaced, { hours });
   }
 
-  return `${totalMinutes} мин`;
+  return `${totalMinutes} ${t.min}`;
 }
 
 export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
@@ -116,6 +121,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
   onBookingUpdated,
   userBookings = [],
 }) => {
+  const { lang, t } = useLanguage();
   const [currentBooking, setCurrentBooking] = useState<Booking>(booking);
 
   useEffect(() => {
@@ -136,7 +142,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
 
   const { secondsRemaining, progressPercent } = sessionMetrics;
   const isUrgent = secondsRemaining < 600 && secondsRemaining > 0;
-  const displayTimeText = formatTimeRemaining(secondsRemaining);
+  const displayTimeText = formatTimeRemaining(secondsRemaining, t);
 
   const [activeModal, setActiveModal] = useState<ModalType>(null);
   const [problemText, setProblemText] = useState('');
@@ -230,15 +236,15 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
   const canExtend = isHost && !isClosingTime && !isDailyLimitReached && !isNextSlotOccupied;
 
   const extendSubtitle = useMemo(() => {
-    // Проверка 1 (Время закрытия)
-    if (isClosingTime) return 'Площадка закрывается в 23:00';
-    // Проверка 2 (Суточный лимит)
-    if (isDailyLimitReached) return 'Достигнут лимит 3 ч в день';
-    // Проверка 3 (Занятость)
-    if (isNextSlotOccupied) return 'Следующий час занят';
-    // Проверка 4 (Свободно)
-    return 'Следующий час свободен';
-  }, [isClosingTime, isDailyLimitReached, isNextSlotOccupied]);
+    // Check 1 (Closing time)
+    if (isClosingTime) return t.bookingMod.venueClosesAt23;
+    // Check 2 (Daily limit)
+    if (isDailyLimitReached) return t.bookingMod.dailyLimit3hReached;
+    // Check 3 (Occupied)
+    if (isNextSlotOccupied) return t.bookingMod.nextHourOccupied;
+    // Check 4 (Free)
+    return t.bookingMod.nextHourFree;
+  }, [isClosingTime, isDailyLimitReached, isNextSlotOccupied, t]);
 
   const [participantsData, setParticipantsData] = useState<{
     organizer: ParticipantUser;
@@ -246,7 +252,10 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
   }>(() => ({
     organizer: {
       id: currentBooking.host_user_id || 'host-1',
-      fullName: currentBooking.host_user?.full_name || currentBooking.hostName || (isHost ? 'Вы' : 'Организатор'),
+      fullName:
+        currentBooking.host_user?.full_name ||
+        currentBooking.hostName ||
+        (isHost ? t.bookingMod.youLabel : t.bookingMod.organizerFallback),
       phone: currentBooking.host_user?.phone_number || currentBooking.hostPhone || '',
       avatar: (currentBooking.host_user as any)?.avatar_url || null,
       isCurrentUser: isHost,
@@ -254,7 +263,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
     participants: (currentBooking.guests || []).map((g: any, idx: number) => ({
       id: g.id || `g-${idx}`,
       userId: g.user_id || g.user?.id,
-      fullName: g.user?.full_name || g.name || `Игрок ${idx + 1}`,
+      fullName: g.user?.full_name || g.name || formatTemplate(t.bookingMod.playerNumbered, { num: idx + 1 }),
       phone: g.user?.phone_number || '',
       avatar: g.user?.avatar_url || null,
       status: g.status || 'approved',
@@ -273,7 +282,10 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
         setParticipantsData({
           organizer: res.data.organizer || {
             id: currentBooking.host_user_id || 'host-1',
-            fullName: currentBooking.host_user?.full_name || currentBooking.hostName || (isHost ? 'Вы' : 'Организатор'),
+            fullName:
+              currentBooking.host_user?.full_name ||
+              currentBooking.hostName ||
+              (isHost ? t.bookingMod.youLabel : t.bookingMod.organizerFallback),
             isCurrentUser: isHost,
           },
           participants: res.data.participants || [],
@@ -284,7 +296,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
     } finally {
       setIsLoadingParticipants(false);
     }
-  }, [currentBooking.id, currentBooking.host_user_id, currentBooking.host_user, currentBooking.hostName, isHost]);
+  }, [currentBooking.id, currentBooking.host_user_id, currentBooking.host_user, currentBooking.hostName, isHost, t]);
 
   useEffect(() => {
     fetchParticipants();
@@ -292,7 +304,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
 
   const handleOpenDoorClick = async () => {
     if (!('geolocation' in navigator)) {
-      alert('Геолокация не поддерживается вашим браузером. Включите геолокацию на смартфоне для открытия замка.');
+      alert(t.bookingMod.geoNotSupported);
       return;
     }
 
@@ -309,7 +321,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
           });
 
           if (res && res.success === false) {
-            alert(res.message || 'Не удалось открыть дверь');
+            alert(localizeApiError(res.message, lang, t.bookingMod.openDoorFailed));
           } else {
             if (typeof navigator !== 'undefined' && navigator.vibrate) {
               try {
@@ -321,7 +333,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
           }
         } catch (e: any) {
           console.warn('[VenueOpenedScreen] Door unlock API call error:', e);
-          alert(e.message || 'Ошибка связи с замком');
+          alert(localizeApiError(e.message, lang, t.bookingMod.lockConnectionError));
         } finally {
           setIsUnlocking(false);
         }
@@ -349,7 +361,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
         } catch (e) {}
 
         setIsUnlocking(false);
-        alert('Включите геолокацию на смартфоне для открытия замка.');
+        alert(t.bookingMod.enableGeoAlert);
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
@@ -392,11 +404,11 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
           onBookingUpdated(updatedBookingObj);
         }
       } else {
-        alert(res?.message || 'Не удалось продлить бронирование');
+        alert(localizeApiError(res?.message, lang, t.bookingMod.extendFailed));
       }
     } catch (err: any) {
       console.error('[VenueOpenedScreen] extendBooking error:', err);
-      alert(err.message || 'Ошибка продления бронирования');
+      alert(localizeApiError(err.message, lang, t.bookingMod.extendError));
     } finally {
       setIsExtending(false);
     }
@@ -408,7 +420,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
   const handleSendProblem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!problemText.trim() || problemText.trim().length < 5) {
-      alert('Пожалуйста, опишите проблему подробнее (минимум 5 символов)');
+      alert(t.bookingMod.problemMinLength);
       return;
     }
     setIsSendingProblem(true);
@@ -421,13 +433,13 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
       if (res && res.success) {
         setActiveModal(null);
         setProblemText('');
-        setIssueToast('Спасибо! Сообщение о проблеме отправлено администрации');
+        setIssueToast(t.bookingMod.problemSentToast);
         setTimeout(() => setIssueToast(null), 4000);
       } else {
-        alert(res?.message || 'Не удалось отправить сообщение о проблеме');
+        alert(localizeApiError(res?.message, lang, t.bookingMod.problemSendFailed));
       }
     } catch (err: any) {
-      alert(err.message || 'Ошибка отправки сообщения');
+      alert(localizeApiError(err.message, lang, t.bookingMod.problemSendError));
     } finally {
       setIsSendingProblem(false);
     }
@@ -445,7 +457,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
       {extendSuccessToast && (
         <div className="fixed top-5 left-1/2 -translate-x-1/2 z-[100] bg-primary text-primary-foreground font-semibold text-xs px-4 py-3 rounded-xl shadow-xl flex items-center gap-2">
           <Check className="w-4 h-4" />
-          <span>Бронирование успешно продлено на 1 час! 🎉</span>
+          <span>{t.bookingMod.bookingExtendedToast}</span>
         </div>
       )}
 
@@ -461,7 +473,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
       <div className="shrink-0 bg-background border-b border-border px-4 py-3 flex items-center justify-between gap-2 sticky top-0 z-10">
         <div className="w-9" />
         <h1 className="text-lg font-bold text-foreground tracking-tight">
-          Активная бронь
+          {t.activeBooking}
         </h1>
         <Button
           type="button"
@@ -469,8 +481,8 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
           size="icon"
           onClick={onBackToMap}
           className="h-9 w-9 rounded-[10px] bg-secondary text-muted-foreground hover:text-foreground shadow-none"
-          aria-label="Закрыть"
-          title="Закрыть"
+          aria-label={t.close}
+          title={t.close}
         >
           <X className="w-4 h-4" />
         </Button>
@@ -506,7 +518,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                   secondsRemaining <= 0 ? 'text-destructive' : 'text-foreground'
                 }`}
               >
-                {secondsRemaining <= 0 ? 'Время вышло' : 'Площадка открыта'}
+                {secondsRemaining <= 0 ? t.bookingMod.timeUpTitle : t.bookingMod.venueOpenedTitle}
               </h2>
               <p className="text-xs text-muted-foreground truncate mt-0.5">
                 {currentBooking.venueTitle}
@@ -518,16 +530,16 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
             <Alert variant="destructive" className="bg-background/90 border-destructive/30 rounded-lg py-2.5 px-3">
               <ShieldAlert className="w-4 h-4 text-destructive" />
               <AlertTitle className="text-xs font-bold uppercase text-destructive">
-                Предупреждение о блокировке
+                {t.bookingMod.banWarningTitle}
               </AlertTitle>
               <AlertDescription className="text-xs text-foreground">
-                Если в течение 5 минут после истечения лимита вы не покинете площадку, аккаунт будет заблокирован на 3 дня.
+                {t.bookingMod.banWarningDesc}
               </AlertDescription>
             </Alert>
           ) : (
             <div className="space-y-2 pt-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-muted-foreground">До завершения осталось</span>
+                <span className="text-muted-foreground">{t.timeRemaining}</span>
                 <span
                   className={`font-bold text-sm ${
                     isUrgent ? 'text-warning-foreground' : 'text-brand-dark'
@@ -550,7 +562,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
 
         {/* Menu Rows (#4134:12267 — strictly 3 Figma rows) */}
         <div className="rounded-[10px] border border-border divide-y divide-border overflow-hidden bg-background">
-          {/* Участники */}
+          {/* Participants */}
           <button
             type="button"
             onClick={() => {
@@ -561,7 +573,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
           >
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <Users className="w-4 h-4 text-muted-foreground shrink-0" />
-              <span className="text-sm font-medium text-foreground truncate">Участники</span>
+              <span className="text-sm font-medium text-foreground truncate">{t.bookingMod.participantsLabel}</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <Badge className="bg-[#DCFCE7] text-[#15803D] border-0 text-xs font-medium">
@@ -571,7 +583,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
             </div>
           </button>
 
-          {/* Правила пользования площадкой */}
+          {/* Ground Rules */}
           <button
             type="button"
             onClick={() => setActiveModal('rules')}
@@ -580,13 +592,13 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <Info className="w-4 h-4 text-muted-foreground shrink-0" />
               <span className="text-sm font-medium text-foreground truncate">
-                Правила пользования площадкой
+                {t.rulesCard}
               </span>
             </div>
             <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
           </button>
 
-          {/* Сообщить о проблеме */}
+          {/* Report a Problem */}
           <button
             type="button"
             onClick={() => setActiveModal('problem')}
@@ -595,7 +607,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <AlertCircle className="w-4 h-4 text-muted-foreground shrink-0" />
               <span className="text-sm font-medium text-foreground truncate">
-                Сообщить о проблеме
+                {t.reportProblemCard}
               </span>
             </div>
             <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
@@ -608,7 +620,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
         {doorOpenedTimer !== null && doorOpenedTimer > 0 ? (
           <div className="flex-1 h-9 rounded-[10px] bg-primary text-primary-foreground flex items-center justify-center gap-1.5 font-medium text-sm animate-pulse">
             <Check className="w-4 h-4" />
-            <span>Дверь открыта ({doorOpenedTimer}с)</span>
+            <span>{formatTemplate(t.bookingMod.doorOpenedCompact, { sec: doorOpenedTimer })}</span>
           </div>
         ) : (
           <Button
@@ -622,7 +634,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
             ) : (
               <Unlock className="w-4 h-4" />
             )}
-            <span>{isUnlocking ? 'Открытие...' : 'Открыть дверь'}</span>
+            <span>{isUnlocking ? t.bookingMod.openingProgress : t.openDoorCard}</span>
           </Button>
         )}
 
@@ -632,7 +644,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
           className="flex-1 h-9 px-2.5 rounded-[10px] bg-destructive-soft hover:bg-destructive/15 text-destructive text-sm font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
         >
           <X className="w-4 h-4 shrink-0" />
-          <span>{isParticipant ? 'Покинуть игру' : 'Завершить бронь'}</span>
+          <span>{isParticipant ? t.bookingMod.leaveGameShortBtn : t.bookingMod.finishBookingShortBtn}</span>
         </button>
       </div>
 
@@ -640,15 +652,16 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
       <GroundRulesModal
         isOpen={activeModal === 'rules'}
         onClose={() => setActiveModal(null)}
+        currentLang={lang}
       />
 
       {/* Problem Dialog (#4163:4706) */}
       <Dialog open={activeModal === 'problem'} onOpenChange={(open) => !open && setActiveModal(null)}>
         <DialogContent className="max-w-[420px]">
           <DialogHeader>
-            <DialogTitle>Сообщить о проблеме</DialogTitle>
+            <DialogTitle>{t.reportProblem}</DialogTitle>
             <DialogDescription>
-              Опишите проблему на площадке, и администратор получит заявку.
+              {t.bookingMod.reportProblemDescOpened}
             </DialogDescription>
           </DialogHeader>
           {problemSent ? (
@@ -656,8 +669,8 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
               <div className="w-12 h-12 mx-auto rounded-full bg-mint-surface text-primary flex items-center justify-center">
                 <Check className="w-6 h-6" />
               </div>
-              <h3 className="text-sm font-bold text-foreground">Спасибо за сообщение!</h3>
-              <p className="text-xs text-muted-foreground">Наша служба поддержки уже занимается вашей заявкой.</p>
+              <h3 className="text-sm font-bold text-foreground">{t.thankYou}</h3>
+              <p className="text-xs text-muted-foreground">{t.bookingMod.supportHandlingRequest}</p>
             </div>
           ) : (
             <form onSubmit={handleSendProblem} className="space-y-4">
@@ -665,7 +678,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                 rows={3}
                 value={problemText}
                 onChange={(e) => setProblemText(e.target.value)}
-                placeholder="Не работает свет, сломан замок, мусор на площадке..."
+                placeholder={t.bookingMod.reportPlaceholderOpened}
                 required
                 className="min-h-[96px] rounded-lg"
               />
@@ -676,7 +689,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                   onClick={() => setActiveModal(null)}
                   className="flex-1 h-10 rounded-lg"
                 >
-                  Отменить
+                  {t.cancel}
                 </Button>
                 <Button
                   type="submit"
@@ -684,7 +697,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                   className="flex-1 h-10 rounded-lg gap-1.5"
                 >
                   <Send className="w-4 h-4" />
-                  <span>Отправить</span>
+                  <span>{t.send}</span>
                 </Button>
               </div>
             </form>
@@ -699,13 +712,13 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
             <DoorOpen className="w-7 h-7" />
           </div>
           <DialogHeader className="text-center sm:text-center">
-            <DialogTitle>Дверь разблокирована!</DialogTitle>
+            <DialogTitle>{t.bookingMod.doorUnlockedTitle}</DialogTitle>
             <DialogDescription className="text-center">
-              Сигнал на открытие отправлен на смарт-замок.
+              {t.bookingMod.doorUnlockedDesc}
             </DialogDescription>
           </DialogHeader>
           <Button type="button" onClick={() => setActiveModal(null)} className="w-full h-10 rounded-lg">
-            Отлично
+            {t.bookingMod.greatBtn}
           </Button>
         </DialogContent>
       </Dialog>
@@ -715,12 +728,12 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
         <DialogContent className="max-w-[380px]">
           <DialogHeader>
             <DialogTitle>
-              {isParticipant ? 'Покинуть совместную игру?' : 'Завершить бронирование?'}
+              {isParticipant ? t.bookingMod.leaveSharedConfirmTitle : t.bookingMod.finishBookingConfirmTitle}
             </DialogTitle>
             <DialogDescription>
               {isParticipant
-                ? 'Вы уверены, что хотите выйти из совместной игры? Доступ к площадке будет закрыт для вас.'
-                : 'Вы уверены, что хотите завершить сеанс? Доступ к площадке будет закрыт для всех участников игры.'}
+                ? t.bookingMod.leaveSharedConfirmDesc
+                : t.bookingMod.finishBookingConfirmDesc}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="grid grid-cols-2 gap-2 sm:justify-stretch">
@@ -730,7 +743,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
               onClick={() => setActiveModal(null)}
               className="h-10 rounded-lg"
             >
-              Оставить бронь
+              {t.bookingMod.keepBookingBtn}
             </Button>
             <Button
               type="button"
@@ -738,7 +751,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
               onClick={handleCompleteBooking}
               className="h-10 rounded-lg"
             >
-              {isParticipant ? 'Да, покинуть' : 'Да, завершить'}
+              {isParticipant ? t.bookingMod.confirmLeaveShort : t.bookingMod.confirmFinishBtn}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -748,10 +761,11 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
       <Dialog open={activeModal === 'confirmExtend'} onOpenChange={(open) => !open && !isExtending && setActiveModal(null)}>
         <DialogContent className="max-w-[380px]">
           <DialogHeader>
-            <DialogTitle>Продлить бронирование?</DialogTitle>
+            <DialogTitle>{t.bookingMod.extendBookingTitle}</DialogTitle>
             <DialogDescription>
-              Продлить бронирование ещё на 1 час? Сеанс будет увеличен до{' '}
-              <span className="font-semibold text-foreground">{nextEndFormatted}</span>.
+              {t.bookingMod.extendBookingDescBefore}
+              <span className="font-semibold text-foreground">{nextEndFormatted}</span>
+              {t.bookingMod.extendBookingDescAfter}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="grid grid-cols-2 gap-2 sm:justify-stretch">
@@ -762,7 +776,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
               onClick={() => setActiveModal(null)}
               className="h-10 rounded-lg"
             >
-              Отмена
+              {t.bookingMod.cancelShort}
             </Button>
             <Button
               type="button"
@@ -770,13 +784,13 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
               onClick={handleExtendBooking}
               className="h-10 rounded-lg gap-1.5"
             >
-              {isExtending ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>Да, продлить</span>}
+              {isExtending ? <Loader2 className="w-4 h-4 animate-spin" /> : <span>{t.bookingMod.confirmExtendBtn}</span>}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Full Screen "Участники" View (#4162:4221 & #4163:5021) */}
+      {/* Full Screen Participants View (#4162:4221 & #4163:5021) */}
       {activeModal === 'players' && (
         <div className="fixed inset-0 z-50 bg-secondary/40 flex flex-col animate-fade-in text-foreground w-full">
           {/* Header Bar */}
@@ -789,20 +803,20 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
               className="h-8 px-2.5 rounded-lg bg-mint-surface text-brand-dark hover:bg-mint-surface/80 text-xs font-medium gap-1 shadow-none"
             >
               <ChevronLeft className="w-4 h-4" />
-              <span>Назад</span>
+              <span>{t.back}</span>
             </Button>
             <h2 className="text-base font-bold text-foreground tracking-tight">
-              Участники
+              {t.bookingMod.participantsLabel}
             </h2>
             <div className="w-16" />
           </div>
 
           <div className="flex-1 overflow-y-auto w-full p-4 space-y-5">
-            {/* СЕКЦИЯ А: ОРГАНИЗАТОР */}
+            {/* SECTION A: ORGANIZER */}
             <div className="space-y-2">
               <div className="flex items-center justify-between px-1">
                 <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Организатор
+                  {t.bookingMod.organizerFallback}
                 </span>
               </div>
 
@@ -817,7 +831,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                         {participantsData.organizer.fullName}
                       </span>
                       {participantsData.organizer.isCurrentUser && (
-                        <span className="text-xs font-semibold text-brand-dark shrink-0">(Вы)</span>
+                        <span className="text-xs font-semibold text-brand-dark shrink-0">({t.bookingMod.youLabel})</span>
                       )}
                     </div>
                     {participantsData.organizer.phone && (
@@ -828,26 +842,26 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                   </div>
                 </div>
                 <Badge className="bg-mint-surface text-brand-dark border-0 shrink-0">
-                  Организатор
+                  {t.bookingMod.organizerFallback}
                 </Badge>
               </div>
             </div>
 
-            {/* СЕКЦИЯ Б: ИГРОКИ */}
+            {/* SECTION B: PLAYERS */}
             <div className="space-y-2">
               <div className="flex items-center justify-between px-1">
                 <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Игроки
+                  {t.bookingMod.playersSectionTitle}
                 </span>
                 <span className="text-xs font-medium text-muted-foreground">
-                  {participantsData.participants.length} чел.
+                  {formatTemplate(t.bookingMod.peopleCountShort, { count: participantsData.participants.length })}
                 </span>
               </div>
 
               {isLoadingParticipants ? (
                 <div className="bg-background border border-border rounded-xl p-6 flex items-center justify-center gap-2 text-muted-foreground text-xs">
                   <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                  <span>Загрузка списка игроков...</span>
+                  <span>{t.bookingMod.loadingPlayersList}</span>
                 </div>
               ) : participantsData.participants.length === 0 ? (
                 <div className="bg-background border border-dashed border-border rounded-xl p-8 text-center space-y-3">
@@ -856,10 +870,10 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                   </div>
                   <div className="space-y-1">
                     <p className="text-sm font-semibold text-foreground">
-                      Пока никого нет
+                      {t.bookingMod.noParticipantsYet}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Поделитесь ссылкой на игру, чтобы пригласить друзей
+                      {t.bookingMod.shareLinkInviteFriends}
                     </p>
                   </div>
                   <Button
@@ -870,7 +884,11 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                       if (navigator.share) {
                         navigator.share({
                           title: currentBooking.venueTitle,
-                          text: `Присоединяйся к игре: ${currentBooking.venueTitle} (${currentBooking.date}, ${currentBooking.timeSlot})`,
+                          text: formatTemplate(t.bookingMod.joinGameShareText, {
+                            venue: currentBooking.venueTitle,
+                            date: currentBooking.date,
+                            time: currentBooking.timeSlot,
+                          }),
                           url: window.location.href,
                         }).catch(() => {});
                       } else if (navigator.clipboard) {
@@ -880,7 +898,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                     className="h-9 px-4 rounded-lg gap-1.5"
                   >
                     <Share2 className="w-3.5 h-3.5" />
-                    <span>Поделиться</span>
+                    <span>{t.share}</span>
                   </Button>
                 </div>
               ) : (
@@ -902,7 +920,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                                 {player.fullName}
                               </span>
                               {player.isCurrentUser && (
-                                <span className="text-xs font-semibold text-brand-dark shrink-0">(Вы)</span>
+                                <span className="text-xs font-semibold text-brand-dark shrink-0">({t.bookingMod.youLabel})</span>
                               )}
                             </div>
                             {player.phone && (
@@ -922,7 +940,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                               onClick={() => handleDeclineParticipant(player.id)}
                               className="h-7 px-2 rounded-md bg-destructive-soft text-destructive hover:bg-destructive/15 text-xs"
                             >
-                              Отклонить
+                              {t.decline}
                             </Button>
                             <Button
                               type="button"
@@ -930,12 +948,12 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
                               onClick={() => handleApproveParticipant(player.id)}
                               className="h-7 px-2.5 rounded-md text-xs"
                             >
-                              Принять
+                              {t.bookingMod.acceptBtn}
                             </Button>
                           </div>
                         ) : (
                           <Badge className="bg-mint-surface text-brand-dark border-0 shrink-0">
-                            Уже в игре
+                            {t.bookingMod.alreadyInGameBadge}
                           </Badge>
                         )}
                       </div>

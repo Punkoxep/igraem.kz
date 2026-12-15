@@ -1,5 +1,6 @@
 import React from 'react';
 import { TeamEmblemConfig } from '../../types';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface TeamEmblemProps {
   config?: TeamEmblemConfig | null;
@@ -26,15 +27,17 @@ const PIXEL_SIZES = {
 
 export const TeamEmblem: React.FC<TeamEmblemProps> = ({
   config,
-  name = 'Команда',
+  name,
   size = 'md',
   className = '',
 }) => {
+  const { t } = useLanguage();
+  const displayName = name || t.tournamentsMod.defaultTeamName;
   const shape = config?.shape || 'shield';
   const bgColor = config?.bgColor || '#00B050';
   const accentColor = config?.accentColor || '#FFFFFF';
   const icon = config?.icon || 'ball';
-  const initials = (config?.initials || name.slice(0, 3)).toUpperCase();
+  const initials = (config?.initials || displayName.slice(0, 3)).toUpperCase();
 
   const px = PIXEL_SIZES[size] || 48;
 
@@ -219,7 +222,7 @@ export const TeamEmblem: React.FC<TeamEmblemProps> = ({
     <div
       className={`inline-flex items-center justify-center shrink-0 select-none overflow-hidden ${SIZE_MAP[size]} ${className}`}
       style={{ width: `${px}px`, height: `${px}px` }}
-      title={name}
+      title={displayName}
     >
       <svg
         viewBox="0 0 100 100"

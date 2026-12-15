@@ -10,20 +10,23 @@ export function getKazakhstanDateString(dateInput: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+import { TODAY_LABELS, TOMORROW_LABELS } from '../i18n/matchers';
+
 /**
  * Helper to format any date input into DD.MM.YYYY format
  */
 export function formatDateDDMMYYYY(dateInput?: string | Date | null): string {
   const now = new Date();
+  const normalized = typeof dateInput === 'string' ? dateInput.trim().toLowerCase() : '';
 
-  if (!dateInput || dateInput === 'Сегодня') {
+  if (!dateInput || TODAY_LABELS.has(normalized)) {
     const day = String(now.getDate()).padStart(2, '0');
     const month = String(now.getMonth() + 1).padStart(2, '0');
     const year = now.getFullYear();
     return `${day}.${month}.${year}`;
   }
 
-  if (dateInput === 'Завтра') {
+  if (TOMORROW_LABELS.has(normalized)) {
     const tomorrow = new Date(now);
     tomorrow.setDate(now.getDate() + 1);
     const day = String(tomorrow.getDate()).padStart(2, '0');

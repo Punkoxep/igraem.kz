@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { ShieldAlert, Phone, Mail, Send, X, Check } from 'lucide-react';
-
+import { ShieldAlert, Mail, Send, X, Check } from 'lucide-react';
 import { Logo } from './Logo';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface BannedUserScreenProps {
   onUnbanForDemo?: () => void;
@@ -10,6 +10,9 @@ interface BannedUserScreenProps {
 export const BannedUserScreen: React.FC<BannedUserScreenProps> = ({
   onUnbanForDemo,
 }) => {
+  const { t } = useLanguage();
+  const b = t.banned;
+
   // Ban countdown timer: 2 days, 23 hours, 54 mins, 30 secs
   const [secondsRemaining, setSecondsRemaining] = useState(
     2 * 24 * 3600 + 23 * 3600 + 54 * 60 + 30
@@ -26,7 +29,6 @@ export const BannedUserScreen: React.FC<BannedUserScreenProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  // Format days, hours, minutes
   const days = Math.floor(secondsRemaining / (24 * 3600));
   const hours = Math.floor((secondsRemaining % (24 * 3600)) / 3600);
   const mins = Math.floor((secondsRemaining % 3600) / 60);
@@ -53,7 +55,7 @@ export const BannedUserScreen: React.FC<BannedUserScreenProps> = ({
             onClick={onUnbanForDemo}
             className="text-[11px] text-slate-400 underline hover:text-[#00B050] font-medium cursor-pointer"
           >
-            [Тест: Разблокировать]
+            {b.testUnblock}
           </button>
         )}
       </div>
@@ -68,35 +70,35 @@ export const BannedUserScreen: React.FC<BannedUserScreenProps> = ({
         {/* Status Badge & Title */}
         <div className="space-y-2">
           <div className="inline-block px-3 py-1 rounded-full bg-rose-50 text-rose-600 border border-rose-200/60 text-[11px] font-bold">
-            Доступ ограничен
+            {b.restrictedBadge}
           </div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-            Ваш аккаунт заблокирован
+            {b.title}
           </h1>
           <p className="text-xs text-slate-500 font-medium leading-relaxed px-1">
-            Вы не освободили площадку вовремя (в течение 5 минут после завершения бронирования). Доступ к сервису временно приостановлен.
+            {b.description}
           </p>
         </div>
 
         {/* Countdown Box */}
         <div className="bg-[#F8FAFC] border border-slate-200/80 rounded-2xl p-4 text-center space-y-1">
           <span className="text-[11px] font-medium text-slate-400 block">
-            До окончания блокировки осталось
+            {b.untilEnd}
           </span>
           <div className="text-xl font-bold text-rose-500 tracking-tight flex items-center justify-center gap-1.5">
-            <span>{days} дн</span>
+            <span>{days} {b.daysUnit}</span>
             <span className="text-slate-300">:</span>
-            <span>{hours} ч</span>
+            <span>{hours} {b.hoursUnit}</span>
             <span className="text-slate-300">:</span>
-            <span>{mins} мин</span>
+            <span>{mins} {b.minsUnit}</span>
           </div>
         </div>
 
         {/* Reason Box */}
         <div className="bg-rose-50/50 border border-rose-100 rounded-2xl p-4 text-left space-y-1">
-          <span className="text-xs font-bold text-rose-600 block">Причина блокировки:</span>
+          <span className="text-xs font-bold text-rose-600 block">{b.reasonLabel}</span>
           <p className="text-xs text-slate-600 leading-relaxed font-normal">
-            Превышение отведенного времени нахождения на площадке после окончания брони.
+            {b.defaultReason}
           </p>
         </div>
       </div>
@@ -109,7 +111,7 @@ export const BannedUserScreen: React.FC<BannedUserScreenProps> = ({
           className="w-full bg-[#00B050] hover:bg-[#009644] text-white font-bold py-3.5 rounded-2xl flex items-center justify-center gap-2 text-xs shadow-md shadow-[#00B050]/20 transition-all cursor-pointer active:scale-98"
         >
           <Mail className="w-4 h-4" />
-          <span>Связаться с техподдержкой</span>
+          <span>{b.contactSupport}</span>
         </button>
       </div>
 
@@ -125,11 +127,12 @@ export const BannedUserScreen: React.FC<BannedUserScreenProps> = ({
           >
             {/* Header with Close Button */}
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-sm font-bold text-slate-900">Служба поддержки</h2>
+              <h2 className="text-sm font-bold text-slate-900">{b.supportTitle}</h2>
               <button
                 type="button"
                 onClick={() => setIsSupportModalOpen(false)}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 transition-colors"
+                aria-label={t.close}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -140,21 +143,21 @@ export const BannedUserScreen: React.FC<BannedUserScreenProps> = ({
                 <div className="w-12 h-12 mx-auto rounded-full bg-[#E8F8F0] text-[#00B050] flex items-center justify-center border border-[#00B050]/20">
                   <Check className="w-6 h-6 stroke-[2.5px]" />
                 </div>
-                <h3 className="text-sm font-bold text-slate-900">Обращение отправлено</h3>
+                <h3 className="text-sm font-bold text-slate-900">{b.appealSentTitle}</h3>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  Наш оператор свяжется с вами по указанному телефону в ближайшее время.
+                  {b.appealSentDesc}
                 </p>
               </div>
             ) : (
               <form onSubmit={handleSendSupportMessage} className="space-y-3">
                 <span className="text-[11px] font-medium text-slate-400 block">
-                  Написать обращение
+                  {b.writeAppealLabel}
                 </span>
                 <textarea
                   rows={4}
                   value={supportMessage}
                   onChange={(e) => setSupportMessage(e.target.value)}
-                  placeholder="Опишите проблему или причину задержки..."
+                  placeholder={b.appealPlaceholder}
                   required
                   className="w-full bg-[#F8FAFC] border border-slate-200/80 focus:border-[#00B050] focus:bg-white rounded-2xl p-3 text-xs text-slate-900 outline-none transition-all resize-none"
                 />
@@ -163,7 +166,7 @@ export const BannedUserScreen: React.FC<BannedUserScreenProps> = ({
                   className="w-full bg-[#00B050] hover:bg-[#009644] text-white font-bold py-3.5 rounded-2xl flex items-center justify-center gap-2 text-xs shadow-md shadow-[#00B050]/20 transition-all cursor-pointer active:scale-98"
                 >
                   <Send className="w-4 h-4" />
-                  <span>Отправить</span>
+                  <span>{t.send}</span>
                 </button>
               </form>
             )}

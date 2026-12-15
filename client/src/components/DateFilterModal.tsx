@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { SportType, Venue } from '../types';
 import { Language, translations } from '../i18n/translations';
+import { getActiveLanguage, isTodayLabel, isTomorrowLabel, localizeSportName } from '../i18n/helpers';
 import { getSportIcon } from '../config/sports';
 import { searchGroundsWithFallback } from '../utils/searchGrounds';
 import { Button } from '@/components/ui/button';
@@ -33,9 +34,10 @@ export interface DayItem {
   fullDateStr: string;
 }
 
-export const getUpcomingDays = (): DayItem[] => {
-  const dayNames = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
-  const monthNames = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек'];
+export const getUpcomingDays = (lang: Language = getActiveLanguage()): DayItem[] => {
+  const t = translations[lang] || translations.ru;
+  const dayNames = t.calendar.weekdaysSunFirst;
+  const monthNames = t.calendar.monthsShort;
   const days: DayItem[] = [];
   const today = new Date();
 
@@ -44,14 +46,14 @@ export const getUpcomingDays = (): DayItem[] => {
     d.setDate(today.getDate() + i);
 
     let shortDay = dayNames[d.getDay()];
-    if (i === 0) shortDay = 'Сегодня';
-    else if (i === 1) shortDay = 'Завтра';
+    if (i === 0) shortDay = t.today;
+    else if (i === 1) shortDay = t.tomorrow;
 
     const dayNum = d.getDate();
     const monthShort = monthNames[d.getMonth()];
     const dayMonth = `${dayNum} ${monthShort}`;
     const monthLower = monthShort.toLowerCase();
-    const displayLabel = i === 0 ? 'Сегодня' : i === 1 ? 'Завтра' : `${dayNum} ${monthLower}`;
+    const displayLabel = i === 0 ? t.today : i === 1 ? t.tomorrow : `${dayNum} ${monthLower}`;
     const fullDateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
     days.push({
@@ -84,20 +86,13 @@ export const FILTER_TIME_SLOTS = [
 
 const HOURS_LIST = Array.from({ length: 16 }, (_, idx) => `${String(idx + 8).padStart(2, '0')}:00`);
 
-const FIGMA_SPORT_CHIPS: { id: SportType; icon: string; label: string }[] = [
-  { id: 'football', icon: '⚽', label: 'Футбол' },
-  { id: 'basketball', icon: '🏀', label: 'Баскетбол' },
-  { id: 'volleyball', icon: '🏐', label: 'Волейбол' },
-  { id: 'hockey', icon: '🏒', label: 'Хоккей' },
-  { id: 'table_tennis', icon: '🏓', label: 'Настольный теннис' },
+const FIGMA_SPORT_CHIP_IDS: { id: SportType; icon: string }[] = [
+  { id: 'football', icon: '⚽' },
+  { id: 'basketball', icon: '🏀' },
+  { id: 'volleyball', icon: '🏐' },
+  { id: 'hockey', icon: '🏒' },
+  { id: 'table_tennis', icon: '🏓' },
 ];
-
-const FULL_MONTH_NAMES = [
-  'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
-  'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
-];
-
-const WEEK_DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 
 function formatIsoToDDMMYYYY(iso?: string): string {
   if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
@@ -145,7 +140,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
   currentLang = 'ru',
 }) => {
   const t = translations[currentLang];
-  const upcomingDays = useMemo(() => getUpcomingDays(), []);
+  const upcomingDays = useMemo(() => getUpcomingDays(currentLang), [currentLang]);
   const selectableSet = useMemo(
     () => new Set(upcomingDays.map((d) => d.fullDateStr)),
     [upcomingDays]
@@ -176,8 +171,8 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
 
     let targetDateStr = selectedDateStr;
     if (!targetDateStr) {
-      if (selectedDate === 'Сегодня') targetDateStr = upcomingDays[0]?.fullDateStr;
-      else if (selectedDate === 'Завтра') targetDateStr = upcomingDays[1]?.fullDateStr;
+      if (isTodayLabel(selectedDate)) targetDateStr = upcomingDays[0]?.fullDateStr;
+      else if (isTomorrowLabel(selectedDate)) targetDateStr = upcomingDays[1]?.fullDateStr;
       else {
         const found = upcomingDays.find((d) => d.displayLabel === selectedDate || d.dayMonth === selectedDate);
         targetDateStr = found ? found.fullDateStr : upcomingDays[0]?.fullDateStr;
@@ -185,7 +180,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
     }
     const resolvedDate = targetDateStr || upcomingDays[0]?.fullDateStr || '';
     setTempFullDate(resolvedDate);
-    setHasExplicitDate(selectedDate !== 'Сегодня');
+    setHasExplicitDate(!isTodayLabel(selectedDate));
 
     if (resolvedDate) {
       const [y, m] = resolvedDate.split('-').map(Number);
@@ -292,7 +287,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
     setIsSuggestionsOpen(false);
     if (onSelectSport) onSelectSport('all');
     if (onSearchChange) onSearchChange('');
-    onApply('Сегодня', [], todayFullDate, {
+    onApply(todayItem ? todayItem.displayLabel : t.today, [], todayFullDate, {
       sport: 'all',
       searchQuery: '',
       pickedVenue: null,
@@ -347,7 +342,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
             size="icon"
             onClick={onClose}
             className="h-9 w-9 rounded-[10px] bg-secondary text-muted-foreground hover:text-foreground shadow-none"
-            aria-label="Закрыть фильтры"
+            aria-label={t.closeFiltersAria}
           >
             <X className="w-4 h-4" />
           </Button>
@@ -358,10 +353,10 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
           {/* Sport Chips: 5 Figma Sports (#4106:4496) */}
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-foreground block">
-              Вид спорта
+              {t.sportTitle}
             </label>
             <div className="flex flex-wrap gap-2">
-              {FIGMA_SPORT_CHIPS.map((chip) => {
+              {FIGMA_SPORT_CHIP_IDS.map((chip) => {
                 const isActive = tempSport === chip.id;
                 return (
                   <button
@@ -375,7 +370,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
                     }`}
                   >
                     <span>{chip.icon}</span>
-                    <span>{chip.label}</span>
+                    <span>{localizeSportName(chip.id, currentLang)}</span>
                   </button>
                 );
               })}
@@ -413,12 +408,12 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
                           : { year: prev.year, month: prev.month - 1 }
                       )
                     }
-                    aria-label="Предыдущий месяц"
+                    aria-label={t.prevMonthAria}
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </Button>
                   <span className="text-sm font-medium text-foreground">
-                    {FULL_MONTH_NAMES[calendarMonth.month]} {calendarMonth.year}
+                    {t.calendar.monthsFull[calendarMonth.month]} {calendarMonth.year}
                   </span>
                   <Button
                     type="button"
@@ -431,14 +426,14 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
                           : { year: prev.year, month: prev.month + 1 }
                       )
                     }
-                    aria-label="Следующий месяц"
+                    aria-label={t.nextMonthAria}
                   >
                     <ChevronRight className="w-4 h-4" />
                   </Button>
                 </div>
 
                 <div className="grid grid-cols-7 gap-1 text-center">
-                  {WEEK_DAYS.map((wd) => (
+                  {t.calendar.weekdaysMonFirst.map((wd) => (
                     <div key={wd} className="text-xs text-muted-foreground py-0.5">
                       {wd}
                     </div>
@@ -482,7 +477,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-foreground block">
-                По времени от
+                {t.timeFromLabel}
               </label>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -506,7 +501,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
                     onSelect={() => setTimeFrom('')}
                     className="text-xs text-muted-foreground rounded-md cursor-pointer"
                   >
-                    Любое время
+                    {t.anyTime}
                   </DropdownMenuItem>
                   {HOURS_LIST.slice(0, -1).map((h) => (
                     <DropdownMenuItem
@@ -530,7 +525,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
 
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-foreground block">
-                До
+                {t.timeToLabel}
               </label>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -554,7 +549,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
                     onSelect={() => setTimeTo('')}
                     className="text-xs text-muted-foreground rounded-md cursor-pointer"
                   >
-                    Любое время
+                    {t.anyTime}
                   </DropdownMenuItem>
                   {HOURS_LIST.slice(1).map((h) => (
                     <DropdownMenuItem
@@ -606,7 +601,7 @@ export const DateFilterModal: React.FC<DateFilterModalProps> = ({
                       setIsSuggestionsOpen(false);
                     }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                    aria-label="Очистить"
+                    aria-label={t.clearAria}
                   >
                     <X className="w-4 h-4" />
                   </button>

@@ -2,10 +2,11 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
 import { MapPin, X, Check, ChevronRight, Loader2 } from 'lucide-react';
 import { CityName, Venue, Booking, PickupLobby, SportType, Tournament } from '../types';
-import { CITIES_CONFIG } from '../data/venuesData';
+import { getCityConfig } from '../data/venuesData';
 import { formatDateDDMMYYYY } from '../utils/date';
-import { resolveFullLocationAddress, formatGeocodedAddress } from '../utils/geo';
+import { resolveFullLocationAddress } from '../utils/geo';
 import { getSportIcon, getSportLabel } from '../config/sports';
+import { useLanguage } from '../i18n/LanguageContext';
 import { Badge } from '@/components/ui/badge';
 
 interface MapViewProps {
@@ -59,6 +60,7 @@ export const MapView: React.FC<MapViewProps> = ({
   hideDefaultPickerOverlay = false,
   onPendingPointChange,
 }) => {
+  const { lang, t } = useLanguage();
   const mapRef = useRef<L.Map | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef<{ [key: string]: L.Marker }>({});
@@ -105,7 +107,7 @@ export const MapView: React.FC<MapViewProps> = ({
   // Map Initialization & City Switch Handler (Strictly only re-centers on real city change or 1st load)
   useEffect(() => {
     if (!containerRef.current) return;
-    const cityConfig = activeCityConfig || CITIES_CONFIG[currentCity] || CITIES_CONFIG['Темиртау'];
+    const cityConfig = activeCityConfig || getCityConfig(currentCity);
 
     if (!mapRef.current) {
       const map = L.map(containerRef.current, {
@@ -212,11 +214,11 @@ export const MapView: React.FC<MapViewProps> = ({
         lng: pendingPickedPoint.lng,
         address:
           pendingPickedPoint.address ||
-          `Координаты: ${pendingPickedPoint.lat.toFixed(5)}, ${pendingPickedPoint.lng.toFixed(5)}`,
+          `${t.coordinatesPrefix} ${pendingPickedPoint.lat.toFixed(5)}, ${pendingPickedPoint.lng.toFixed(5)}`,
         isGeocoding,
       });
     }
-  }, [isPickingMapPoint, pendingPickedPoint, isGeocoding, onPendingPointChange]);
+  }, [isPickingMapPoint, pendingPickedPoint, isGeocoding, onPendingPointChange, t.coordinatesPrefix]);
 
   // Handle map click for custom point selection (Reverse Geocoding + Visual Pin)
   useEffect(() => {
@@ -256,12 +258,12 @@ export const MapView: React.FC<MapViewProps> = ({
       setPendingPickedPoint({
         lat,
         lng,
-        address: `Координаты: ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        address: `${t.coordinatesPrefix} ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
       });
       setIsGeocoding(true);
 
       try {
-        const readable = await resolveFullLocationAddress(lat, lng);
+        const readable = await resolveFullLocationAddress(lat, lng, lang);
 
         setPendingPickedPoint({ lat, lng, address: readable });
         if (pickedPointMarkerRef.current) {
@@ -729,7 +731,7 @@ export const MapView: React.FC<MapViewProps> = ({
         keyboard: false,
       }).addTo(mapRef.current);
 
-      marker.bindTooltip('Вы здесь', {
+      marker.bindTooltip(t.youAreHere, {
         permanent: true,
         direction: 'top',
         offset: [0, -10],
@@ -739,7 +741,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
       userMarkerRef.current = marker;
     }
-  }, [userCoords]);
+  }, [userCoords, t.youAreHere]);
 
   return (
     <div
@@ -758,7 +760,7 @@ export const MapView: React.FC<MapViewProps> = ({
         <div className="absolute top-4 left-0 right-0 mx-auto w-[calc(100%-2rem)] max-w-[420px] z-40 flex items-center justify-between bg-slate-900/95 text-white px-4 py-3 rounded-2xl shadow-2xl animate-fade-in border border-slate-700 backdrop-blur-xs">
           <div className="flex items-center gap-2.5 text-xs font-semibold">
             <MapPin className="w-4 h-4 text-[#00B050] animate-bounce shrink-0" />
-            <span>Кликните по карте в месте дворовой площадки</span>
+            <span>{t.mapPickerHint}</span>
           </div>
           {onCancelPickMapPoint && (
             <button
@@ -772,7 +774,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 onCancelPickMapPoint();
               }}
               className="p-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors shrink-0 cursor-pointer"
-              title="Отмена и возврат к сбору"
+              title={t.cancelReturnLobbyTitle}
             >
               <X className="w-4 h-4" />
             </button>
@@ -788,7 +790,7 @@ export const MapView: React.FC<MapViewProps> = ({
             <div className="flex items-center gap-1.5">
               <MapPin className="w-4 h-4 text-[#00B050] shrink-0" />
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Выбранный адрес
+                {t.selectedAddressLabel}
               </span>
             </div>
             <button
@@ -804,7 +806,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 }
               }}
               className="p-1 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
-              title="Отмена и возврат к сбору"
+              title={t.cancelReturnLobbyTitle}
             >
               <X className="w-4 h-4" />
             </button>
@@ -815,7 +817,7 @@ export const MapView: React.FC<MapViewProps> = ({
             {isGeocoding ? (
               <span className="flex items-center gap-2 text-slate-300">
                 <Loader2 className="w-4 h-4 animate-spin text-[#00B050]" />
-                Определение точного адреса...
+                {t.detectingAddress}
               </span>
             ) : (
               pendingPickedPoint.address
@@ -839,7 +841,7 @@ export const MapView: React.FC<MapViewProps> = ({
             className="w-full py-3 mt-3 bg-[#00B050] hover:bg-[#009643] text-white text-xs sm:text-sm font-semibold rounded-xl transition-all shadow-md active:scale-98 flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             <Check className="w-4 h-4" />
-            <span>Подтвердить эту точку</span>
+            <span>{t.confirmThisPoint}</span>
           </button>
         </div>
       )}
@@ -855,11 +857,11 @@ export const MapView: React.FC<MapViewProps> = ({
               <div className="flex items-center gap-1.5 flex-wrap">
                 <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
                   {getSportIcon(activeBooking.sport || (activeBooking as any).pickupLobby?.sportType || (activeBooking as any).sportType)}{' '}
-                  {getSportLabel(activeBooking.sport || (activeBooking as any).pickupLobby?.sportType || (activeBooking as any).sportType)}
+                  {getSportLabel(activeBooking.sport || (activeBooking as any).pickupLobby?.sportType || (activeBooking as any).sportType, undefined, lang)}
                 </Badge>
                 <Badge className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-mint-surface text-brand-dark border-0 gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
-                  <span>{activeBooking.lobbyId ? 'Идёт сбор' : 'Активная бронь'}</span>
+                  <span>{activeBooking.lobbyId ? t.lobbyOngoing : t.activeBooking}</span>
                 </Badge>
               </div>
               <h3 className="text-sm font-semibold text-foreground leading-tight truncate">
@@ -870,7 +872,7 @@ export const MapView: React.FC<MapViewProps> = ({
               </p>
             </div>
             <div className="shrink-0 flex items-center gap-0.5 text-xs font-medium text-brand-dark">
-              <span>К брони</span>
+              <span>{t.goToBookingShort}</span>
               <ChevronRight className="w-4 h-4" />
             </div>
           </div>
@@ -888,10 +890,10 @@ export const MapView: React.FC<MapViewProps> = ({
               <div className="flex items-center gap-1.5 flex-wrap">
                 <Badge variant="secondary" className="rounded-full px-2 py-0.5 text-[11px] font-normal border-0">
                   {getSportIcon(upcomingBooking.sport || (upcomingBooking as any).pickupLobby?.sportType || (upcomingBooking as any).sportType)}{' '}
-                  {getSportLabel(upcomingBooking.sport || (upcomingBooking as any).pickupLobby?.sportType || (upcomingBooking as any).sportType)}
+                  {getSportLabel(upcomingBooking.sport || (upcomingBooking as any).pickupLobby?.sportType || (upcomingBooking as any).sportType, undefined, lang)}
                 </Badge>
                 <Badge className="rounded-full px-2 py-0.5 text-[11px] font-medium bg-mint-surface text-brand-dark border-0">
-                  {upcomingBooking.lobbyId ? 'Предстоящий сбор' : 'Ближайшая бронь'}
+                  {upcomingBooking.lobbyId ? t.lobbyUpcoming : t.upcomingBooking}
                 </Badge>
               </div>
               <h3 className="text-sm font-semibold text-foreground leading-tight truncate">
@@ -902,7 +904,7 @@ export const MapView: React.FC<MapViewProps> = ({
               </p>
             </div>
             <div className="shrink-0 flex items-center gap-0.5 text-xs font-medium text-brand-dark">
-              <span>К брони</span>
+              <span>{t.goToBookingShort}</span>
               <ChevronRight className="w-4 h-4" />
             </div>
           </div>

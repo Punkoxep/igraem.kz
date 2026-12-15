@@ -53,7 +53,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   return (
     <div
       role="group"
-      aria-label="Фильтр по виду спорта"
+      aria-label={t.sportFilterAria}
       data-testid="sport-filter-bar"
       className="w-full max-w-full flex items-center justify-center gap-2 pointer-events-none box-border"
     >
@@ -97,8 +97,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           type="button"
           data-testid="sport-filter-more"
           onClick={onOpenMoreSports}
-          title={activeExtraLabel || t.moreSports || 'Другие виды спорта'}
-          aria-label={activeExtraLabel || t.moreSports || 'Другие виды спорта'}
+          title={activeExtraLabel || t.moreSports}
+          aria-label={activeExtraLabel || t.moreSports}
           aria-expanded={false}
           aria-pressed={Boolean(activeExtraSport)}
           className={

@@ -195,7 +195,7 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
                   onSearchChange('');
                 }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                aria-label="Очистить поиск"
+                aria-label={t.clearSearchAria}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -236,13 +236,12 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
               ? 'bg-mint-surface text-brand-dark hover:bg-mint-surface/80'
               : 'bg-secondary text-foreground hover:bg-secondary/80'
           }`}
-          aria-label="Поиск площадок"
-          title="Поиск площадок"
+          aria-label={t.searchGroundsAria}
+          title={t.searchGroundsAria}
         >
           <Search className="w-4 h-4" />
         </Button>
 
-        {/* Center Segmented Switch: Карта/Площадки | Мои Брони */}
         <div className="flex-1 min-w-0 grid grid-cols-2 h-9 rounded-[10px] border border-border overflow-hidden divide-x divide-border bg-background">
           <button
             type="button"
@@ -281,8 +280,8 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
               ? 'bg-mint-surface text-brand-dark hover:bg-mint-surface/80'
               : 'bg-secondary text-foreground hover:bg-secondary/80'
           }`}
-          aria-label="Фильтры площадок"
-          title="Фильтры площадок"
+          aria-label={t.filtersGroundsAria}
+          title={t.filtersGroundsAria}
         >
           <ListFilter className="w-4 h-4" />
         </Button>

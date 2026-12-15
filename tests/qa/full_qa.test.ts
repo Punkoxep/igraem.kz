@@ -2267,19 +2267,26 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
 
       it('G2: Кнопка «Открыть дверь» с bg-primary в нижнем футере активной брони (VenueOpenedScreen UI)', () => {
         const openedScreenPath = path.resolve(__dirname, '../../client/src/components/VenueOpenedScreen.tsx');
+        const baseLocalePath = path.resolve(__dirname, '../../client/src/i18n/locales/base.ts');
+        const bookingLocalePath = path.resolve(__dirname, '../../client/src/i18n/locales/booking.ts');
         expect(fs.existsSync(openedScreenPath)).toBe(true);
         const sourceCode = fs.readFileSync(openedScreenPath, 'utf8');
+        const baseLocale = fs.readFileSync(baseLocalePath, 'utf8');
+        const bookingLocale = fs.readFileSync(bookingLocalePath, 'utf8');
 
         // Проверяем наличие акцентной кнопки открытия замка в нижнем футере (Figma #4134:12315)
-        expect(sourceCode).toContain('Открыть дверь');
+        expect(sourceCode).toContain('t.openDoorCard');
         expect(sourceCode).toContain('bg-primary');
-        expect(sourceCode).toContain('Дверь открыта');
-        expect(sourceCode).toContain('Завершить бронь');
+        expect(sourceCode).toContain('t.bookingMod.doorOpenedCompact');
+        expect(sourceCode).toContain('t.bookingMod.finishBookingShortBtn');
+        expect(baseLocale).toContain('Открыть дверь');
+        expect(bookingLocale).toContain('Дверь открыта');
+        expect(bookingLocale).toContain('Завершить бронь');
 
         // Проверяем, что кнопка открытия двери размещена в нижнем футере после таймера и блока участников
         const timerIndex = sourceCode.indexOf('displayTimeText');
         const participantsCardIndex = sourceCode.indexOf("setActiveModal('players')");
-        const footerUnlockIndex = sourceCode.indexOf("'Открыть дверь'");
+        const footerUnlockIndex = sourceCode.indexOf('t.openDoorCard', participantsCardIndex);
 
         expect(timerIndex).toBeGreaterThan(-1);
         expect(participantsCardIndex).toBeGreaterThan(timerIndex);
@@ -2387,25 +2394,30 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       it('G4: Фронтенд буфер выхода: интеграция VenueClosedModal и плавающая кнопка выхода на карте', () => {
         const closedModalPath = path.resolve(__dirname, '../../client/src/components/VenueClosedModal.tsx');
         const appPath = path.resolve(__dirname, '../../client/src/App.tsx');
+        const baseLocalePath = path.resolve(__dirname, '../../client/src/i18n/locales/base.ts');
 
         expect(fs.existsSync(closedModalPath)).toBe(true);
         expect(fs.existsSync(appPath)).toBe(true);
 
         const closedModalCode = fs.readFileSync(closedModalPath, 'utf8');
         const appCode = fs.readFileSync(appPath, 'utf8');
+        const baseLocale = fs.readFileSync(baseLocalePath, 'utf8');
 
         // Проверяем пропсы и верстку VenueClosedModal
         expect(closedModalCode).toContain('exitGraceSeconds');
         expect(closedModalCode).toContain('onUnlockExit');
-        expect(closedModalCode).toContain('🚪 Открыть дверь для выхода');
-        expect(closedModalCode).toContain('✅ Дверь открыта! Проходите');
+        expect(closedModalCode).toContain('t.app.exitUnlockButton');
+        expect(closedModalCode).toContain('t.app.exitDoorOpenedTimer');
+        expect(closedModalCode).toContain('🚪');
+        expect(baseLocale).toContain('Открыть дверь для выхода');
+        expect(baseLocale).toContain('✅ Дверь открыта! Проходите');
 
         // Проверяем App.tsx: состояние буфера выхода, передача пропсов и плавающая кнопка
         expect(appCode).toContain('exitGraceBooking');
         expect(appCode).toContain('exitGraceSeconds');
         expect(appCode).toContain('handleUnlockExitDoor');
         expect(appCode).toContain('🚪');
-        expect(appCode).toContain('Открыть дверь для выхода');
+        expect(appCode).toContain('t.app.exitUnlockButton');
       });
 
       it('D1: Полный цикл ответа на жалобу: создание жалобы -> ответ админа со сменой статуса -> получение непрочитанного ответа -> отметка о прочтении', async () => {
@@ -2530,6 +2542,9 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         const modalCode = fs.readFileSync(modalPath, 'utf8');
         const profileCode = fs.readFileSync(profileTabPath, 'utf8');
         const appCode = fs.readFileSync(appPath, 'utf8');
+        const bookingLocale = fs.readFileSync(path.resolve(__dirname, '../../client/src/i18n/locales/booking.ts'), 'utf8');
+        const baseLocale = fs.readFileSync(path.resolve(__dirname, '../../client/src/i18n/locales/base.ts'), 'utf8');
+        const profileLocale = fs.readFileSync(path.resolve(__dirname, '../../client/src/i18n/locales/profile.ts'), 'utf8');
 
         // Проверяем админку: min-width колонки действий, кнопку ответа, модалку
         expect(adminHtml).toContain('min-width: 170px;');
@@ -2539,14 +2554,18 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         expect(adminHtml).toContain('Ответ админа');
 
         // Проверяем модалку пользователя на клиенте
-        expect(modalCode).toContain('Ответ от администрации IGRAEM.KZ');
-        expect(modalCode).toContain('Понятно');
-        expect(modalCode).toContain('Официальный ответ администрации');
+        expect(modalCode).toContain('t.bookingMod.adminReplyTitle');
+        expect(modalCode).toContain('t.bookingRestricted.gotItButton');
+        expect(modalCode).toContain('t.bookingMod.officialAdminReply');
+        expect(bookingLocale).toContain('Ответ от администрации IGRAEM.KZ');
+        expect(baseLocale).toContain('Понятно');
+        expect(bookingLocale).toContain('Официальный ответ администрации');
 
         // Проверяем бейдж и кнопку перехода в админку в ProfileTab
         expect(profileCode).toContain('newIssuesCount');
         expect(profileCode).toContain('/admin');
-        expect(profileCode).toContain('Админ-панель');
+        expect(profileCode).toContain('t.profileMod.adminDashboardLink');
+        expect(profileLocale).toContain('Админ-панель');
 
         // Проверяем интеграцию в App.tsx
         expect(appCode).toContain('IssueReplyModal');
@@ -2862,25 +2881,33 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         const joinCode = fs.readFileSync(joinModalPath, 'utf8');
         const photoCaptureCode = fs.readFileSync(photoCapturePath, 'utf8');
         const refCode = fs.readFileSync(refModalPath, 'utf8');
+        const tournLocale = fs.readFileSync(path.resolve(__dirname, '../../client/src/i18n/locales/tournaments.ts'), 'utf8');
 
         // Проверяем TournamentsModal: обновленный подзаголовок, отсутствие На проверке в сетке
-        expect(tournCode).toContain('Состав и игровые номера');
-        expect(tournCode).toContain('добавить фото (по желанию) и сразу вступить в вашу команду');
+        expect(tournCode).toContain('tm.teamDetail.rosterGridSubtitle');
+        expect(tournCode).toContain('tm.teamDetail.inviteHint');
+        expect(tournLocale).toContain('Состав и игровые номера');
+        expect(tournLocale).toContain('добавить фото (по желанию) и сразу вступить в вашу команду');
         expect(tournCode).not.toContain('⏳ На проверке');
         expect(tournCode).not.toContain('✓ Верифицирован');
         expect(tournCode).not.toContain('title="Верифицировать лицо"');
+        expect(tournLocale).not.toContain('⏳ На проверке');
+        expect(tournLocale).not.toContain('✓ Верифицирован');
 
         // Проверяем TeamJoinModal: опциональное фото, отсутствие требования фейс-контроля
         expect(joinCode).not.toContain('!facePhoto');
         expect(joinCode).not.toContain('Загрузите фотографию лица для прохождения фейс-контроля');
 
         // Проверяем FacePhotoCapture: добровольная загрузка с сохранением Canvas
-        expect(photoCaptureCode).toContain('Фото игрока (по желанию)');
+        expect(photoCaptureCode).toContain('fp.title');
+        expect(tournLocale).toContain('Фото игрока (по желанию)');
         expect(photoCaptureCode).toContain('canvas.toDataURL');
 
         // Проверяем RefereeConsoleModal: переименование чек-ина
-        expect(refCode).toContain('Явка состава на матч');
+        expect(refCode).toContain('ref.attendanceTitle');
+        expect(tournLocale).toContain('Явка состава на матч');
         expect(refCode).not.toContain('Предматчевый чек-ин (Фейс-контроль)');
+        expect(tournLocale).not.toContain('Предматчевый чек-ин (Фейс-контроль)');
       });
 
       it('E3: Модульное тестирование lazy mask, отсечения префиксов и пошагового удаления Backspace', () => {

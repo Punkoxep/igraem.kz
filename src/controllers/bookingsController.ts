@@ -25,6 +25,8 @@ import { extractLockLogFields, recordLockAccessLog } from '../services/lockAcces
 import { sanitizePublicGround } from '../utils/dtoSanitizer';
 import { parsePagination } from '../utils/pagination';
 import { acquireAdvisoryLock, acquireAdvisoryLocks } from '../utils/dbLock';
+import { RELIABILITY_CONFIG } from '../config/reliabilityConfig';
+import { ReliabilityService } from '../services/reliabilityService';
 
 class BookingHttpError extends Error {
   public readonly statusCode: number;
@@ -2844,6 +2846,33 @@ export class BookingsController {
         include: { ground: true },
       });
 
+      if (!userIsAdmin && booking.host_user_id === req.user.id) {
+        try {
+          const nowMs = Date.now();
+          const startDt = parseDateInLocalTime(booking.booking_date, booking.start_time);
+          const minsUntilStart = (startDt.getTime() - nowMs) / 60000;
+          const minsSinceCreated = (nowMs - new Date(booking.created_at).getTime()) / 60000;
+          if (
+            !isNaN(minsUntilStart) &&
+            minsUntilStart < RELIABILITY_CONFIG.LATE_CANCEL_THRESHOLD_MINUTES &&
+            minsUntilStart > -60 &&
+            minsSinceCreated > RELIABILITY_CONFIG.LATE_CANCEL_GRACE_AFTER_CREATE_MINUTES
+          ) {
+            await ReliabilityService.applyReliabilityDelta(prisma, {
+              userId: booking.host_user_id,
+              sourceType: 'GROUND_LATE_CANCEL',
+              sourceId: booking.id,
+              delta: RELIABILITY_CONFIG.LATE_CANCEL_DELTA,
+              reason: 'Поздняя отмена брони площадки (< 2 ч до начала)',
+              incrementField: 'late_cancels',
+              meta: { groundId: booking.ground_id },
+            });
+          }
+        } catch (relErr: any) {
+          console.warn('[BookingsController.cancelBooking] reliability error:', relErr?.message);
+        }
+      }
+
       // 2. Cancel all join requests associated with this booking
       await prisma.joinRequest.updateMany({
         where: {
@@ -3047,7 +3076,6 @@ export class BookingsController {
       include: { host_user: true },
     });
 
-    const bannedUntilDate = new Date(now.getTime() + 24 * 60 * 60 * 1000); // 24 Hours from now
     let count = 0;
 
     for (const b of confirmedBookings) {
@@ -3063,37 +3091,57 @@ export class BookingsController {
       const diffMins = diffMs / (1000 * 60);
 
       if (diffMins >= 10) {
-        await prisma.booking.update({
-          where: { id: b.id },
-          data: { status: 'cancelled_no_show' },
-        });
-
         // Admin Immunity Check
         const hostRoles = (b.host_user as any).roles || [b.host_user.role];
         const isAdminHost = hostRoles.some((r: string) => r && (r.toLowerCase() === 'admin' || r.toLowerCase() === 'superadmin'));
 
         if (!isAdminHost) {
-          await prisma.user.update({
-            where: { id: b.host_user_id },
-            data: {
-              is_banned: true,
-              banned_until: bannedUntilDate,
-            },
+          const { banDays, strikeNumber } = await ReliabilityService.calculateGroundNoShowBanDays(b.host_user_id);
+          const bannedUntilDate = new Date(now.getTime() + banDays * 24 * 60 * 60 * 1000);
+          const banReason = `No-Show #${strikeNumber}: неявка на бронирование >10 мин (бан на ${banDays} дн.)`;
+
+          await prisma.$transaction(async (tx) => {
+            await tx.booking.update({
+              where: { id: b.id },
+              data: { status: 'cancelled_no_show' },
+            });
+
+            await tx.user.update({
+              where: { id: b.host_user_id },
+              data: {
+                is_banned: true,
+                banned_until: bannedUntilDate,
+              },
+            });
+
+            await tx.userBan.create({
+              data: {
+                user_id: b.host_user_id,
+                ground_id: b.ground_id,
+                reason: banReason,
+                banned_until: bannedUntilDate,
+                is_resolved: false,
+              },
+            });
+
+            await ReliabilityService.applyReliabilityDelta(tx, {
+              userId: b.host_user_id,
+              sourceType: 'GROUND_NO_SHOW',
+              sourceId: b.id,
+              delta: RELIABILITY_CONFIG.NO_SHOW_DELTA,
+              reason: `Неявка на забронированную площадку (#${strikeNumber}, бан ${banDays} дн.)`,
+              incrementField: 'games_missed',
+              triggerLowScoreCooldown: true,
+              meta: { groundId: b.ground_id, banDays, strikeNumber },
+            });
           });
 
-          // Record Ban Log Entry in DB
-          await prisma.userBan.create({
-            data: {
-              user_id: b.host_user_id,
-              ground_id: b.ground_id,
-              reason: 'No-Show (Неявка на бронирование >10 мин)',
-              banned_until: bannedUntilDate,
-              is_resolved: false,
-            },
-          });
-
-          console.log(`[No-Show Worker] Auto-cancelled booking "${b.id}" and issued 24h ban for host "${b.host_user.full_name}".`);
+          console.log(`[No-Show Worker] Auto-cancelled booking "${b.id}" and issued ${banDays}d ban (strike #${strikeNumber}) for host "${b.host_user.full_name}".`);
         } else {
+          await prisma.booking.update({
+            where: { id: b.id },
+            data: { status: 'cancelled_no_show' },
+          });
           console.log(`[No-Show Worker] Auto-cancelled booking "${b.id}". Admin Immunity applied: No ban issued for "${b.host_user.full_name}".`);
         }
 

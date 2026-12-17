@@ -974,7 +974,7 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
       }
     });
 
-    it('B12: Завершение сбора по истечении времени (endTime <= now): блокировка инвайта (400), перевод в COMPLETED и очистка участников', async () => {
+    it('B12: Завершение сбора по истечении времени (endTime <= now): блокировка инвайта (400), перевод в COMPLETED и сохранение участников для 24ч отметки явки', async () => {
       // Создаем прошедший сбор (endTime в прошлом)
       const pastStart = new Date(Date.now() - 3 * 3600000);
       const pastEnd = new Date(Date.now() - 1 * 3600000);
@@ -1019,9 +1019,9 @@ describe('Полный комплекс QA-тестирования (E2E + API) 
         const updatedLobby = await prisma.pickupLobby.findUnique({ where: { id: pastLobby.id } });
         expect(updatedLobby?.status).toBe('COMPLETED');
 
-        // Проверяем, что список участников и заявок очищен
+        // Проверяем, что список участников сохранён для последующей отметки явки и расчёта рейтинга
         const participantCount = await prisma.lobbyParticipant.count({ where: { lobbyId: pastLobby.id } });
-        expect(participantCount).toBe(0);
+        expect(participantCount).toBe(1);
 
         // Проверяем, что создателю отправлено уведомление LOBBY_COMPLETED
         const notifs = await prisma.inAppNotification.findMany({

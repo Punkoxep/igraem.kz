@@ -14,6 +14,7 @@ import { InAppNotificationsController } from '../controllers/inAppNotificationsC
 import { TeamsController } from '../controllers/teamsController';
 import { TournamentsController } from '../controllers/tournamentsController';
 import { MatchesController } from '../controllers/matchesController';
+import { ReliabilityController } from '../controllers/reliabilityController';
 import { authenticateJwt, optionalAuthenticateJwt, requireAdmin } from '../middlewares/authMiddleware';
 import { authRateLimiter, lockRateLimiter, createContentRateLimiter } from '../middlewares/rateLimitMiddleware';
 import { requireFeature } from '../middlewares/featureMiddleware';
@@ -243,6 +244,14 @@ router.post('/admin/users/:id/email', authenticateJwt, requireAdmin, AdminContro
 router.post('/admin/users/:userId/ban', authenticateJwt, requireAdmin, AdminController.banUser as any);
 router.post('/admin/users/:userId/unban', authenticateJwt, requireAdmin, AdminController.unbanUser as any);
 
+// --- Player Reliability, Disputes & Admin Controls Routes ---
+router.get('/reliability/me', authenticateJwt, ReliabilityController.getMyReliability as any);
+router.get('/users/:id/reliability', optionalAuthenticateJwt, ReliabilityController.getPublicUserReliability as any);
+router.post('/reliability/reviews/:reviewId/dispute', authenticateJwt, ReliabilityController.disputeAttendanceReview as any);
+router.get('/admin/reliability/disputes', authenticateJwt, requireAdmin, ReliabilityController.getAdminDisputes as any);
+router.post('/admin/reliability/disputes/:reviewId/resolve', authenticateJwt, requireAdmin, ReliabilityController.resolveAdminDispute as any);
+router.post('/admin/users/:id/reliability-adjust', authenticateJwt, requireAdmin, ReliabilityController.adminAdjustReliability as any);
+
 // --- Feature Flags Endpoints ---
 router.get('/features', (req: any, res: any) => {
   const user = req.user ? { roles: req.user.roles || (req.user.role ? [req.user.role] : ['user']) } : undefined;
@@ -312,6 +321,7 @@ router.post('/lobbies/:id/request', authenticateJwt, LobbiesController.requestJo
 router.patch('/lobbies/:id/participants/:userId', authenticateJwt, LobbiesController.respondParticipant as any);
 router.post('/lobbies/:id/cancel', authenticateJwt, LobbiesController.cancelLobby as any);
 router.post('/lobbies/:id/verify', authenticateJwt, LobbiesController.verifyGame as any);
+router.post('/lobbies/:id/report-organizer-noshow', authenticateJwt, LobbiesController.reportOrganizerNoShow as any);
 router.get('/lobbies/:id/messages', authenticateJwt, LobbiesController.getMessages as any);
 router.post('/lobbies/:id/messages', authenticateJwt, LobbiesController.postMessage as any);
 router.post('/lobbies/:id/leave', authenticateJwt, LobbiesController.leaveLobby as any);

@@ -31,6 +31,11 @@ model User {
   avatar_url                  String?
   notify_30min           Boolean        @default(false)
   push_subscription      String?        // JSON string of PushSubscription
+  reliability_score      Int            @default(100)
+  games_attended         Int            @default(0)
+  games_missed           Int            @default(0)
+  late_cancels           Int            @default(0)
+  lobby_cooldown_until   DateTime?
   created_at             DateTime       @default(now())
 
   hostedBookings Booking[]     @relation("HostBookings")
@@ -52,6 +57,10 @@ model User {
   teamRosters          TeamRoster[]       @relation("UserTeamRosters")
   refereeMatches       TournamentMatch[]  @relation("RefereeMatches")
   lockAccessLogs       LockAccessLog[]
+  reliabilityLogs      ReliabilityLog[]
+  givenAttendanceReviews    AttendanceReview[]     @relation("ReviewerAttendanceReviews")
+  receivedAttendanceReviews AttendanceReview[]     @relation("TargetAttendanceReviews")
+  lobbyOrganizerReports     LobbyOrganizerReport[]
 
   @@index([reset_password_token])
   @@map("users")
@@ -414,8 +423,12 @@ model PickupLobby {
   inviteCode      String             @unique @default(cuid()) @map("invite_code")
   status          LobbyStatus        @default(OPEN)
   isGameVerified  Boolean?           @map("is_game_verified")
+  min_reliability Int                @default(0)
+  attendance_marked_at DateTime?
   participants    LobbyParticipant[]
   messages        LobbyMessage[]
+  attendanceReviews AttendanceReview[]
+  organizerReports  LobbyOrganizerReport[]
   createdAt       DateTime           @default(now()) @map("created_at")
   updatedAt       DateTime           @updatedAt @map("updated_at")
 
@@ -622,6 +635,58 @@ model IntegrationToken {
   updated_at        DateTime  @updatedAt
 
   @@map("integration_tokens")
+}
+
+model AttendanceReview {
+  id                  String      @id @default(uuid())
+  lobby_id            String
+  lobby               PickupLobby @relation(fields: [lobby_id], references: [id], onDelete: Cascade)
+  reviewer_id         String
+  reviewer            User        @relation("ReviewerAttendanceReviews", fields: [reviewer_id], references: [id], onDelete: Cascade)
+  target_user_id      String
+  targetUser          User        @relation("TargetAttendanceReviews", fields: [target_user_id], references: [id], onDelete: Cascade)
+  status              String      // "ATTENDED" | "ABSENT"
+  comment             String?
+  disputed            Boolean     @default(false)
+  dispute_reason      String?
+  dispute_status      String?     // "PENDING" | "APPROVED_REVERTED" | "REJECTED"
+  dispute_resolved_by String?
+  dispute_resolved_at DateTime?
+  created_at          DateTime    @default(now())
+
+  @@unique([lobby_id, target_user_id])
+  @@index([disputed, dispute_status])
+  @@map("attendance_reviews")
+}
+
+model ReliabilityLog {
+  id          String   @id @default(uuid())
+  user_id     String
+  user        User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  source_type String   // "GROUND_BOOKING_ATTENDED" | "GROUND_NO_SHOW" | "GROUND_LATE_CANCEL" | "LOBBY_ATTENDED" | "LOBBY_NO_SHOW" | "LOBBY_LATE_CANCEL" | "ORGANIZER_NO_SHOW" | "DISPUTE_REVERT" | "ADMIN_ADJUST"
+  source_id   String?
+  delta       Int
+  score_after Int
+  reason      String
+  meta        Json?
+  created_at  DateTime @default(now())
+
+  @@index([user_id, created_at])
+  @@index([source_type, source_id, user_id])
+  @@map("reliability_logs")
+}
+
+model LobbyOrganizerReport {
+  id          String      @id @default(uuid())
+  lobby_id    String
+  lobby       PickupLobby @relation(fields: [lobby_id], references: [id], onDelete: Cascade)
+  reporter_id String
+  reporter    User        @relation(fields: [reporter_id], references: [id], onDelete: Cascade)
+  reason      String?
+  created_at  DateTime    @default(now())
+
+  @@unique([lobby_id, reporter_id])
+  @@map("lobby_organizer_reports")
 }
 
 

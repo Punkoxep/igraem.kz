@@ -691,6 +691,7 @@
         <button id="tabBtnEvents" class="tab-btn" onclick="switchTab('tab-events')" style="display: none;">🏆 Организация мероприятий <span id="eventsPendingCountBadge" style="background:#f59e0b;color:#000;font-size:10px;font-weight:800;padding:2px 6px;border-radius:10px;margin-left:4px;display:none;">0</span></button>
         <button class="tab-btn" onclick="switchTab('tab-akimat')">🏛️ Дашборд Акимата</button>
         <button class="tab-btn" onclick="switchTab('tab-issues')">⚠️ Жалобы & Проблемы <span id="issuesCountBadge" style="background:#ef4444;color:#fff;font-size:10px;font-weight:800;padding:2px 6px;border-radius:10px;margin-left:4px;display:none;">0</span></button>
+        <button class="tab-btn" id="tabBtnReliability" onclick="switchTab('tab-reliability')">⚖️ Рейтинг и споры <span id="reliabilityDisputesBadge" style="background:#f59e0b;color:#000;font-size:10px;font-weight:800;padding:2px 6px;border-radius:10px;margin-left:4px;display:none;">0</span></button>
       </div>
 
       <!-- TAB 1: GROUNDS & HYBRID ENTRY -->
@@ -1379,11 +1380,12 @@
                   <th style="padding: 10px 12px;">Дата регистрации</th>
                   <th style="padding: 10px 12px;">Роль</th>
                   <th style="padding: 10px 12px;">Статус</th>
+                  <th style="padding: 10px 12px;">Рейтинг</th>
                   <th style="padding: 10px 12px; text-align: right;">Действия</th>
                 </tr>
               </thead>
               <tbody id="adminUsersManagementTableBody">
-                <tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted);">Загрузка пользователей...</td></tr>
+                <tr><td colspan="6" style="padding: 20px; text-align: center; color: var(--text-muted);">Загрузка пользователей...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1613,6 +1615,40 @@
         </div>
       </div>
 
+      <!-- TAB: RELIABILITY & DISPUTES (⚖️ Рейтинг и споры) -->
+      <div id="tab-reliability" class="tab-content">
+        <div class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <div class="card-title" style="margin-bottom: 4px; font-size: 18px; color: #fff;">
+                ⚖️ Рейтинг надёжности и споры по явке
+              </div>
+              <div style="font-size: 13px; color: var(--text-muted);">
+                Рассмотрение апелляций игроков на отметки неявки (ABSENT) и восстановление баллов надёжности.
+              </div>
+            </div>
+            <button type="button" class="btn" style="width: auto; padding: 8px 16px; font-size: 12px;" onclick="loadAdminDisputes()">🔄 Обновить</button>
+          </div>
+
+          <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 12px; text-align: left;" id="adminReliabilityDisputesTable">
+              <thead>
+                <tr style="border-bottom: 1px solid rgba(255,255,255,0.1); color: var(--text-muted);">
+                  <th style="padding: 10px 12px;">Игрок / Рейтинг</th>
+                  <th style="padding: 10px 12px;">Сбор</th>
+                  <th style="padding: 10px 12px;">Организатор</th>
+                  <th style="padding: 10px 12px;">Причина спора и статус</th>
+                  <th style="padding: 10px 12px; text-align: right;">Решение</th>
+                </tr>
+              </thead>
+              <tbody id="adminReliabilityDisputesTableBody">
+                <tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted);">Загрузка споров...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
     </div>
   </div>
 
@@ -1730,6 +1766,7 @@
       await loadOccupiedSlots();
       await loadHostRequests();
       await loadAdminIssues();
+      await loadAdminDisputes();
       await loadAdminUsers(false, { ignoreSearchIfUntouched: true });
       if (isCurrentUserTesterAdmin()) {
         await loadAdminEvents();
@@ -1837,6 +1874,7 @@
       if (tabId === 'tab-events') loadAdminEvents(true);
       if (tabId === 'tab-akimat') loadAkimatDashboard();
       if (tabId === 'tab-issues') loadAdminIssues();
+      if (tabId === 'tab-reliability') loadAdminDisputes();
       if (tabId === 'tab-bookings') {
         loadOccupiedSlots();
         loadHostRequests();
@@ -2007,11 +2045,22 @@
             openChangeEmailModal(userId, userObj?.full_name || userObj?.fullName || '', userObj?.email || '');
           } else if (action === 'change-role') {
             openChangeRoleModal(userId, userObj?.full_name || userObj?.fullName || '', userObj?.roles || [userObj?.role || 'user']);
+          } else if (action === 'adjust-reliability') {
+            openReliabilityAdjustModal(userId);
           } else if (action === 'block-user') {
             toggleUserBlockStatus(userId, true);
           } else if (action === 'unblock-user') {
             toggleUserBlockStatus(userId, false);
           }
+        });
+      }
+
+      const disputesTbody = document.getElementById('adminReliabilityDisputesTableBody');
+      if (disputesTbody) {
+        disputesTbody.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action="resolve-dispute"]');
+          if (!btn || !btn.dataset.reviewId || !btn.dataset.disputeAction) return;
+          resolveAdminDispute(btn.dataset.reviewId, btn.dataset.disputeAction, btn);
         });
       }
 
@@ -2214,7 +2263,7 @@
 
       const tbody = document.getElementById('adminUsersManagementTableBody');
       if (showLoadingIndicator && tbody) {
-        tbody.innerHTML = `<tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted); font-size: 13px;">⏳ Загрузка пользователей...</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" style="padding: 20px; text-align: center; color: var(--text-muted); font-size: 13px;">⏳ Загрузка пользователей...</td></tr>`;
       }
 
       try {
@@ -2262,7 +2311,7 @@
 
           if (!users.length) {
             adminUsersMap.clear();
-            tbody.innerHTML = `<tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted);">Пользователи не найдены</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" style="padding: 20px; text-align: center; color: var(--text-muted);">Пользователи не найдены</td></tr>`;
             return;
           }
 
@@ -2286,6 +2335,9 @@
             const maskedPhone = escapeHtml(maskPhone(u.phone_number || u.phoneNumber));
             const regDate = escapeHtml(formatUserDate(u.created_at || u.createdAt));
             const emailHtml = u.email ? `<div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">✉️ ${escapeHtml(u.email)}</div>` : '';
+            const relScore = Number.isFinite(Number(u.reliability_score)) ? Number(u.reliability_score) : 100;
+            const relRating = Number.isFinite(Number(u.rating)) ? Number(u.rating) : Math.round((relScore / 20) * 10) / 10;
+            const relColor = relScore >= 80 ? '#34d399' : (relScore >= 50 ? '#fbbf24' : '#f87171');
 
             return `
               <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.2s;">
@@ -2305,10 +2357,15 @@
                 <td style="padding: 12px;">
                   ${statusBadge}
                 </td>
+                <td style="padding: 12px; white-space: nowrap;">
+                  <div style="font-weight: 700; color: ${relColor};">⭐ ${relRating.toFixed(1)} / ${relScore}%</div>
+                  <div style="font-size: 11px; color: var(--text-muted);">Явки: ${Number(u.games_attended || 0)} | Неявки: ${Number(u.games_missed || 0)}</div>
+                </td>
                 <td style="padding: 12px; text-align: right;">
                   <div style="position: relative; display: inline-block;">
                     <button type="button" data-action="toggle-dropdown" data-user-id="${safeId}" class="btn" style="width: auto; padding: 4px 10px; font-size: 14px; font-weight: bold; background: rgba(255,255,255,0.08); border: 1px solid var(--card-border);">⋮</button>
-                    <div id="userDropdown_${safeId}" class="user-dropdown-menu" style="display: none; position: absolute; right: 0; top: 100%; z-index: 100; min-width: 170px; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); padding: 6px 0; margin-top: 4px; text-align: left;">
+                    <div id="userDropdown_${safeId}" class="user-dropdown-menu" style="display: none; position: absolute; right: 0; top: 100%; z-index: 100; min-width: 190px; background: #1e293b; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); padding: 6px 0; margin-top: 4px; text-align: left;">
+                      <a href="javascript:void(0)" data-action="adjust-reliability" data-user-id="${safeId}" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #38bdf8; text-decoration: none; font-size: 12px;">⚖️ Скорректировать рейтинг</a>
                       <a href="javascript:void(0)" data-action="reset-password" data-user-id="${safeId}" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">🔑 Сменить пароль</a>
                       <a href="javascript:void(0)" data-action="change-email" data-user-id="${safeId}" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">✉️ Сменить почту</a>
                       <a href="javascript:void(0)" data-action="change-role" data-user-id="${safeId}" style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; color: #fff; text-decoration: none; font-size: 12px;">🎭 Назначить роли</a>
@@ -2331,7 +2388,146 @@
       } catch (err) {
         if (reqSeq !== usersRequestSeq) return;
         console.error('loadAdminUsers error:', err);
-        if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="padding: 20px; text-align: center; color: #f87171;">Ошибка загрузки пользователей</td></tr>`;
+        if (tbody) tbody.innerHTML = `<tr><td colspan="6" style="padding: 20px; text-align: center; color: #f87171;">Ошибка загрузки пользователей</td></tr>`;
+      }
+    }
+
+    async function loadAdminDisputes() {
+      const tbody = document.getElementById('adminReliabilityDisputesTableBody');
+      const badge = document.getElementById('reliabilityDisputesBadge');
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/reliability/disputes`);
+        const json = await res.json();
+        const list = (json && json.success && Array.isArray(json.data)) ? json.data : [];
+        const pendingCount = list.filter((d) => d.dispute_status === 'PENDING').length;
+
+        if (badge) {
+          badge.innerText = String(pendingCount);
+          badge.style.display = pendingCount > 0 ? 'inline-block' : 'none';
+        }
+
+        if (!tbody) return;
+        if (list.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted);">Оспоренных отметок явки пока нет</td></tr>`;
+          return;
+        }
+
+        tbody.innerHTML = list.map((d) => {
+          const safeId = escapeHtml(d.id);
+          const u = d.targetUser || {};
+          const rev = d.reviewer || {};
+          const lob = d.lobby || {};
+          const score = Number.isFinite(Number(u.reliability_score)) ? Number(u.reliability_score) : 100;
+          const rating = Number.isFinite(Number(u.rating)) ? Number(u.rating) : Math.round((score / 20) * 10) / 10;
+          const isPending = d.dispute_status === 'PENDING';
+          const statusLabel = d.dispute_status === 'PENDING'
+            ? '<span style="padding:3px 8px;border-radius:12px;font-size:11px;font-weight:700;background:rgba(245,158,11,0.18);color:#fbbf24;">⏳ Ожидает решения</span>'
+            : (d.dispute_status === 'APPROVED_REVERTED'
+                ? '<span style="padding:3px 8px;border-radius:12px;font-size:11px;font-weight:700;background:rgba(16,185,129,0.18);color:#34d399;">✅ Штраф отменён</span>'
+                : '<span style="padding:3px 8px;border-radius:12px;font-size:11px;font-weight:700;background:rgba(239,68,68,0.18);color:#f87171;">❌ Отклонён</span>');
+
+          return `
+            <tr style="border-bottom: 1px solid rgba(255,255,255,0.06);">
+              <td style="padding: 12px;">
+                <div style="font-weight:700;color:#fff;">${escapeHtml(u.full_name || 'Игрок')}</div>
+                <div style="font-size:11px;color:var(--text-muted);">${escapeHtml(maskPhone(u.phone_number))} • ⭐ ${rating.toFixed(1)} (${score}%)</div>
+              </td>
+              <td style="padding: 12px;">
+                <div style="font-weight:600;color:#e5e7eb;">${escapeHtml(lob.title || 'Сбор')}</div>
+                <div style="font-size:11px;color:var(--text-muted);">${escapeHtml(formatUserDate(d.created_at))}</div>
+              </td>
+              <td style="padding: 12px; color:#d1d5db;">${escapeHtml(rev.full_name || 'Организатор')}</td>
+              <td style="padding: 12px;">
+                <div style="margin-bottom:4px;">${statusLabel}</div>
+                <div style="font-size:12px;color:#e5e7eb;max-width:300px;word-break:break-word;">${escapeHtml(d.dispute_reason || '—')}</div>
+              </td>
+              <td style="padding: 12px; text-align: right; white-space: nowrap;">
+                ${isPending ? `
+                  <button type="button" data-action="resolve-dispute" data-review-id="${safeId}" data-dispute-action="REVERT" class="btn" style="width:auto;padding:5px 10px;font-size:11px;background:#059669;margin-right:6px;">✅ Откатить штраф</button>
+                  <button type="button" data-action="resolve-dispute" data-review-id="${safeId}" data-dispute-action="REJECT" class="btn btn-secondary" style="width:auto;padding:5px 10px;font-size:11px;">❌ Отклонить</button>
+                ` : '<span style="color:var(--text-muted);font-size:11px;">Решено</span>'}
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error('loadAdminDisputes error:', err);
+        if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="padding: 20px; text-align: center; color: #f87171;">Ошибка загрузки споров</td></tr>`;
+      }
+    }
+
+    async function resolveAdminDispute(reviewId, action, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/reliability/disputes/${encodeURIComponent(reviewId)}/resolve`, {
+          method: 'POST',
+          body: JSON.stringify({ action }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          showAlert(data.message || 'Решение сохранено', 'success');
+          await loadAdminDisputes();
+          await loadAdminUsers(false);
+        } else {
+          showAlert(data.message || 'Не удалось выполнить действие', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка сети при рассмотрении спора', 'error');
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    let adjustingReliabilityUserId = null;
+    function openReliabilityAdjustModal(userId) {
+      adjustingReliabilityUserId = userId;
+      const u = adminUsersMap.get(userId);
+      const label = document.getElementById('relAdjustUserName');
+      if (label) {
+        const score = u && Number.isFinite(Number(u.reliability_score)) ? Number(u.reliability_score) : 100;
+        label.innerText = `${u?.full_name || u?.fullName || 'Пользователь'} (сейчас ${score}%)`;
+      }
+      const deltaInput = document.getElementById('relAdjustDelta');
+      const reasonInput = document.getElementById('relAdjustReason');
+      if (deltaInput) deltaInput.value = '10';
+      if (reasonInput) reasonInput.value = '';
+      const modal = document.getElementById('reliabilityAdjustModal');
+      if (modal) modal.style.display = 'flex';
+    }
+
+    function closeReliabilityAdjustModal() {
+      adjustingReliabilityUserId = null;
+      const modal = document.getElementById('reliabilityAdjustModal');
+      if (modal) modal.style.display = 'none';
+    }
+
+    async function submitReliabilityAdjust() {
+      if (!adjustingReliabilityUserId) return;
+      const delta = Number(document.getElementById('relAdjustDelta')?.value || 0);
+      const reason = String(document.getElementById('relAdjustReason')?.value || '').trim();
+      if (!Number.isInteger(delta) || delta === 0 || delta < -100 || delta > 100) {
+        showAlert('Укажите целое изменение delta от -100 до +100 (не 0)', 'error');
+        return;
+      }
+      if (reason.length < 3) {
+        showAlert('Укажите причину (минимум 3 символа)', 'error');
+        return;
+      }
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/users/${encodeURIComponent(adjustingReliabilityUserId)}/reliability-adjust`, {
+          method: 'POST',
+          body: JSON.stringify({ delta, reason }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          closeReliabilityAdjustModal();
+          showAlert(data.message || 'Рейтинг обновлён', 'success');
+          await loadAdminUsers(false);
+        } else {
+          showAlert(data.message || 'Ошибка корректировки рейтинга', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка сети при корректировке рейтинга', 'error');
       }
     }
 
@@ -6750,6 +6946,26 @@
           <div id="printLabelLockAlias" style="font-size: 20px; font-weight: 800; color: #111827;">—</div>
           <div id="printLabelLockId" style="font-size: 16px; font-weight: 700; font-family: monospace; color: #111827; margin-top: 2px;">Lock ID: —</div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Adjust User Reliability Score -->
+  <div id="reliabilityAdjustModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.75); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(4px); padding: 20px;">
+    <div style="width: 100%; max-width: 420px; background: #0f172a; border: 1px solid rgba(56,189,248,0.4); border-radius: 16px; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);">
+      <h3 style="margin: 0 0 6px 0; color: #fff; font-size: 16px;">⚖️ Корректировка рейтинга</h3>
+      <div id="relAdjustUserName" style="font-size: 12px; color: var(--text-muted); margin-bottom: 14px;">—</div>
+      <div class="form-group" style="margin-bottom: 12px;">
+        <label>Изменение (delta от -100 до +100)</label>
+        <input type="number" id="relAdjustDelta" value="10" min="-100" max="100">
+      </div>
+      <div class="form-group" style="margin-bottom: 16px;">
+        <label>Причина корректировки *</label>
+        <input type="text" id="relAdjustReason" placeholder="Например: технический сбой замка или решение спора">
+      </div>
+      <div style="display: flex; gap: 10px;">
+        <button type="button" class="btn" style="flex: 1;" onclick="submitReliabilityAdjust()">💾 Применить</button>
+        <button type="button" class="btn btn-secondary" style="width: auto;" onclick="closeReliabilityAdjustModal()">Отмена</button>
       </div>
     </div>
   </div>

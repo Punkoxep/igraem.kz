@@ -4,7 +4,6 @@ import { prisma } from '../config/prisma';
 import {
   AuthenticatedRequest,
   isAdmin,
-  checkUserActiveBan,
 } from '../middlewares/authMiddleware';
 import { InAppNotificationService } from '../services/inAppNotificationService';
 import { sanitizeAndValidateInput } from '../utils/sanitize';
@@ -18,13 +17,47 @@ import {
 import { findOverlappingApprovedEvent } from '../utils/scheduleUtils';
 import { parsePagination } from '../utils/pagination';
 import { acquireAdvisoryLock, acquireAdvisoryLocks } from '../utils/dbLock';
+import { RELIABILITY_CONFIG } from '../config/reliabilityConfig';
+import { ReliabilityService, scoreToStars } from '../services/reliabilityService';
 
 class LobbyValidationError extends Error {
   public readonly statusCode: number;
-  constructor(message: string, statusCode = 400) {
+  public readonly payload?: Record<string, any>;
+  constructor(message: string, statusCode = 400, payload?: Record<string, any>) {
     super(message);
     this.statusCode = statusCode;
+    this.payload = payload;
   }
+}
+
+function attachReliabilitySummary<
+  T extends {
+    id: string;
+    full_name: string;
+    avatar_url?: string | null;
+    phone_number?: string | null;
+    reliability_score?: number | null;
+    games_attended?: number | null;
+    games_missed?: number | null;
+  }
+>(user: T | null | undefined, includePhone = false) {
+  if (!user) return null;
+  const reliabilityScore =
+    typeof user.reliability_score === 'number' ? user.reliability_score : RELIABILITY_CONFIG.DEFAULT_SCORE;
+  const gamesAttended = typeof user.games_attended === 'number' ? user.games_attended : 0;
+  const gamesMissed = typeof user.games_missed === 'number' ? user.games_missed : 0;
+
+  return {
+    id: user.id,
+    full_name: user.full_name,
+    avatar_url: user.avatar_url,
+    ...(includePhone && user.phone_number !== undefined ? { phone_number: user.phone_number } : {}),
+    reliability_score: reliabilityScore,
+    rating: scoreToStars(reliabilityScore),
+    games_attended: gamesAttended,
+    games_missed: gamesMissed,
+    is_newbie: gamesAttended < RELIABILITY_CONFIG.NEWBIE_GAMES_THRESHOLD,
+  };
 }
 
 export class LobbiesController {
@@ -61,7 +94,22 @@ export class LobbiesController {
         startTime,
         endTime,
         targetPlayers,
+        min_reliability,
+        minReliability,
       } = req.body;
+
+      const rawMinReliability = min_reliability ?? minReliability ?? 0;
+      const parsedMinReliability = Number(rawMinReliability);
+      if (
+        !Number.isInteger(parsedMinReliability) ||
+        parsedMinReliability < RELIABILITY_CONFIG.MIN_SCORE ||
+        parsedMinReliability > RELIABILITY_CONFIG.MAX_SCORE
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Минимальный порог надёжности должен быть целым числом от 0 до 100',
+        });
+      }
 
       // 1. Проверка и санитария текстовых полей (SQL-инъекции, HTML/XSS, длина)
       let cleanCustomSportName: string | null = null;
@@ -112,15 +160,29 @@ export class LobbiesController {
       const hasGround = Boolean(groundId && typeof groundId === 'string' && groundId.trim());
       const hasCustomCoords = customLat !== undefined && customLat !== null && customLng !== undefined && customLng !== null;
 
-      // Enforce global / venue-specific ban BEFORE creating lobby or booking
-      const banState = await checkUserActiveBan(req.user.id, hasGround ? groundId.trim() : null);
-      if (banState.isBanned) {
+      // Enforce global / venue-specific ban OR lobby cooldown BEFORE creating lobby or booking
+      const restrictions = await ReliabilityService.getUserRestrictions(
+        req.user.id,
+        hasGround ? groundId.trim() : null
+      );
+      if (restrictions.bookingRestriction.active) {
         return res.status(403).json({
           success: false,
           error: 'BOOKING_BLOCKED',
+          scope: restrictions.bookingRestriction.scope,
           message: 'Бронирование и создание сборов временно недоступны',
-          reason: banState.reason,
-          blocked_until: banState.blockedUntil?.toISOString(),
+          reason: restrictions.bookingRestriction.reason,
+          blocked_until: restrictions.bookingRestriction.blockedUntil?.toISOString(),
+        });
+      }
+      if (restrictions.lobbyRestriction.active) {
+        return res.status(403).json({
+          success: false,
+          error: restrictions.lobbyRestriction.error || 'LOBBY_COOLDOWN',
+          scope: 'LOBBY',
+          message: restrictions.lobbyRestriction.reason,
+          reason: restrictions.lobbyRestriction.reason,
+          blocked_until: restrictions.lobbyRestriction.blockedUntil?.toISOString(),
         });
       }
 
@@ -339,12 +401,21 @@ export class LobbiesController {
             startTime: start,
             endTime: end,
             targetPlayers: parsedTargetPlayers,
+            min_reliability: parsedMinReliability,
             inviteCode,
             status: 'OPEN',
           },
           include: {
             creator: {
-              select: { id: true, full_name: true, avatar_url: true, phone_number: true },
+              select: {
+                id: true,
+                full_name: true,
+                avatar_url: true,
+                phone_number: true,
+                reliability_score: true,
+                games_attended: true,
+                games_missed: true,
+              },
             },
             ground: true,
           },
@@ -359,13 +430,28 @@ export class LobbiesController {
             joinedVia: 'CREATOR',
           },
           include: {
-            user: { select: { id: true, full_name: true, avatar_url: true } },
+            user: {
+              select: {
+                id: true,
+                full_name: true,
+                avatar_url: true,
+                reliability_score: true,
+                games_attended: true,
+                games_missed: true,
+              },
+            },
           },
         });
 
         return {
           ...lobby,
-          participants: [creatorParticipant],
+          creator: attachReliabilitySummary(lobby.creator, true),
+          participants: [
+            {
+              ...creatorParticipant,
+              user: attachReliabilitySummary(creatorParticipant.user, false),
+            },
+          ],
           approvedCount: 1,
           spotsLeft: Math.max(0, parsedTargetPlayers - 1),
         };
@@ -411,10 +497,6 @@ export class LobbiesController {
           await tx.pickupLobby.update({
             where: { id: lobby.id },
             data: { status: 'COMPLETED' },
-          });
-
-          await tx.lobbyParticipant.deleteMany({
-            where: { lobbyId: lobby.id },
           });
 
           await tx.inAppNotification.create({
@@ -484,7 +566,14 @@ export class LobbiesController {
           where: whereClause,
           include: {
             creator: {
-              select: { id: true, full_name: true, avatar_url: true },
+              select: {
+                id: true,
+                full_name: true,
+                avatar_url: true,
+                reliability_score: true,
+                games_attended: true,
+                games_missed: true,
+              },
             },
             ground: {
               select: {
@@ -501,7 +590,16 @@ export class LobbiesController {
             },
             participants: {
               include: {
-                user: { select: { id: true, full_name: true, avatar_url: true } },
+                user: {
+                  select: {
+                    id: true,
+                    full_name: true,
+                    avatar_url: true,
+                    reliability_score: true,
+                    games_attended: true,
+                    games_missed: true,
+                  },
+                },
               },
             },
           },
@@ -521,15 +619,21 @@ export class LobbiesController {
           currentStatus = 'IN_PROGRESS';
         }
 
-        const approvedParticipants = lobby.participants.filter((p) => p.status === 'APPROVED');
+        const enrichedParticipants = lobby.participants.map((p) => ({
+          ...p,
+          user: attachReliabilitySummary(p.user, false),
+        }));
+        const approvedParticipants = enrichedParticipants.filter((p) => p.status === 'APPROVED');
         const approvedCount = approvedParticipants.length;
         const spotsLeft = Math.max(0, lobby.targetPlayers - approvedCount);
 
-        const { inviteCode: _omitInvite, ground, ...rest } = lobby;
+        const { inviteCode: _omitInvite, ground, creator, participants: _origP, ...rest } = lobby;
 
         return {
           ...rest,
+          creator: attachReliabilitySummary(creator, false),
           ground: sanitizePublicGround(ground),
+          participants: enrichedParticipants,
           status: currentStatus,
           approvedCount,
           spotsLeft,
@@ -583,7 +687,15 @@ export class LobbiesController {
         },
         include: {
           creator: {
-            select: { id: true, full_name: true, avatar_url: true, phone_number: true },
+            select: {
+              id: true,
+              full_name: true,
+              avatar_url: true,
+              phone_number: true,
+              reliability_score: true,
+              games_attended: true,
+              games_missed: true,
+            },
           },
           ground: {
             select: {
@@ -609,7 +721,17 @@ export class LobbiesController {
           },
           participants: {
             include: {
-              user: { select: { id: true, full_name: true, avatar_url: true, phone_number: true } },
+              user: {
+                select: {
+                  id: true,
+                  full_name: true,
+                  avatar_url: true,
+                  phone_number: true,
+                  reliability_score: true,
+                  games_attended: true,
+                  games_missed: true,
+                },
+              },
             },
           },
         },
@@ -632,14 +754,7 @@ export class LobbiesController {
 
         const sanitizedParticipants = lobby.participants.map((p) => ({
           ...p,
-          user: p.user
-            ? {
-                id: p.user.id,
-                full_name: p.user.full_name,
-                avatar_url: p.user.avatar_url,
-                ...(canSeeSensitive ? { phone_number: p.user.phone_number } : {}),
-              }
-            : null,
+          user: attachReliabilitySummary(p.user, canSeeSensitive),
         }));
 
         const approvedParticipants = sanitizedParticipants.filter((p) => p.status === 'APPROVED');
@@ -650,14 +765,7 @@ export class LobbiesController {
         return {
           ...rest,
           ...(canSeeSensitive ? { inviteCode } : {}),
-          creator: creator
-            ? {
-                id: creator.id,
-                full_name: creator.full_name,
-                avatar_url: creator.avatar_url,
-                ...(canSeeSensitive ? { phone_number: creator.phone_number } : {}),
-              }
-            : null,
+          creator: attachReliabilitySummary(creator, canSeeSensitive),
           ground: sanitizePublicGround(ground),
           participants: sanitizedParticipants,
           status: currentStatus,
@@ -691,13 +799,31 @@ export class LobbiesController {
         where: { id },
         include: {
           creator: {
-            select: { id: true, full_name: true, avatar_url: true, phone_number: true },
+            select: {
+              id: true,
+              full_name: true,
+              avatar_url: true,
+              phone_number: true,
+              reliability_score: true,
+              games_attended: true,
+              games_missed: true,
+            },
           },
           ground: true,
           booking: true,
           participants: {
             include: {
-              user: { select: { id: true, full_name: true, avatar_url: true, phone_number: true } },
+              user: {
+                select: {
+                  id: true,
+                  full_name: true,
+                  avatar_url: true,
+                  phone_number: true,
+                  reliability_score: true,
+                  games_attended: true,
+                  games_missed: true,
+                },
+              },
             },
             orderBy: { createdAt: 'asc' },
           },
@@ -724,14 +850,7 @@ export class LobbiesController {
 
       const sanitizedParticipants = lobby.participants.map((p) => ({
         ...p,
-        user: p.user
-          ? {
-              id: p.user.id,
-              full_name: p.user.full_name,
-              avatar_url: p.user.avatar_url,
-              ...(isAuthorized ? { phone_number: p.user.phone_number } : {}),
-            }
-          : null,
+        user: attachReliabilitySummary(p.user, isAuthorized),
       }));
 
       const approvedParticipants = sanitizedParticipants.filter((p) => p.status === 'APPROVED');
@@ -744,14 +863,7 @@ export class LobbiesController {
         data: {
           ...rest,
           ...(isAuthorized ? { inviteCode } : {}),
-          creator: creator
-            ? {
-                id: creator.id,
-                full_name: creator.full_name,
-                avatar_url: creator.avatar_url,
-                ...(isAuthorized ? { phone_number: creator.phone_number } : {}),
-              }
-            : null,
+          creator: attachReliabilitySummary(creator, isAuthorized),
           ground: sanitizePublicGround(ground),
           booking: sanitizePublicBooking(booking),
           participants: sanitizedParticipants,
@@ -828,6 +940,46 @@ export class LobbiesController {
             targetPlayers: lobby.targetPlayers,
             creatorId: lobby.creatorId,
           };
+        }
+
+        const restrictions = await ReliabilityService.getUserRestrictions(req.user!.id, lobby.groundId, tx);
+        if (restrictions.lobbyRestriction.active) {
+          throw new LobbyValidationError(
+            restrictions.lobbyRestriction.reason || 'Временное ограничение на участие в играх',
+            403,
+            {
+              error: restrictions.lobbyRestriction.error || 'LOBBY_COOLDOWN',
+              scope: restrictions.lobbyRestriction.scope || 'LOBBY',
+              reason: restrictions.lobbyRestriction.reason,
+              blocked_until: restrictions.lobbyRestriction.blockedUntil?.toISOString(),
+            }
+          );
+        }
+
+        if ((lobby.min_reliability || 0) > 0) {
+          const callerUser = await tx.user.findUnique({
+            where: { id: req.user!.id },
+            select: { reliability_score: true },
+          });
+          const currentScore =
+            typeof callerUser?.reliability_score === 'number'
+              ? callerUser.reliability_score
+              : RELIABILITY_CONFIG.DEFAULT_SCORE;
+          if (currentScore < lobby.min_reliability) {
+            const reqRating = scoreToStars(lobby.min_reliability);
+            const curRating = scoreToStars(currentScore);
+            throw new LobbyValidationError(
+              `Для участия требуется рейтинг надёжности не ниже ${lobby.min_reliability}% (${reqRating} ★)`,
+              403,
+              {
+                error: 'LOW_RELIABILITY_SCORE',
+                required_score: lobby.min_reliability,
+                required_rating: reqRating,
+                current_score: currentScore,
+                current_rating: curRating,
+              }
+            );
+          }
         }
 
         const approvedCount = lobby.participants.filter((p) => p.status === 'APPROVED').length;
@@ -949,7 +1101,12 @@ export class LobbiesController {
       });
     } catch (err: any) {
       console.error('[LobbiesController.joinByInviteCode]', err);
-      return res.status(400).json({ success: false, message: err.message || 'Ошибка вступления по ссылке' });
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 400;
+      return res.status(status).json({
+        success: false,
+        ...(err?.payload || {}),
+        message: err.message || 'Ошибка вступления по ссылке',
+      });
     }
   }
 
@@ -997,6 +1154,46 @@ export class LobbiesController {
           }
         }
 
+        const restrictions = await ReliabilityService.getUserRestrictions(req.user!.id, lobby.groundId, tx);
+        if (restrictions.lobbyRestriction.active) {
+          throw new LobbyValidationError(
+            restrictions.lobbyRestriction.reason || 'Временное ограничение на участие в играх',
+            403,
+            {
+              error: restrictions.lobbyRestriction.error || 'LOBBY_COOLDOWN',
+              scope: restrictions.lobbyRestriction.scope || 'LOBBY',
+              reason: restrictions.lobbyRestriction.reason,
+              blocked_until: restrictions.lobbyRestriction.blockedUntil?.toISOString(),
+            }
+          );
+        }
+
+        if ((lobby.min_reliability || 0) > 0) {
+          const callerUser = await tx.user.findUnique({
+            where: { id: req.user!.id },
+            select: { reliability_score: true },
+          });
+          const currentScore =
+            typeof callerUser?.reliability_score === 'number'
+              ? callerUser.reliability_score
+              : RELIABILITY_CONFIG.DEFAULT_SCORE;
+          if (currentScore < lobby.min_reliability) {
+            const reqRating = scoreToStars(lobby.min_reliability);
+            const curRating = scoreToStars(currentScore);
+            throw new LobbyValidationError(
+              `Для участия требуется рейтинг надёжности не ниже ${lobby.min_reliability}% (${reqRating} ★)`,
+              403,
+              {
+                error: 'LOW_RELIABILITY_SCORE',
+                required_score: lobby.min_reliability,
+                required_rating: reqRating,
+                current_score: currentScore,
+                current_rating: curRating,
+              }
+            );
+          }
+        }
+
         const participant = await tx.lobbyParticipant.upsert({
           where: {
             lobbyId_userId: {
@@ -1036,7 +1233,11 @@ export class LobbiesController {
     } catch (err: any) {
       console.error('[LobbiesController.requestJoin]', err);
       const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
-      return res.status(status).json({ success: false, message: err.message });
+      return res.status(status).json({
+        success: false,
+        ...(err?.payload || {}),
+        message: err.message,
+      });
     }
   }
 
@@ -1234,6 +1435,27 @@ export class LobbiesController {
           .map((p) => p.userId);
 
         if (approvedUserIds.length > 0) {
+          const nowMs = Date.now();
+          const minsUntilStart = (new Date(lobby.startTime).getTime() - nowMs) / 60000;
+          const minsSinceCreated = (nowMs - new Date(lobby.createdAt).getTime()) / 60000;
+          if (
+            !isAdmin &&
+            lobby.creatorId === req.user!.id &&
+            minsUntilStart < RELIABILITY_CONFIG.LATE_CANCEL_THRESHOLD_MINUTES &&
+            minsUntilStart > -60 &&
+            minsSinceCreated > RELIABILITY_CONFIG.LATE_CANCEL_GRACE_AFTER_CREATE_MINUTES
+          ) {
+            await ReliabilityService.applyReliabilityDelta(tx, {
+              userId: lobby.creatorId,
+              sourceType: 'LOBBY_LATE_CANCEL',
+              sourceId: lobby.id,
+              delta: RELIABILITY_CONFIG.LATE_CANCEL_DELTA,
+              reason: 'Поздняя отмена сбора организатором (< 2 ч до начала)',
+              incrementField: 'late_cancels',
+              meta: { lobbyId: lobby.id, role: 'CREATOR' },
+            });
+          }
+
           await InAppNotificationService.broadcastNotification({
             userIds: approvedUserIds,
             type: 'REQUEST_REJECTED',
@@ -1256,7 +1478,7 @@ export class LobbiesController {
 
   /**
    * POST /api/lobbies/:id/verify
-   * Verify game outcome and attendance by creator after game concludes
+   * Verify game outcome and attendance by creator (one-time within [startTime - 30m, endTime + 24h])
    */
   public static async verifyGame(req: AuthenticatedRequest, res: Response) {
     try {
@@ -1265,7 +1487,7 @@ export class LobbiesController {
       }
 
       const { id } = req.params;
-      const { isGameVerified, attendance } = req.body;
+      const { isGameVerified, attendance, reviews } = req.body;
 
       const lobby = await prisma.pickupLobby.findUnique({
         where: { id },
@@ -1280,6 +1502,17 @@ export class LobbiesController {
         return res.status(403).json({ success: false, message: 'Только организатор может подтвердить результаты игры' });
       }
 
+      if (lobby.status === 'CANCELLED') {
+        return res.status(400).json({ success: false, message: 'Нельзя отметить явку по отменённому сбору' });
+      }
+
+      if (lobby.attendance_marked_at !== null) {
+        return res.status(409).json({
+          success: false,
+          message: 'Отметка явки по этому сбору уже отправлена',
+        });
+      }
+
       const now = new Date();
       const verifyWindowStart = new Date(lobby.startTime.getTime() - 30 * 60 * 1000);
       if (now.getTime() < verifyWindowStart.getTime()) {
@@ -1289,38 +1522,290 @@ export class LobbiesController {
         });
       }
 
-      await prisma.$transaction(async (tx) => {
+      const verifyWindowEnd = new Date(
+        lobby.endTime.getTime() + RELIABILITY_CONFIG.ATTENDANCE_WINDOW_HOURS * 60 * 60 * 1000
+      );
+      if (now.getTime() > verifyWindowEnd.getTime()) {
+        return res.status(400).json({
+          success: false,
+          message: `Окно отметки явки (${RELIABILITY_CONFIG.ATTENDANCE_WINDOW_HOURS} ч после окончания игры) истекло`,
+        });
+      }
+
+      const reviewsInputMap = new Map<string, { status: 'ATTENDED' | 'ABSENT'; comment?: string }>();
+      if (Array.isArray(reviews)) {
+        for (const item of reviews) {
+          if (!item || typeof item.userId !== 'string') continue;
+          const st = String(item.status || '').toUpperCase();
+          if (st === 'ATTENDED' || st === 'ABSENT') {
+            reviewsInputMap.set(item.userId, {
+              status: st,
+              comment: typeof item.comment === 'string' ? item.comment.trim().slice(0, 300) : undefined,
+            });
+          }
+        }
+      }
+      if (attendance && typeof attendance === 'object') {
+        for (const [uid, val] of Object.entries(attendance)) {
+          if (reviewsInputMap.has(uid)) continue;
+          if (typeof val === 'boolean') {
+            reviewsInputMap.set(uid, { status: val ? 'ATTENDED' : 'ABSENT' });
+          } else if (typeof val === 'string') {
+            const up = val.toUpperCase();
+            if (up === 'ATTENDED' || up === 'ABSENT') {
+              reviewsInputMap.set(uid, { status: up });
+            }
+          }
+        }
+      }
+
+      const txSummary = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLock(tx, `lobby:${id}`);
+
+        const freshLobby = await tx.pickupLobby.findUnique({
+          where: { id },
+          include: { participants: true },
+        });
+        if (!freshLobby) {
+          throw new LobbyValidationError('Сбор не найден', 404);
+        }
+        if (freshLobby.attendance_marked_at !== null) {
+          throw new LobbyValidationError('Отметка явки по этому сбору уже отправлена', 409);
+        }
+
         await tx.pickupLobby.update({
           where: { id },
           data: {
             status: 'COMPLETED',
             isGameVerified: Boolean(isGameVerified),
+            attendance_marked_at: now,
           },
         });
 
-        // Update attendance per participant
-        if (attendance && typeof attendance === 'object') {
-          for (const [userId, attended] of Object.entries(attendance)) {
-            await tx.lobbyParticipant.updateMany({
+        const otherApproved = freshLobby.participants.filter(
+          (p) => p.status === 'APPROVED' && p.userId !== freshLobby.creatorId
+        );
+
+        let attendedOthersCount = 0;
+        let absentOthersCount = 0;
+
+        if (otherApproved.length > 0) {
+          for (const participant of otherApproved) {
+            const entry = reviewsInputMap.get(participant.userId);
+            if (!entry) continue;
+
+            const didAttend = entry.status === 'ATTENDED';
+            await tx.lobbyParticipant.update({
+              where: { id: participant.id },
+              data: { attended: didAttend },
+            });
+
+            const review = await tx.attendanceReview.upsert({
               where: {
-                lobbyId: id,
-                userId,
+                lobby_id_target_user_id: {
+                  lobby_id: id,
+                  target_user_id: participant.userId,
+                },
               },
-              data: {
-                attended: Boolean(attended),
+              update: {
+                status: entry.status,
+                comment: entry.comment || null,
+              },
+              create: {
+                lobby_id: id,
+                reviewer_id: freshLobby.creatorId,
+                target_user_id: participant.userId,
+                status: entry.status,
+                comment: entry.comment || null,
               },
             });
+
+            if (didAttend) {
+              attendedOthersCount++;
+              await ReliabilityService.applyReliabilityDelta(tx, {
+                userId: participant.userId,
+                sourceType: 'LOBBY_ATTENDED',
+                sourceId: freshLobby.id,
+                delta: RELIABILITY_CONFIG.LOBBY_ATTENDED_DELTA,
+                reason: `Подтверждённая явка в сборе «${freshLobby.title}»`,
+                incrementField: 'games_attended',
+                meta: { lobbyId: freshLobby.id, reviewId: review.id },
+              });
+            } else {
+              absentOthersCount++;
+              await ReliabilityService.applyReliabilityDelta(tx, {
+                userId: participant.userId,
+                sourceType: 'LOBBY_NO_SHOW',
+                sourceId: review.id,
+                delta: RELIABILITY_CONFIG.NO_SHOW_DELTA,
+                reason: `Неявка на игру в сборе «${freshLobby.title}»`,
+                incrementField: 'games_missed',
+                setLobbyCooldownDays: RELIABILITY_CONFIG.LOBBY_NO_SHOW_COOLDOWN_DAYS,
+                triggerLowScoreCooldown: true,
+                meta: { lobbyId: freshLobby.id, reviewId: review.id },
+              });
+            }
+          }
+
+          if (attendedOthersCount > 0) {
+            let alreadyRewardedByGroundUnlock = false;
+            if (freshLobby.bookingId) {
+              const bookingBonus = await tx.reliabilityLog.findFirst({
+                where: {
+                  user_id: freshLobby.creatorId,
+                  source_type: 'GROUND_BOOKING_ATTENDED',
+                  source_id: freshLobby.bookingId,
+                },
+                select: { id: true },
+              });
+              alreadyRewardedByGroundUnlock = Boolean(bookingBonus);
+            }
+
+            if (!alreadyRewardedByGroundUnlock) {
+              await ReliabilityService.applyReliabilityDelta(tx, {
+                userId: freshLobby.creatorId,
+                sourceType: 'LOBBY_ATTENDED',
+                sourceId: freshLobby.id,
+                delta: RELIABILITY_CONFIG.LOBBY_ATTENDED_DELTA,
+                reason: `Проведение сбора «${freshLobby.title}»`,
+                incrementField: 'games_attended',
+                meta: { lobbyId: freshLobby.id, role: 'CREATOR' },
+              });
+            }
           }
         }
+
+        return { attendedOthersCount, absentOthersCount };
       });
 
       return res.json({
         success: true,
         message: 'Итоги игры успешно сохранены. Статус переведен в завершенный.',
+        data: txSummary,
       });
     } catch (err: any) {
       console.error('[LobbiesController.verifyGame]', err);
-      return res.status(500).json({ success: false, message: err.message });
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+      return res.status(status).json({ success: false, message: err.message });
+    }
+  }
+
+  /**
+   * POST /api/lobbies/:id/report-organizer-noshow
+   * Approved participants report organizer no-show within [startTime + 15m, endTime + 24h]
+   */
+  public static async reportOrganizerNoShow(req: AuthenticatedRequest, res: Response) {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ success: false, message: 'Не авторизован' });
+      }
+
+      const { id } = req.params;
+      const rawReason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
+
+      const txResult = await prisma.$transaction(async (tx) => {
+        await acquireAdvisoryLock(tx, `lobby:${id}`);
+
+        const lobby = await tx.pickupLobby.findUnique({
+          where: { id },
+          include: { participants: true },
+        });
+        if (!lobby) {
+          throw new LobbyValidationError('Сбор не найден', 404);
+        }
+
+        if (lobby.creatorId === req.user!.id) {
+          throw new LobbyValidationError('Организатор не может пожаловаться сам на себя', 400);
+        }
+
+        const participant = lobby.participants.find(
+          (p) => p.userId === req.user!.id && p.status === 'APPROVED'
+        );
+        if (!participant) {
+          throw new LobbyValidationError('Только одобренные участники могут сообщить о неявке организатора', 403);
+        }
+
+        if (lobby.status === 'CANCELLED') {
+          throw new LobbyValidationError('Сбор уже отменён', 400);
+        }
+        if (lobby.attendance_marked_at && lobby.isGameVerified) {
+          throw new LobbyValidationError('Игра уже подтверждена', 400);
+        }
+
+        const nowMs = Date.now();
+        const minReportMs =
+          new Date(lobby.startTime).getTime() +
+          RELIABILITY_CONFIG.ORGANIZER_NOSHOW_MIN_AFTER_START_MINUTES * 60 * 1000;
+        const maxReportMs =
+          new Date(lobby.endTime).getTime() +
+          RELIABILITY_CONFIG.ATTENDANCE_WINDOW_HOURS * 60 * 60 * 1000;
+
+        if (nowMs < minReportMs) {
+          throw new LobbyValidationError(
+            `Сообщить о неявке организатора можно через ${RELIABILITY_CONFIG.ORGANIZER_NOSHOW_MIN_AFTER_START_MINUTES} мин после начала игры`,
+            400
+          );
+        }
+        if (nowMs > maxReportMs) {
+          throw new LobbyValidationError('Окно жалоб по этому сбору уже закрыто', 400);
+        }
+
+        await tx.lobbyOrganizerReport.upsert({
+          where: {
+            lobby_id_reporter_id: {
+              lobby_id: id,
+              reporter_id: req.user!.id,
+            },
+          },
+          update: { reason: rawReason || null },
+          create: {
+            lobby_id: id,
+            reporter_id: req.user!.id,
+            reason: rawReason || null,
+          },
+        });
+
+        const reportCount = await tx.lobbyOrganizerReport.count({
+          where: { lobby_id: id },
+        });
+        const otherApprovedCount = lobby.participants.filter(
+          (p) => p.status === 'APPROVED' && p.userId !== lobby.creatorId
+        ).length;
+
+        const thresholdReached =
+          reportCount >= 2 ||
+          (otherApprovedCount >= 2 &&
+            otherApprovedCount <= 3 &&
+            reportCount >= Math.ceil(otherApprovedCount * 0.5));
+
+        let organizerPenalized = false;
+        if (thresholdReached) {
+          const resDelta = await ReliabilityService.applyReliabilityDelta(tx, {
+            userId: lobby.creatorId,
+            sourceType: 'ORGANIZER_NO_SHOW',
+            sourceId: lobby.id,
+            delta: RELIABILITY_CONFIG.ORGANIZER_NO_SHOW_DELTA,
+            reason: `Подтверждённая участниками неявка организатора в сборе «${lobby.title}»`,
+            incrementField: 'games_missed',
+            setLobbyCooldownDays: RELIABILITY_CONFIG.LOBBY_NO_SHOW_COOLDOWN_DAYS,
+            triggerLowScoreCooldown: true,
+            meta: { lobbyId: lobby.id, reportCount, otherApprovedCount },
+          });
+          organizerPenalized = resDelta.applied || Boolean(resDelta.alreadyLogged);
+        }
+
+        return { reportCount, thresholdReached, organizerPenalized };
+      });
+
+      return res.json({
+        success: true,
+        message: 'Сообщение о неявке организатора принято',
+        data: txResult,
+      });
+    } catch (err: any) {
+      console.error('[LobbiesController.reportOrganizerNoShow]', err);
+      const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+      return res.status(status).json({ success: false, message: err.message });
     }
   }
 
@@ -1496,6 +1981,28 @@ export class LobbiesController {
             where: { id },
             data: { status: 'OPEN' },
           });
+        }
+
+        if (participant.status === 'APPROVED') {
+          const nowMs = Date.now();
+          const minsUntilStart = (new Date(lobby.startTime).getTime() - nowMs) / 60000;
+          const minsSinceJoined =
+            (nowMs - new Date(participant.updatedAt || participant.createdAt).getTime()) / 60000;
+          if (
+            minsUntilStart < RELIABILITY_CONFIG.LATE_CANCEL_THRESHOLD_MINUTES &&
+            minsUntilStart > -60 &&
+            minsSinceJoined > RELIABILITY_CONFIG.LATE_CANCEL_GRACE_AFTER_CREATE_MINUTES
+          ) {
+            await ReliabilityService.applyReliabilityDelta(tx, {
+              userId: req.user!.id,
+              sourceType: 'LOBBY_LATE_CANCEL',
+              sourceId: lobby.id,
+              delta: RELIABILITY_CONFIG.LATE_CANCEL_DELTA,
+              reason: `Поздний выход из сбора «${lobby.title}» (< 2 ч до начала)`,
+              incrementField: 'late_cancels',
+              meta: { lobbyId: lobby.id, role: 'PARTICIPANT' },
+            });
+          }
         }
 
         // Notify creator

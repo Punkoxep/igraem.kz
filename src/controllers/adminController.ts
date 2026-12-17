@@ -8,6 +8,8 @@ import { normalizeBookingDate } from '../utils/dateUtils';
 import { TTLockService, TTLockCloudUnavailableError } from '../services/ttlockService';
 import { TTLockSyncService } from '../services/ttlockSyncService';
 import { extractLockLogFields, recordLockAccessLog } from '../services/lockAccessLogService';
+import { RELIABILITY_CONFIG } from '../config/reliabilityConfig';
+import { scoreToStars } from '../services/reliabilityService';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -1212,6 +1214,11 @@ export class AdminController {
             is_blocked: true,
             is_banned: true,
             banned_until: true,
+            reliability_score: true,
+            games_attended: true,
+            games_missed: true,
+            late_cancels: true,
+            lobby_cooldown_until: true,
             created_at: true,
           },
           orderBy: { created_at: 'desc' },
@@ -1271,6 +1278,19 @@ export class AdminController {
           isBlocked: isCurrentlyBlocked,
           is_banned: u.is_banned,
           banned_until: u.banned_until,
+          reliability_score:
+            typeof u.reliability_score === 'number'
+              ? u.reliability_score
+              : RELIABILITY_CONFIG.DEFAULT_SCORE,
+          rating: scoreToStars(
+            typeof u.reliability_score === 'number'
+              ? u.reliability_score
+              : RELIABILITY_CONFIG.DEFAULT_SCORE
+          ),
+          games_attended: typeof u.games_attended === 'number' ? u.games_attended : 0,
+          games_missed: typeof u.games_missed === 'number' ? u.games_missed : 0,
+          late_cancels: typeof u.late_cancels === 'number' ? u.late_cancels : 0,
+          lobby_cooldown_until: u.lobby_cooldown_until,
           created_at: u.created_at,
           createdAt: u.created_at,
         };

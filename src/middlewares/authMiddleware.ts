@@ -74,10 +74,13 @@ export async function checkUserActiveBan(
     (b) => !b.ground_id || (Boolean(groundId) && b.ground_id === groundId)
   );
 
+  const hasActiveBlock =
+    Boolean(dbUser.is_blocked) && (!dbUser.banned_until || new Date(dbUser.banned_until) > now);
+
   const hasGlobalTimedBan =
     Boolean(dbUser.is_banned) && (!dbUser.banned_until || new Date(dbUser.banned_until) > now);
 
-  const isBanned = Boolean(dbUser.is_blocked) || hasGlobalTimedBan || Boolean(activeBan);
+  const isBanned = hasActiveBlock || hasGlobalTimedBan || Boolean(activeBan);
   if (!isBanned) {
     return { isBanned: false };
   }

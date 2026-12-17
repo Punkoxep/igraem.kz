@@ -7,6 +7,8 @@ import { prisma } from '../config/prisma';
 import { ENV } from '../config/env';
 import { validateIIN, formatRKPhone } from '../utils/iinValidator';
 import { validateAndSanitizeFacePhoto, isValidPresetAvatarPath } from '../utils/mediaSanitizer';
+import { RELIABILITY_CONFIG } from '../config/reliabilityConfig';
+import { ReliabilityService, scoreToStars } from '../services/reliabilityService';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { sendPasswordResetEmail, sendEmailVerificationCode } from '../services/emailService';
 
@@ -553,6 +555,11 @@ export class AuthController {
           is_blocked: true,
           is_banned: true,
           banned_until: true,
+          reliability_score: true,
+          games_attended: true,
+          games_missed: true,
+          late_cancels: true,
+          lobby_cooldown_until: true,
           created_at: true,
           userBans: {
             where: {
@@ -569,7 +576,30 @@ export class AuthController {
         },
       });
 
-      return res.json({ success: true, data: user });
+      if (!user) {
+        return res.status(404).json({ success: false, message: 'Пользователь не найден' });
+      }
+
+      const restrictions = await ReliabilityService.getUserRestrictions(req.user.id);
+      const reliabilityScore =
+        typeof user.reliability_score === 'number'
+          ? user.reliability_score
+          : RELIABILITY_CONFIG.DEFAULT_SCORE;
+      const gamesAttended = typeof user.games_attended === 'number' ? user.games_attended : 0;
+
+      return res.json({
+        success: true,
+        data: {
+          ...user,
+          reliability_score: reliabilityScore,
+          rating: scoreToStars(reliabilityScore),
+          games_attended: gamesAttended,
+          games_missed: typeof user.games_missed === 'number' ? user.games_missed : 0,
+          late_cancels: typeof user.late_cancels === 'number' ? user.late_cancels : 0,
+          is_newbie: gamesAttended < RELIABILITY_CONFIG.NEWBIE_GAMES_THRESHOLD,
+          active_restriction: restrictions.activeRestriction,
+        },
+      });
     } catch (error: any) {
       return res.status(500).json({ success: false, message: error.message });
     }

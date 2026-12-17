@@ -6,6 +6,8 @@ import { extractLockLogFields, recordLockAccessLog } from '../services/lockAcces
 import { getLocalNow, getLocalDateString, getLocalDayBounds, normalizeBookingDate, parseDateInLocalTime } from '../utils/dateUtils';
 import { calculateDistanceMeters, extractCoords } from '../utils/geoUtils';
 import { ENV } from '../config/env';
+import { RELIABILITY_CONFIG } from '../config/reliabilityConfig';
+import { ReliabilityService } from '../services/reliabilityService';
 
 export class LocksController {
   /**
@@ -613,10 +615,21 @@ export class LocksController {
       }
 
       if (booking && unlockResult.success && unlockResult.mode === 'online_cloud') {
-        await prisma.booking.update({
-          where: { id: booking.id },
+        const markOpened = await prisma.booking.updateMany({
+          where: { id: booking.id, is_door_opened: false },
           data: { is_door_opened: true },
         });
+        if (markOpened.count > 0 && booking.host_user_id) {
+          await ReliabilityService.applyReliabilityDelta(prisma, {
+            userId: booking.host_user_id,
+            sourceType: 'GROUND_BOOKING_ATTENDED',
+            sourceId: booking.id,
+            delta: RELIABILITY_CONFIG.GROUND_ATTENDED_DELTA,
+            reason: 'Подтверждённая явка на площадку (открытие замка TTLock)',
+            incrementField: 'games_attended',
+            meta: { groundId: booking.ground_id },
+          }).catch((e: any) => console.warn('[LocksController] applyReliabilityDelta error:', e?.message));
+        }
       }
 
       const isOnlineSuccess = unlockResult.success && unlockResult.mode === 'online_cloud';
@@ -1003,10 +1016,21 @@ export class LocksController {
 
         // Mark booking as door opened only when actually unlocked
         if (isOnlineSuccess) {
-          await prisma.booking.update({
-            where: { id: currentBooking.id },
+          const markOpened = await prisma.booking.updateMany({
+            where: { id: currentBooking.id, is_door_opened: false },
             data: { is_door_opened: true },
           });
+          if (markOpened.count > 0 && currentBooking.host_user_id) {
+            await ReliabilityService.applyReliabilityDelta(prisma, {
+              userId: currentBooking.host_user_id,
+              sourceType: 'GROUND_BOOKING_ATTENDED',
+              sourceId: currentBooking.id,
+              delta: RELIABILITY_CONFIG.GROUND_ATTENDED_DELTA,
+              reason: 'Подтверждённая явка на площадку (открытие замка TTLock QR)',
+              incrementField: 'games_attended',
+              meta: { groundId: currentBooking.ground_id },
+            }).catch((e: any) => console.warn('[LocksController QR] applyReliabilityDelta error:', e?.message));
+          }
         }
 
         return res.json({

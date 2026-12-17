@@ -19,6 +19,7 @@ import { parsePagination } from '../utils/pagination';
 import { acquireAdvisoryLock, acquireAdvisoryLocks } from '../utils/dbLock';
 import { RELIABILITY_CONFIG } from '../config/reliabilityConfig';
 import { ReliabilityService, scoreToStars } from '../services/reliabilityService';
+import { assertNoProfanity, ProfanityError } from '../utils/profanityFilter';
 
 class LobbyValidationError extends Error {
   public readonly statusCode: number;
@@ -96,6 +97,8 @@ export class LobbiesController {
         targetPlayers,
         min_reliability,
         minReliability,
+        community_spot_id,
+        communitySpotId,
       } = req.body;
 
       const rawMinReliability = min_reliability ?? minReliability ?? 0;
@@ -156,8 +159,22 @@ export class LobbiesController {
       const cleanDescription = descriptionValidation.sanitized || null;
       const cleanCustomAddress = addressValidation.sanitized || null;
 
+      assertNoProfanity({
+        title: cleanTitle,
+        description: cleanDescription,
+        customSportName: cleanCustomSportName,
+      });
+
       // Location validation
       const hasGround = Boolean(groundId && typeof groundId === 'string' && groundId.trim());
+      const rawCommunitySpotId =
+        typeof community_spot_id === 'string'
+          ? community_spot_id
+          : typeof communitySpotId === 'string'
+          ? communitySpotId
+          : '';
+      const cleanCommunitySpotId = rawCommunitySpotId.trim() || null;
+      const hasCommunitySpot = Boolean(cleanCommunitySpotId);
       const hasCustomCoords = customLat !== undefined && customLat !== null && customLng !== undefined && customLng !== null;
 
       // Enforce global / venue-specific ban OR lobby cooldown BEFORE creating lobby or booking
@@ -186,10 +203,10 @@ export class LobbiesController {
         });
       }
 
-      if (!hasGround && !hasCustomCoords) {
+      if (!hasGround && !hasCustomCoords && !hasCommunitySpot) {
         return res.status(400).json({
           success: false,
-          message: 'Укажите стационарную площадку или координаты точки на карте',
+          message: 'Укажите стационарную площадку, народную точку или координаты на карте',
         });
       }
 
@@ -384,6 +401,30 @@ export class LobbiesController {
           bookingId = newBooking.id;
         }
 
+        let resolvedLat: number | null = hasCustomCoords ? parseFloat(customLat) : null;
+        let resolvedLng: number | null = hasCustomCoords ? parseFloat(customLng) : null;
+        let resolvedAddress: string | null = cleanCustomAddress;
+
+        if (hasCommunitySpot && cleanCommunitySpotId) {
+          const spot = await tx.communitySpot.findUnique({
+            where: { id: cleanCommunitySpotId },
+          });
+          if (!spot) {
+            throw new LobbyValidationError('Указанная народная площадка не найдена', 404);
+          }
+          if (spot.status !== 'ACTIVE') {
+            throw new LobbyValidationError('Нельзя создать сбор на скрытой или удалённой народной площадке', 400);
+          }
+          if (resolvedLat === null) resolvedLat = spot.lat;
+          if (resolvedLng === null) resolvedLng = spot.lng;
+          if (!resolvedAddress) resolvedAddress = spot.address || spot.name;
+
+          await tx.communitySpot.update({
+            where: { id: cleanCommunitySpotId },
+            data: { games_count: { increment: 1 } },
+          });
+        }
+
         // Create the pickup lobby
         const lobby = await tx.pickupLobby.create({
           data: {
@@ -394,9 +435,10 @@ export class LobbiesController {
             description: cleanDescription,
             skillLevel: skillLevel || 'ANY',
             groundId: hasGround ? groundId : null,
-            customLat: hasCustomCoords ? parseFloat(customLat) : null,
-            customLng: hasCustomCoords ? parseFloat(customLng) : null,
-            customAddress: cleanCustomAddress,
+            community_spot_id: cleanCommunitySpotId,
+            customLat: resolvedLat,
+            customLng: resolvedLng,
+            customAddress: resolvedAddress,
             bookingId,
             startTime: start,
             endTime: end,
@@ -418,6 +460,13 @@ export class LobbiesController {
               },
             },
             ground: true,
+            communitySpot: {
+              select: {
+                id: true,
+                name: true,
+                is_verified: true,
+              },
+            },
           },
         });
 
@@ -463,6 +512,14 @@ export class LobbiesController {
         data: result,
       });
     } catch (err: any) {
+      if (err instanceof ProfanityError) {
+        return res.status(400).json({
+          success: false,
+          error: err.code,
+          field: err.field,
+          message: err.message,
+        });
+      }
       console.error('[LobbiesController.createLobby]', err);
       const status = typeof err?.statusCode === 'number' ? err.statusCode : 400;
       return res.status(status).json({ success: false, message: err.message || 'Ошибка создания сбора' });
@@ -588,6 +645,13 @@ export class LobbiesController {
                 ttlock_lock_id: true,
               },
             },
+            communitySpot: {
+              select: {
+                id: true,
+                name: true,
+                is_verified: true,
+              },
+            },
             participants: {
               include: {
                 user: {
@@ -710,6 +774,13 @@ export class LobbiesController {
               ttlock_lock_id: true,
             },
           },
+          communitySpot: {
+            select: {
+              id: true,
+              name: true,
+              is_verified: true,
+            },
+          },
           booking: {
             select: {
               id: true,
@@ -810,6 +881,13 @@ export class LobbiesController {
             },
           },
           ground: true,
+          communitySpot: {
+            select: {
+              id: true,
+              name: true,
+              is_verified: true,
+            },
+          },
           booking: true,
           participants: {
             include: {

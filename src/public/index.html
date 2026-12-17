@@ -692,6 +692,7 @@
         <button class="tab-btn" onclick="switchTab('tab-akimat')">🏛️ Дашборд Акимата</button>
         <button class="tab-btn" onclick="switchTab('tab-issues')">⚠️ Жалобы & Проблемы <span id="issuesCountBadge" style="background:#ef4444;color:#fff;font-size:10px;font-weight:800;padding:2px 6px;border-radius:10px;margin-left:4px;display:none;">0</span></button>
         <button class="tab-btn" id="tabBtnReliability" onclick="switchTab('tab-reliability')">⚖️ Рейтинг и споры <span id="reliabilityDisputesBadge" style="background:#f59e0b;color:#000;font-size:10px;font-weight:800;padding:2px 6px;border-radius:10px;margin-left:4px;display:none;">0</span></button>
+        <button class="tab-btn" id="tabBtnCommunitySpots" onclick="switchTab('tab-community-spots')">📍 Народные площадки <span id="communitySpotsBadge" style="background:#ef4444;color:#fff;font-size:10px;font-weight:800;padding:2px 6px;border-radius:10px;margin-left:4px;display:none;">0</span></button>
       </div>
 
       <!-- TAB 1: GROUNDS & HYBRID ENTRY -->
@@ -1649,6 +1650,50 @@
         </div>
       </div>
 
+      <!-- TAB: COMMUNITY SPOTS (📍 Народные площадки) -->
+      <div id="tab-community-spots" class="tab-content">
+        <div class="card">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <div class="card-title" style="margin-bottom: 4px; font-size: 18px; color: #fff;">
+                📍 Народные площадки («Сыграем»)
+              </div>
+              <div style="font-size: 13px; color: var(--text-muted);">
+                Пост-модерация пользовательских точек на карте: одобрение, восстановление, слияние дублей и удаление спама.
+              </div>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <select id="communitySpotsStatusFilter" onchange="loadAdminCommunitySpots()" style="padding: 8px 10px; border-radius: 8px; background: rgba(15,23,42,0.8); border: 1px solid rgba(255,255,255,0.15); color: #fff; font-size: 12px;">
+                <option value="ALL">Все статусы</option>
+                <option value="NEEDS_ATTENTION">Требуют внимания (жалобы / скрыты)</option>
+                <option value="HIDDEN_BY_REPORTS">Скрыты по жалобам</option>
+                <option value="ACTIVE">Активные (ACTIVE)</option>
+                <option value="MERGED">Объединённые (MERGED)</option>
+                <option value="DELETED">Удалённые</option>
+              </select>
+              <button type="button" class="btn" style="width: auto; padding: 8px 16px; font-size: 12px;" onclick="loadAdminCommunitySpots()">🔄 Обновить</button>
+            </div>
+          </div>
+
+          <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 12px; text-align: left;" id="adminCommunitySpotsTable">
+              <thead>
+                <tr style="border-bottom: 1px solid rgba(255,255,255,0.1); color: var(--text-muted);">
+                  <th style="padding: 10px 12px;">Площадка / Адрес</th>
+                  <th style="padding: 10px 12px;">Автор / Город</th>
+                  <th style="padding: 10px 12px;">Статус и проверка</th>
+                  <th style="padding: 10px 12px;">Игры и жалобы</th>
+                  <th style="padding: 10px 12px; text-align: right;">Действия</th>
+                </tr>
+              </thead>
+              <tbody id="adminCommunitySpotsTableBody">
+                <tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted);">Загрузка народных площадок...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
     </div>
   </div>
 
@@ -1767,6 +1812,7 @@
       await loadHostRequests();
       await loadAdminIssues();
       await loadAdminDisputes();
+      await loadAdminCommunitySpots();
       await loadAdminUsers(false, { ignoreSearchIfUntouched: true });
       if (isCurrentUserTesterAdmin()) {
         await loadAdminEvents();
@@ -1875,6 +1921,7 @@
       if (tabId === 'tab-akimat') loadAkimatDashboard();
       if (tabId === 'tab-issues') loadAdminIssues();
       if (tabId === 'tab-reliability') loadAdminDisputes();
+      if (tabId === 'tab-community-spots') loadAdminCommunitySpots();
       if (tabId === 'tab-bookings') {
         loadOccupiedSlots();
         loadHostRequests();
@@ -2061,6 +2108,25 @@
           const btn = e.target.closest('[data-action="resolve-dispute"]');
           if (!btn || !btn.dataset.reviewId || !btn.dataset.disputeAction) return;
           resolveAdminDispute(btn.dataset.reviewId, btn.dataset.disputeAction, btn);
+        });
+      }
+
+      const spotsTbody = document.getElementById('adminCommunitySpotsTableBody');
+      if (spotsTbody) {
+        spotsTbody.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action][data-spot-id]');
+          if (!btn) return;
+          const spotId = btn.dataset.spotId;
+          const action = btn.dataset.action;
+          if (action === 'verify-restore') {
+            approveOrRestoreSpot(spotId, btn);
+          } else if (action === 'edit-spot') {
+            openAdminSpotEditModal(spotId);
+          } else if (action === 'merge-spot') {
+            openAdminSpotMergeModal(spotId);
+          } else if (action === 'delete-spot') {
+            deleteAdminCommunitySpot(spotId, btn);
+          }
         });
       }
 
@@ -2473,6 +2539,236 @@
         }
       } catch (err) {
         showAlert('Ошибка сети при рассмотрении спора', 'error');
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    const adminCommunitySpotsMap = new Map();
+
+    async function loadAdminCommunitySpots() {
+      const tbody = document.getElementById('adminCommunitySpotsTableBody');
+      const badge = document.getElementById('communitySpotsBadge');
+      const filterEl = document.getElementById('communitySpotsStatusFilter');
+      const statusParam = filterEl ? filterEl.value : 'ALL';
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/community-spots?status=${encodeURIComponent(statusParam)}`);
+        const json = await res.json();
+        const list = (json && json.success && Array.isArray(json.data)) ? json.data : [];
+        const attentionCount = (json && json.metrics && typeof json.metrics.attentionCount === 'number')
+          ? json.metrics.attentionCount
+          : list.filter((s) => s.status === 'HIDDEN_BY_REPORTS' || (s.status === 'ACTIVE' && Number(s.reports_count) > 0)).length;
+
+        if (badge) {
+          badge.innerText = String(attentionCount);
+          badge.style.display = attentionCount > 0 ? 'inline-block' : 'none';
+        }
+
+        adminCommunitySpotsMap.clear();
+        for (const spot of list) {
+          adminCommunitySpotsMap.set(spot.id, spot);
+        }
+
+        if (!tbody) return;
+        if (list.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" style="padding: 20px; text-align: center; color: var(--text-muted);">Народных площадок по выбранному фильтру пока нет</td></tr>`;
+          return;
+        }
+
+        tbody.innerHTML = list.map((s) => {
+          const safeId = escapeHtml(s.id);
+          const creator = s.creator || {};
+          const cityName = s.city?.name || 'Без города';
+          const sportsList = Array.isArray(s.sports) ? s.sports.join(', ') : '';
+          const statusBadge =
+            s.status === 'ACTIVE'
+              ? '<span style="padding:3px 8px;border-radius:12px;font-size:11px;font-weight:700;background:rgba(16,185,129,0.18);color:#34d399;">ACTIVE</span>'
+              : s.status === 'HIDDEN_BY_REPORTS'
+              ? '<span style="padding:3px 8px;border-radius:12px;font-size:11px;font-weight:700;background:rgba(239,68,68,0.18);color:#f87171;">🚫 HIDDEN_BY_REPORTS</span>'
+              : s.status === 'MERGED'
+              ? '<span style="padding:3px 8px;border-radius:12px;font-size:11px;font-weight:700;background:rgba(56,189,248,0.18);color:#38bdf8;">🔗 MERGED</span>'
+              : `<span style="padding:3px 8px;border-radius:12px;font-size:11px;font-weight:700;background:rgba(148,163,184,0.18);color:#94a3b8;">${escapeHtml(s.status)}</span>`;
+
+          const verifiedBadge = s.is_verified
+            ? '<span style="padding:2px 6px;border-radius:10px;font-size:10px;font-weight:700;background:rgba(16,185,129,0.15);color:#34d399;margin-left:4px;">✅ Проверена</span>'
+            : '<span style="padding:2px 6px;border-radius:10px;font-size:10px;font-weight:600;background:rgba(245,158,11,0.15);color:#fbbf24;margin-left:4px;">Ожидает проверки</span>';
+
+          const reportsHtml = Array.isArray(s.reports) && s.reports.length > 0
+            ? s.reports.slice(0, 3).map((r) => `
+                <div style="font-size:11px;color:#fca5a5;margin-top:2px;">
+                  • ${escapeHtml(r.reason)}${r.comment ? ': ' + escapeHtml(r.comment) : ''}
+                </div>
+              `).join('')
+            : '<div style="font-size:11px;color:var(--text-muted);">Жалоб нет</div>';
+
+          const isDeletedOrMerged = s.status === 'MERGED' || s.status === 'DELETED_BY_AUTHOR' || s.status === 'DELETED_BY_ADMIN';
+          const approveLabel = s.status === 'ACTIVE' && s.is_verified ? '' : (s.status === 'ACTIVE' ? '✅ Одобрить' : '✅ Восстановить');
+
+          return `
+            <tr data-spot-row="${safeId}" style="border-bottom: 1px solid rgba(255,255,255,0.06);">
+              <td style="padding: 12px; max-width: 260px;">
+                <div style="font-weight:700;color:#fff;">${escapeHtml(s.name)}</div>
+                <div style="font-size:11px;color:var(--text-muted);word-break:break-word;">${escapeHtml(s.address || 'Без адреса')}</div>
+                <div style="font-size:11px;color:#93c5fd;margin-top:2px;">Спорт: ${escapeHtml(sportsList || '—')}</div>
+                <div style="font-size:10px;color:var(--text-muted);font-family:monospace;">${Number(s.lat).toFixed(5)}, ${Number(s.lng).toFixed(5)}</div>
+              </td>
+              <td style="padding: 12px;">
+                <div style="font-weight:600;color:#e5e7eb;">${escapeHtml(creator.full_name || 'Игрок')}</div>
+                <div style="font-size:11px;color:var(--text-muted);">${escapeHtml(maskPhone(creator.phone_number))}</div>
+                <div style="font-size:11px;color:#a5b4fc;">🏙️ ${escapeHtml(cityName)}</div>
+              </td>
+              <td style="padding: 12px;">
+                <div style="margin-bottom:4px;">${statusBadge}</div>
+                <div>${verifiedBadge}</div>
+                <div style="font-size:10px;color:var(--text-muted);margin-top:4px;">${escapeHtml(formatUserDate(s.created_at))}</div>
+              </td>
+              <td style="padding: 12px; max-width: 240px;">
+                <div style="font-size:11px;color:#e5e7eb;font-weight:600;">Игр: ${Number(s.games_count || 0)} • Активных сборов: ${Number(s.active_lobbies_count || 0)}</div>
+                <div style="font-size:11px;color:${Number(s.reports_count) > 0 ? '#f87171' : 'var(--text-muted)'};font-weight:700;margin-top:2px;">Жалоб: ${Number(s.reports_count || 0)}</div>
+                ${reportsHtml}
+              </td>
+              <td style="padding: 12px; text-align: right; white-space: nowrap;">
+                ${approveLabel ? `<button type="button" data-action="verify-restore" data-spot-id="${safeId}" class="btn" style="width:auto;padding:5px 9px;font-size:11px;background:#059669;margin-right:4px;">${approveLabel}</button>` : ''}
+                <button type="button" data-action="edit-spot" data-spot-id="${safeId}" class="btn btn-secondary" style="width:auto;padding:5px 9px;font-size:11px;margin-right:4px;">✏️ Редактировать</button>
+                ${!isDeletedOrMerged ? `<button type="button" data-action="merge-spot" data-spot-id="${safeId}" class="btn btn-secondary" style="width:auto;padding:5px 9px;font-size:11px;margin-right:4px;">🔗 Склеить</button>` : ''}
+                ${s.status !== 'DELETED_BY_ADMIN' && s.status !== 'MERGED' ? `<button type="button" data-action="delete-spot" data-spot-id="${safeId}" class="btn btn-secondary" style="width:auto;padding:5px 9px;font-size:11px;color:#f87171;">🗑️ Удалить</button>` : ''}
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        console.error('loadAdminCommunitySpots error:', err);
+        if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="padding: 20px; text-align: center; color: #f87171;">Ошибка загрузки народных площадок</td></tr>`;
+      }
+    }
+
+    async function approveOrRestoreSpot(spotId, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/community-spots/${encodeURIComponent(spotId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'ACTIVE', is_verified: true, clearReports: true }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          showAlert(data.message || 'Площадка одобрена и активна', 'success');
+          await loadAdminCommunitySpots();
+        } else {
+          showAlert(data.message || 'Не удалось обновить площадку', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка сети при одобрении площадки', 'error');
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    let editingSpotId = null;
+    function openAdminSpotEditModal(spotId) {
+      const spot = adminCommunitySpotsMap.get(spotId);
+      if (!spot) return;
+      editingSpotId = spotId;
+      document.getElementById('adminSpotEditName').value = spot.name || '';
+      document.getElementById('adminSpotEditDesc').value = spot.description || '';
+      document.getElementById('adminSpotEditAddr').value = spot.address || '';
+      document.getElementById('adminSpotEditSports').value = Array.isArray(spot.sports) ? spot.sports.join(', ') : '';
+      document.getElementById('adminSpotEditVerified').checked = Boolean(spot.is_verified);
+      document.getElementById('adminSpotEditModal').style.display = 'flex';
+    }
+
+    function closeAdminSpotEditModal() {
+      editingSpotId = null;
+      document.getElementById('adminSpotEditModal').style.display = 'none';
+    }
+
+    async function submitAdminSpotEdit() {
+      if (!editingSpotId) return;
+      const name = String(document.getElementById('adminSpotEditName')?.value || '').trim();
+      const description = String(document.getElementById('adminSpotEditDesc')?.value || '').trim();
+      const address = String(document.getElementById('adminSpotEditAddr')?.value || '').trim();
+      const sportsRaw = String(document.getElementById('adminSpotEditSports')?.value || '');
+      const sports = sportsRaw.split(',').map((s) => s.trim()).filter(Boolean);
+      const is_verified = Boolean(document.getElementById('adminSpotEditVerified')?.checked);
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/community-spots/${encodeURIComponent(editingSpotId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ name, description, address, sports, is_verified }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          closeAdminSpotEditModal();
+          showAlert(data.message || 'Площадка сохранена', 'success');
+          await loadAdminCommunitySpots();
+        } else {
+          showAlert(data.message || 'Ошибка сохранения площадки', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка сети при сохранении площадки', 'error');
+      }
+    }
+
+    let mergingSpotId = null;
+    function openAdminSpotMergeModal(spotId) {
+      const spot = adminCommunitySpotsMap.get(spotId);
+      if (!spot) return;
+      mergingSpotId = spotId;
+      document.getElementById('adminSpotMergeSourceName').innerText = `${spot.name} (${spot.id})`;
+      const select = document.getElementById('adminSpotMergeTargetSelect');
+      const candidates = Array.from(adminCommunitySpotsMap.values()).filter(
+        (cand) => cand.id !== spotId && cand.status === 'ACTIVE'
+      );
+      select.innerHTML = candidates.length
+        ? candidates.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${escapeHtml(c.address || 'без адреса')})</option>`).join('')
+        : '<option value="">Нет доступных ACTIVE точек</option>';
+      document.getElementById('adminSpotMergeModal').style.display = 'flex';
+    }
+
+    function closeAdminSpotMergeModal() {
+      mergingSpotId = null;
+      document.getElementById('adminSpotMergeModal').style.display = 'none';
+    }
+
+    async function submitAdminSpotMerge() {
+      if (!mergingSpotId) return;
+      const targetSpotId = String(document.getElementById('adminSpotMergeTargetSelect')?.value || '').trim();
+      if (!targetSpotId) {
+        showAlert('Выберите целевую точку для слияния', 'error');
+        return;
+      }
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/community-spots/${encodeURIComponent(mergingSpotId)}/merge`, {
+          method: 'POST',
+          body: JSON.stringify({ targetSpotId }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          closeAdminSpotMergeModal();
+          showAlert(data.message || 'Точки объединены', 'success');
+          await loadAdminCommunitySpots();
+        } else {
+          showAlert(data.message || 'Не удалось объединить точки', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка сети при слиянии точек', 'error');
+      }
+    }
+
+    async function deleteAdminCommunitySpot(spotId, btnEl) {
+      if (!confirm('Удалить эту народную площадку как администратор (DELETED_BY_ADMIN)?')) return;
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await adminFetch(`${API_BASE}/admin/community-spots/${encodeURIComponent(spotId)}`, {
+          method: 'DELETE',
+        });
+        const data = await res.json();
+        if (data.success) {
+          showAlert(data.message || 'Площадка удалена', 'success');
+          await loadAdminCommunitySpots();
+        } else {
+          showAlert(data.message || 'Ошибка удаления площадки', 'error');
+        }
+      } catch (err) {
+        showAlert('Ошибка сети при удалении площадки', 'error');
       } finally {
         if (btnEl) btnEl.disabled = false;
       }
@@ -6966,6 +7262,53 @@
       <div style="display: flex; gap: 10px;">
         <button type="button" class="btn" style="flex: 1;" onclick="submitReliabilityAdjust()">💾 Применить</button>
         <button type="button" class="btn btn-secondary" style="width: auto;" onclick="closeReliabilityAdjustModal()">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Edit Community Spot -->
+  <div id="adminSpotEditModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.75); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(4px); padding: 20px;">
+    <div style="width: 100%; max-width: 460px; background: #0f172a; border: 1px solid rgba(56,189,248,0.4); border-radius: 16px; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);">
+      <h3 style="margin: 0 0 14px 0; color: #fff; font-size: 16px;">✏️ Редактирование народной площадки</h3>
+      <div class="form-group" style="margin-bottom: 10px;">
+        <label>Название</label>
+        <input type="text" id="adminSpotEditName" maxlength="60">
+      </div>
+      <div class="form-group" style="margin-bottom: 10px;">
+        <label>Описание</label>
+        <textarea id="adminSpotEditDesc" rows="3" maxlength="300" style="width:100%;padding:8px;border-radius:8px;background:rgba(15,23,42,0.8);border:1px solid rgba(255,255,255,0.15);color:#fff;"></textarea>
+      </div>
+      <div class="form-group" style="margin-bottom: 10px;">
+        <label>Адрес</label>
+        <input type="text" id="adminSpotEditAddr" maxlength="160">
+      </div>
+      <div class="form-group" style="margin-bottom: 12px;">
+        <label>Виды спорта (через запятую)</label>
+        <input type="text" id="adminSpotEditSports" placeholder="football, basketball">
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;margin-bottom:16px;font-size:13px;color:#e5e7eb;cursor:pointer;">
+        <input type="checkbox" id="adminSpotEditVerified" style="width:auto;">
+        <span>Подтверждена администратором (is_verified)</span>
+      </label>
+      <div style="display: flex; gap: 10px;">
+        <button type="button" class="btn" style="flex: 1;" onclick="submitAdminSpotEdit()">💾 Сохранить</button>
+        <button type="button" class="btn btn-secondary" style="width: auto;" onclick="closeAdminSpotEditModal()">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Merge Community Spot -->
+  <div id="adminSpotMergeModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.75); z-index: 9999; align-items: center; justify-content: center; backdrop-filter: blur(4px); padding: 20px;">
+    <div style="width: 100%; max-width: 460px; background: #0f172a; border: 1px solid rgba(56,189,248,0.4); border-radius: 16px; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,0.6);">
+      <h3 style="margin: 0 0 6px 0; color: #fff; font-size: 16px;">🔗 Слияние дублирующейся точки</h3>
+      <div id="adminSpotMergeSourceName" style="font-size: 12px; color: var(--text-muted); margin-bottom: 14px;">—</div>
+      <div class="form-group" style="margin-bottom: 16px;">
+        <label>Целевая активная точка (куда перенести сборы и игры)</label>
+        <select id="adminSpotMergeTargetSelect" style="width:100%;padding:9px;border-radius:8px;background:rgba(15,23,42,0.8);border:1px solid rgba(255,255,255,0.15);color:#fff;"></select>
+      </div>
+      <div style="display: flex; gap: 10px;">
+        <button type="button" class="btn" style="flex: 1;" onclick="submitAdminSpotMerge()">🔗 Объединить</button>
+        <button type="button" class="btn btn-secondary" style="width: auto;" onclick="closeAdminSpotMergeModal()">Отмена</button>
       </div>
     </div>
   </div>

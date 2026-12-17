@@ -15,6 +15,7 @@ import { TeamsController } from '../controllers/teamsController';
 import { TournamentsController } from '../controllers/tournamentsController';
 import { MatchesController } from '../controllers/matchesController';
 import { ReliabilityController } from '../controllers/reliabilityController';
+import { CommunitySpotsController } from '../controllers/communitySpotsController';
 import { authenticateJwt, optionalAuthenticateJwt, requireAdmin } from '../middlewares/authMiddleware';
 import { authRateLimiter, lockRateLimiter, createContentRateLimiter } from '../middlewares/rateLimitMiddleware';
 import { requireFeature } from '../middlewares/featureMiddleware';
@@ -333,5 +334,20 @@ router.patch('/in-app-notifications/:id/read', authenticateJwt, InAppNotificatio
 router.get('/notifications', authenticateJwt, InAppNotificationsController.getMyNotifications as any);
 router.patch('/notifications/read-all', authenticateJwt, InAppNotificationsController.markAllAsRead as any);
 router.patch('/notifications/:id/read', authenticateJwt, InAppNotificationsController.markAsRead as any);
+
+// --- Community Spots ("Народные площадки в Сыграем") Routes ---
+router.get('/community-spots/nearby', optionalAuthenticateJwt, CommunitySpotsController.getNearbySpots as any);
+router.get('/community-spots', optionalAuthenticateJwt, CommunitySpotsController.getSpots as any);
+router.get('/community-spots/:id', optionalAuthenticateJwt, CommunitySpotsController.getSpotById as any);
+router.post('/community-spots', authenticateJwt, CommunitySpotsController.createSpot as any);
+router.patch('/community-spots/:id', authenticateJwt, CommunitySpotsController.updateSpot as any);
+router.delete('/community-spots/:id', authenticateJwt, CommunitySpotsController.deleteSpot as any);
+router.post('/community-spots/:id/report', authenticateJwt, CommunitySpotsController.reportSpot as any);
+
+// --- Admin Community Spots Post-Moderation Routes ---
+router.get('/admin/community-spots', authenticateJwt, requireAdmin, CommunitySpotsController.getAdminSpots as any);
+router.patch('/admin/community-spots/:id', authenticateJwt, requireAdmin, CommunitySpotsController.adminUpdateSpot as any);
+router.post('/admin/community-spots/:id/merge', authenticateJwt, requireAdmin, CommunitySpotsController.adminMergeSpot as any);
+router.delete('/admin/community-spots/:id', authenticateJwt, requireAdmin, CommunitySpotsController.adminDeleteSpot as any);
 
 export default router;

@@ -61,6 +61,8 @@ model User {
   givenAttendanceReviews    AttendanceReview[]     @relation("ReviewerAttendanceReviews")
   receivedAttendanceReviews AttendanceReview[]     @relation("TargetAttendanceReviews")
   lobbyOrganizerReports     LobbyOrganizerReport[]
+  communitySpots            CommunitySpot[]          @relation("CreatedCommunitySpots")
+  communitySpotReports      CommunitySpotReport[]
 
   @@index([reset_password_token])
   @@map("users")
@@ -78,7 +80,8 @@ model City {
   created_at   DateTime @default(now())
   updated_at   DateTime @updatedAt
 
-  grounds      Ground[]
+  grounds        Ground[]
+  communitySpots CommunitySpot[]
 
   @@index([is_active])
   @@map("cities")
@@ -412,6 +415,8 @@ model PickupLobby {
   skillLevel      SkillLevel         @default(ANY) @map("skill_level")
   groundId        String?            @map("ground_id")
   ground          Ground?            @relation(fields: [groundId], references: [id], onDelete: SetNull)
+  community_spot_id String?
+  communitySpot   CommunitySpot?     @relation(fields: [community_spot_id], references: [id], onDelete: SetNull)
   customLat       Float?             @map("custom_lat")
   customLng       Float?             @map("custom_lng")
   customAddress   String?            @map("custom_address")
@@ -435,6 +440,7 @@ model PickupLobby {
   @@index([status, endTime])
   @@index([creatorId, status, endTime])
   @@index([groundId, startTime])
+  @@index([community_spot_id])
   @@map("pickup_lobbies")
 }
 
@@ -687,6 +693,50 @@ model LobbyOrganizerReport {
 
   @@unique([lobby_id, reporter_id])
   @@map("lobby_organizer_reports")
+}
+
+model CommunitySpot {
+  id             String    @id @default(uuid())
+  creator_id     String
+  creator        User      @relation("CreatedCommunitySpots", fields: [creator_id], references: [id], onDelete: Cascade)
+  city_id        String?
+  cityRef        City?     @relation(fields: [city_id], references: [id], onDelete: SetNull)
+  name           String
+  description    String?
+  address        String?
+  lat            Float
+  lng            Float
+  sports         String[]
+  status         String    @default("ACTIVE") // "ACTIVE" | "HIDDEN_BY_REPORTS" | "DELETED_BY_AUTHOR" | "DELETED_BY_ADMIN" | "MERGED"
+  is_verified    Boolean   @default(false)
+  merged_into_id String?
+  games_count    Int       @default(0)
+  created_at     DateTime  @default(now())
+  updated_at     DateTime  @updatedAt
+  deleted_at     DateTime?
+
+  reports CommunitySpotReport[]
+  lobbies PickupLobby[]
+
+  @@index([status, city_id])
+  @@index([status, lat, lng])
+  @@index([creator_id, status, created_at])
+  @@map("community_spots")
+}
+
+model CommunitySpotReport {
+  id          String        @id @default(uuid())
+  spot_id     String
+  spot        CommunitySpot @relation(fields: [spot_id], references: [id], onDelete: Cascade)
+  reporter_id String
+  reporter    User          @relation(fields: [reporter_id], references: [id], onDelete: Cascade)
+  reason      String        // "NOT_EXISTS" | "DUPLICATE" | "PROFANITY_SPAM" | "OTHER"
+  comment     String?
+  created_at  DateTime      @default(now())
+
+  @@unique([spot_id, reporter_id])
+  @@index([spot_id])
+  @@map("community_spot_reports")
 }
 
 

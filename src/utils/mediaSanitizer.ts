@@ -86,6 +86,36 @@ export function validateEmblemConfig(rawConfig: any): { isValid: boolean; config
   };
 }
 
+export const PRESET_AVATAR_PATHS = [
+  '/avatars/00_default.svg',
+  '/avatars/19_variant.svg',
+  '/avatars/20_variant.svg',
+  '/avatars/18_variant.svg',
+  '/avatars/04_asian_woman_bob.svg',
+  '/avatars/13_teen_slavic_boy.svg',
+  '/avatars/15_teen_asian_boy.svg',
+  '/avatars/16_teen_asian_girl.svg',
+  '/avatars/01_slavic_man_beard.svg',
+  '/avatars/03_asian_man_glasses.svg',
+  '/avatars/02_slavic_woman_braid.svg',
+  '/avatars/05_slavic_man_moustache.svg',
+  '/avatars/14_teen_slavic_girl.svg',
+  '/avatars/07_asian_man_topknot.svg',
+  '/avatars/06_slavic_woman_waves.svg',
+  '/avatars/08_asian_woman_buns.svg',
+  '/avatars/11_child_asian_boy.svg',
+  '/avatars/12_child_asian_girl.svg',
+  '/avatars/09_child_slavic_boy.svg',
+  '/avatars/10_child_slavic_girl.svg',
+] as const;
+
+const PRESET_AVATAR_PATH_SET = new Set<string>(PRESET_AVATAR_PATHS);
+
+export function isValidPresetAvatarPath(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  return PRESET_AVATAR_PATH_SET.has(value.trim());
+}
+
 export function validateAndSanitizeFacePhoto(dataUrl: unknown): { isValid: boolean; sanitized: string; error?: string } {
   if (!dataUrl || typeof dataUrl !== 'string') {
     return {

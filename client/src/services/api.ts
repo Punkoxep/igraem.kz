@@ -1115,14 +1115,14 @@ class ApiService {
     });
   }
 
-  public async updateAvatar(avatarDataUrl: string | null): Promise<{
+  public async updateAvatar(avatar: string | null): Promise<{
     success: boolean;
     message?: string;
     data?: { user: UserProfile };
   }> {
     return this.request('/user/avatar', {
       method: 'PATCH',
-      body: JSON.stringify({ avatarDataUrl }),
+      body: JSON.stringify({ avatarDataUrl: avatar, avatar_url: avatar }),
     });
   }
 }

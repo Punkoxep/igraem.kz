@@ -31,7 +31,7 @@ import { FEATURES } from '../../config/features';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
 import { resolveFullLocationAddress, isGenericAddress } from '../../utils/geo';
 import { getSportConfig } from '../../config/sports';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -493,7 +493,14 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                 data-testid="lobby-organizer-banner"
                 className="bg-secondary rounded-[10px] px-3 py-2 flex items-center gap-3"
               >
-                <Avatar className="w-12 h-12 rounded-full shrink-0">
+                <Avatar className="w-12 h-12 rounded-full shrink-0 bg-mint-surface">
+                  {lobby.creator?.avatar_url && (
+                    <AvatarImage
+                      src={lobby.creator.avatar_url}
+                      alt={lobby.creator?.full_name || t.playMod.organizerFallback}
+                      className="object-cover"
+                    />
+                  )}
                   <AvatarFallback className="bg-mint-surface text-brand-dark font-bold text-base">
                     {getInitials(lobby.creator?.full_name, t.playMod.playerInitialFallback)}
                   </AvatarFallback>
@@ -635,7 +642,14 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                         className="p-2 bg-background border border-border rounded-[8px] flex items-center justify-between gap-2"
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <Avatar className="w-7 h-7 rounded-full shrink-0">
+                          <Avatar className="w-7 h-7 rounded-full shrink-0 bg-mint-surface">
+                            {p.user?.avatar_url && (
+                              <AvatarImage
+                                src={p.user.avatar_url}
+                                alt={p.user?.full_name || t.app.userFallback}
+                                className="object-cover"
+                              />
+                            )}
                             <AvatarFallback className="bg-secondary text-foreground text-xs font-semibold">
                               {getInitials(p.user?.full_name, t.playMod.playerInitialFallback)}
                             </AvatarFallback>
@@ -684,7 +698,14 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                       onClick={() => setSelectedParticipant(p)}
                       className="w-full py-2 flex items-center gap-3 text-left hover:opacity-80 transition-opacity cursor-pointer"
                     >
-                      <Avatar className="w-10 h-10 rounded-full shrink-0">
+                      <Avatar className="w-10 h-10 rounded-full shrink-0 bg-mint-surface">
+                        {p.user?.avatar_url && (
+                          <AvatarImage
+                            src={p.user.avatar_url}
+                            alt={p.user?.full_name || t.playMod.participantFallback}
+                            className="object-cover"
+                          />
+                        )}
                         <AvatarFallback className="bg-mint-surface text-brand-dark text-sm font-semibold">
                           {getInitials(p.user?.full_name, t.playMod.playerInitialFallback)}
                         </AvatarFallback>
@@ -900,7 +921,14 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
               <X className="w-4 h-4" />
             </button>
 
-            <Avatar className="w-14 h-14 mx-auto rounded-full">
+            <Avatar className="w-14 h-14 mx-auto rounded-full bg-mint-surface">
+              {selectedParticipant.user?.avatar_url && (
+                <AvatarImage
+                  src={selectedParticipant.user.avatar_url}
+                  alt={selectedParticipant.user?.full_name || t.playMod.participantFallback}
+                  className="object-cover"
+                />
+              )}
               <AvatarFallback className="bg-mint-surface text-brand-dark text-lg font-bold">
                 {getInitials(selectedParticipant.user?.full_name, t.playMod.playerInitialFallback)}
               </AvatarFallback>

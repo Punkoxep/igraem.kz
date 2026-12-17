@@ -40,7 +40,7 @@ import { calculateDistanceMeters } from '../utils/geo';
 import { MapView } from './MapView';
 import { FilterBar } from './FilterBar';
 import { OtherSportsSheet } from './play/OtherSportsSheet';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -610,7 +610,14 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                   data-testid="play-card-organizer"
                   className="flex items-center gap-2 pt-0.5"
                 >
-                  <Avatar className="w-8 h-8 rounded-full shrink-0">
+                  <Avatar className="w-8 h-8 rounded-full shrink-0 bg-mint-surface">
+                    {lobby.creator?.avatar_url && (
+                      <AvatarImage
+                        src={lobby.creator.avatar_url}
+                        alt={lobby.creator?.full_name || t.playMod.organizerFallback}
+                        className="object-cover"
+                      />
+                    )}
                     <AvatarFallback className="bg-mint-surface text-brand-dark text-xs font-semibold">
                       {getInitials(lobby.creator?.full_name, t.playMod.playerInitialFallback)}
                     </AvatarFallback>

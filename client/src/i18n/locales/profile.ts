@@ -32,6 +32,12 @@ export const profileRu = {
     unlocking: 'Открытие...',
     iin12DigitsHint: '12-значный номер ИИН',
     saveIinBtn: 'Сохранить ИИН',
+    avatarPickerTitle: 'Изменить аватар',
+    saveAvatarBtn: 'Сохранить аватар',
+    savingAvatarBtn: 'Сохранение...',
+    avatarSaveHint: 'Аватар изменится после сохранения',
+    avatarPresetOption: 'Вариант аватара {num}',
+    avatarSaveError: 'Не удалось сохранить аватар',
   },
 };
 
@@ -71,6 +77,12 @@ export const profileKk: ProfileLocale = {
     unlocking: 'Ашылуда...',
     iin12DigitsHint: '12 таңбалы ЖСН нөмірі',
     saveIinBtn: 'ЖСН сақтау',
+    avatarPickerTitle: 'Аватарды өзгерту',
+    saveAvatarBtn: 'Аватарды сақтау',
+    savingAvatarBtn: 'Сақталуда...',
+    avatarSaveHint: 'Аватар сақталғаннан кейін өзгереді',
+    avatarPresetOption: 'Аватар нұсқасы {num}',
+    avatarSaveError: 'Аватарды сақтау мүмкін болмады',
   },
 };
 
@@ -108,5 +120,11 @@ export const profileEn: ProfileLocale = {
     unlocking: 'Unlocking...',
     iin12DigitsHint: '12-digit IIN number',
     saveIinBtn: 'Save IIN',
+    avatarPickerTitle: 'Change avatar',
+    saveAvatarBtn: 'Save avatar',
+    savingAvatarBtn: 'Saving...',
+    avatarSaveHint: 'Your avatar will update after saving',
+    avatarPresetOption: 'Avatar option {num}',
+    avatarSaveError: 'Failed to save avatar',
   },
 };

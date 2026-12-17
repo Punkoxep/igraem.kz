@@ -28,9 +28,11 @@ import {
   localizeSportName,
 } from '../i18n/helpers';
 import { UserProfile, api } from '../services/api';
+import { FEATURES } from '../config/features';
 import { registerServiceWorkerAndSubscribe, unsubscribePush, isPushSupported } from '../utils/webPush';
 import { AdminEventsModal } from './events/AdminEventsModal';
 import { GroundRulesModal } from './GroundRulesModal';
+import { AvatarPickerModal } from './AvatarPickerModal';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
@@ -183,10 +185,16 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [newIssuesCount, setNewIssuesCount] = useState<number>(0);
 
-  // Full-avatar upload state
+  // Full-avatar upload / preset picker state
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [localAvatarPreview, setLocalAvatarPreview] = useState<string | null>(null);
+  const [isAvatarPickerOpen, setIsAvatarPickerOpen] = useState(false);
+  const [avatarPickerError, setAvatarPickerError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLocalAvatarPreview(null);
+  }, [userProfile?.avatar_url]);
 
   // Settings Toggles state & Web Push
   const [remindersEnabled, setRemindersEnabled] = useState<boolean>(userProfile?.notify_30min ?? false);
@@ -384,6 +392,31 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     }
   };
 
+  const handleSavePresetAvatar = async (avatarSrc: string) => {
+    if (isUploadingAvatar) return;
+    setIsUploadingAvatar(true);
+    setAvatarPickerError(null);
+    try {
+      const res = await api.updateAvatar(avatarSrc);
+      if (res.success && res.data?.user) {
+        setLocalAvatarPreview(res.data.user.avatar_url || avatarSrc);
+        onProfileUpdated?.(res.data.user);
+        setIsAvatarPickerOpen(false);
+        showToast(t.avatarUpdated, 'success');
+      } else {
+        const msg = localizeApiError(res.message, lang, t.profileMod.avatarSaveError);
+        setAvatarPickerError(msg);
+        showToast(msg, 'error');
+      }
+    } catch (err: any) {
+      const msg = localizeApiError(err?.message, lang, t.profileMod.avatarSaveError);
+      setAvatarPickerError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
   const targetVenue =
     (venues || []).find((v) => v.id === selectedGroundId) ||
     (venues && venues[0]) || { title: t.profileMod.fallbackVenueTitle };
@@ -511,14 +544,16 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
 
       {/* CARD 1: Clickable Full-Area Avatar + Name + City + 2 Stat Cards (#4197:18045) */}
       <div className="bg-background rounded-[10px] py-4 px-6 flex flex-col items-center gap-3">
-        <input
-          ref={avatarInputRef}
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          data-testid="profile-avatar-file-input"
-          onChange={handleAvatarFileChange}
-          className="hidden"
-        />
+        {FEATURES.CUSTOM_AVATAR_UPLOAD_ENABLED && (
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            data-testid="profile-avatar-file-input"
+            onChange={handleAvatarFileChange}
+            className="hidden"
+          />
+        )}
 
         <button
           type="button"
@@ -526,10 +561,17 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           aria-label={t.changeAvatar}
           title={t.changeAvatar}
           disabled={isUploadingAvatar}
-          onClick={() => avatarInputRef.current?.click()}
+          onClick={() => {
+            if (FEATURES.CUSTOM_AVATAR_UPLOAD_ENABLED) {
+              avatarInputRef.current?.click();
+            } else {
+              setAvatarPickerError(null);
+              setIsAvatarPickerOpen(true);
+            }
+          }}
           className="relative w-[120px] h-[120px] rounded-full cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-70 shrink-0"
         >
-          <Avatar className="w-[120px] h-[120px] rounded-full">
+          <Avatar className="w-[120px] h-[120px] rounded-full bg-mint-surface">
             {avatarSrc && (
               <AvatarImage
                 src={avatarSrc}
@@ -1007,6 +1049,23 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
         onClose={() => setIsRulesModalOpen(false)}
         currentLang={currentLang}
       />
+
+      {/* Preset Avatar Picker Modal (#4234:4170) */}
+      {!FEATURES.CUSTOM_AVATAR_UPLOAD_ENABLED && (
+        <AvatarPickerModal
+          isOpen={isAvatarPickerOpen}
+          currentAvatarUrl={avatarSrc}
+          currentLang={lang}
+          isSaving={isUploadingAvatar}
+          errorMessage={avatarPickerError}
+          onClose={() => {
+            if (!isUploadingAvatar) {
+              setIsAvatarPickerOpen(false);
+            }
+          }}
+          onSave={handleSavePresetAvatar}
+        />
+      )}
     </div>
   );
 };

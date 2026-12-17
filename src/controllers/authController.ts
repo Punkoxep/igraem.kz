@@ -6,7 +6,7 @@ import { OAuth2Client } from 'google-auth-library';
 import { prisma } from '../config/prisma';
 import { ENV } from '../config/env';
 import { validateIIN, formatRKPhone } from '../utils/iinValidator';
-import { validateAndSanitizeFacePhoto } from '../utils/mediaSanitizer';
+import { validateAndSanitizeFacePhoto, isValidPresetAvatarPath } from '../utils/mediaSanitizer';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { sendPasswordResetEmail, sendEmailVerificationCode } from '../services/emailService';
 
@@ -545,6 +545,7 @@ export class AuthController {
           phone_number: true,
           full_name: true,
           email: true,
+          avatar_url: true,
           birth_date: true,
           gender: true,
           role: true,
@@ -965,25 +966,29 @@ export class AuthController {
   }
 
   /**
-   * Update avatar photo for authenticated user (Canvas-sanitized WebP/JPEG)
+   * Update avatar for authenticated user (whitelisted Figma preset path or Canvas-sanitized WebP/JPEG)
    * PATCH /api/v1/user/avatar or POST /api/v1/user/avatar
    */
   public static async updateAvatar(req: AuthenticatedRequest, res: Response) {
     try {
       if (!req.user) return res.status(401).json({ success: false, message: 'Не авторизован' });
 
-      const rawAvatar = req.body?.avatarDataUrl ?? req.body?.avatar_url;
+      const rawAvatar = req.body?.avatarDataUrl ?? req.body?.avatar_url ?? req.body?.avatarUrl;
       let sanitizedAvatar: string | null = null;
 
       if (rawAvatar !== null && rawAvatar !== undefined && String(rawAvatar).trim() !== '') {
-        const validation = validateAndSanitizeFacePhoto(rawAvatar);
-        if (!validation.isValid) {
-          return res.status(400).json({
-            success: false,
-            message: validation.error || 'Некорректный формат изображения',
-          });
+        if (isValidPresetAvatarPath(rawAvatar)) {
+          sanitizedAvatar = rawAvatar.trim();
+        } else {
+          const validation = validateAndSanitizeFacePhoto(rawAvatar);
+          if (!validation.isValid) {
+            return res.status(400).json({
+              success: false,
+              message: validation.error || 'Недопустимый формат аватара',
+            });
+          }
+          sanitizedAvatar = validation.sanitized;
         }
-        sanitizedAvatar = validation.sanitized;
       }
 
       const updatedUser = await prisma.user.update({

@@ -1648,7 +1648,14 @@ export const App: React.FC = () => {
   if (userProfile?.is_blocked) {
     return (
       <div className="app-container" data-testid="banned-user-container">
-        <BannedUserScreen />
+        <BannedUserScreen
+          userProfile={userProfile}
+          currentCity={currentCity}
+          cities={availableCities}
+          onSelectCity={handleSelectCity}
+          currentLang={currentLang}
+          onLogout={handleLogout}
+        />
       </div>
     );
   }

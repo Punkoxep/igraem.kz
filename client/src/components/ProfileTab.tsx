@@ -18,7 +18,7 @@ import {
   Trophy,
   Pencil,
 } from 'lucide-react';
-import { CityName, Venue } from '../types';
+import { CityName, RestrictionScope, Venue } from '../types';
 import { Language, LANGUAGE_NAMES, translations } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
 import {
@@ -27,12 +27,14 @@ import {
   localizeCityName,
   localizeSportName,
 } from '../i18n/helpers';
+import { formatShortDate, formatTimeHHMM } from '../i18n/dateFormat';
 import { UserProfile, api } from '../services/api';
 import { FEATURES } from '../config/features';
 import { registerServiceWorkerAndSubscribe, unsubscribePush, isPushSupported } from '../utils/webPush';
 import { AdminEventsModal } from './events/AdminEventsModal';
 import { GroundRulesModal } from './GroundRulesModal';
 import { AvatarPickerModal } from './AvatarPickerModal';
+import { ReliabilityBadge } from './ReliabilityBadge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
@@ -81,6 +83,12 @@ interface ProfileTabProps {
   onOpenTournaments?: () => void;
   /** Обработчик открытия страницы конкретной команды */
   onOpenTeam?: (teamId: string) => void;
+  /** Обработчик открытия модального окна подробностей ограничения */
+  onOpenRestrictionModal?: (info: {
+    scope?: RestrictionScope;
+    reason?: string | null;
+    blockedUntil?: string | null;
+  }) => void;
 }
 
 const SPORT_EMOJI_MAP: Record<string, string> = {
@@ -162,6 +170,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
   onProfileUpdated,
   bookings = [],
   venues = [],
+  onOpenRestrictionModal,
 }) => {
   const { lang, t } = useLanguage(currentLang);
 
@@ -446,17 +455,28 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
     return SPORT_EMOJI_MAP[best] || '⚽️';
   }, [bookings]);
 
-  // Check if user has active booking restriction
+  // Check if user has active booking/lobby/global restriction
   const isUserRestricted = useMemo(() => {
     if (!userProfile) return null;
+    if (userProfile.active_restriction) {
+      return {
+        scope: userProfile.active_restriction.scope as RestrictionScope,
+        reason: userProfile.active_restriction.reason
+          ? localizeApiError(userProfile.active_restriction.reason, lang, t.bookingRestricted.defaultReason)
+          : t.bookingRestricted.defaultReason,
+        blockedUntil: userProfile.active_restriction.blocked_until || null,
+      };
+    }
     if (userProfile.is_blocked) {
       return {
+        scope: 'GLOBAL' as RestrictionScope,
         reason: t.profileMod.adminBanReason,
         blockedUntil: userProfile.banned_until,
       };
     }
     if (userProfile.is_banned && userProfile.banned_until && new Date(userProfile.banned_until) > new Date()) {
       return {
+        scope: 'BOOKING' as RestrictionScope,
         reason: t.bookingRestricted.defaultReason,
         blockedUntil: userProfile.banned_until,
       };
@@ -465,6 +485,7 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
       const active = userProfile.userBans.find((b) => new Date(b.banned_until) > new Date());
       if (active) {
         return {
+          scope: 'BOOKING' as RestrictionScope,
           reason: active.reason
             ? localizeApiError(active.reason, lang, t.bookingRestricted.defaultReason)
             : t.bookingRestricted.defaultReason,
@@ -477,19 +498,10 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
 
   const restrictionUntilStr = useMemo(() => {
     if (!isUserRestricted?.blockedUntil) return null;
-    try {
-      const d = new Date(isUserRestricted.blockedUntil);
-      if (isNaN(d.getTime())) return isUserRestricted.blockedUntil;
-      const day = String(d.getDate()).padStart(2, '0');
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const year = d.getFullYear();
-      const hours = String(d.getHours()).padStart(2, '0');
-      const minutes = String(d.getMinutes()).padStart(2, '0');
-      return `${day}.${month}.${year}, ${hours}:${minutes}`;
-    } catch {
-      return isUserRestricted.blockedUntil;
-    }
-  }, [isUserRestricted]);
+    const d = new Date(isUserRestricted.blockedUntil);
+    if (isNaN(d.getTime())) return isUserRestricted.blockedUntil;
+    return `${formatShortDate(d, lang)}, ${formatTimeHHMM(d)}`;
+  }, [isUserRestricted, lang]);
 
   // Check privileged RBAC roles (only shown to admins/schools/testers)
   const userRoles: string[] = Array.isArray(userProfile?.roles)
@@ -522,24 +534,43 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
         </Alert>
       )}
 
-      {/* Ban / Restriction Warning Banner (only shown if restricted) */}
+      {/* Ban / Restriction Warning Banner (clickable to reopen ban details modal) */}
       {isUserRestricted && (
-        <Alert className="bg-warning-surface border-warning-foreground/20 text-warning-foreground rounded-[10px]">
-          <ShieldAlert className="w-4 h-4 text-warning-foreground" />
-          <AlertDescription className="space-y-1 text-xs">
-            <div className="font-semibold">
-              {t.bookingRestricted.title}
+        <button
+          type="button"
+          data-testid="profile-restriction-banner"
+          onClick={() =>
+            onOpenRestrictionModal?.({
+              scope: isUserRestricted.scope,
+              reason: isUserRestricted.reason,
+              blockedUntil: isUserRestricted.blockedUntil,
+            })
+          }
+          className="w-full text-left bg-destructive-soft border border-destructive/25 text-destructive rounded-[10px] p-3 flex items-start gap-2.5 hover:bg-destructive/15 transition-colors cursor-pointer"
+        >
+          <ShieldAlert className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0 space-y-0.5 text-xs">
+            <div className="font-bold">
+              {isUserRestricted.scope === 'GLOBAL'
+                ? t.banned.scopeGlobalTitle
+                : isUserRestricted.scope === 'LOBBY'
+                ? t.banned.scopeLobbyTitle
+                : t.banned.scopeBookingTitle}
             </div>
-            <div className="leading-relaxed">
+            <div className="leading-snug text-destructive/90 line-clamp-2">
               {isUserRestricted.reason || t.bookingRestricted.desc}
             </div>
-            {restrictionUntilStr && (
-              <div className="font-medium">
-                {t.bookingRestricted.until} {restrictionUntilStr}
-              </div>
-            )}
-          </AlertDescription>
-        </Alert>
+            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] font-medium">
+              <span>
+                {restrictionUntilStr
+                  ? `${t.bookingRestricted.until} ${restrictionUntilStr}`
+                  : t.banned.permanentLabel}
+              </span>
+              <span className="underline shrink-0">{t.banned.profileBannerHint}</span>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 shrink-0 text-destructive/80 mt-0.5" />
+        </button>
       )}
 
       {/* CARD 1: Clickable Full-Area Avatar + Name + City + 2 Stat Cards (#4197:18045) */}
@@ -603,6 +634,21 @@ export const ProfileTab: React.FC<ProfileTabProps> = ({
           <p className="text-sm font-normal text-muted-foreground text-center">
             {localizeCityName(currentCity, lang)}
           </p>
+          {userProfile && (
+            <div className="pt-1">
+              <ReliabilityBadge
+                rating={userProfile.rating}
+                score={userProfile.reliability_score}
+                isNewbie={userProfile.is_newbie}
+                userId={userProfile.id}
+                userName={displayName}
+                isOwn={true}
+                size="md"
+                currentLang={lang}
+                testId="profile-reliability-badge"
+              />
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-3 w-full">

@@ -138,4 +138,34 @@ export const ERROR_PATTERN_TRANSLATIONS: Array<{
     kk: 'Желі қатесі. Қосылымды тексеріңіз',
     en: 'Network error. Please check your connection',
   },
+  {
+    pattern: /отметка явки.*уже отправлена/i,
+    kk: 'Бұл жиын бойынша қатысу белгісі жіберілген',
+    en: 'Attendance for this game has already been submitted',
+  },
+  {
+    pattern: /недостаточн.*рейтинг|низкий рейтинг/i,
+    kk: 'Бұл жиынға қосылу үшін сенімділік рейтингі жеткіліксіз',
+    en: 'Your reliability rating is too low for this game',
+  },
+  {
+    pattern: /создание и участие в сборах.*ограничен|пауз.*сыграем/i,
+    kk: '«Ойнайық» жиындарын құру және қатысу уақытша шектелген',
+    en: 'Creating and joining pickup games is temporarily restricted',
+  },
+  {
+    pattern: /оспаривание.*уже отправлен/i,
+    kk: 'Даулау бұрын жіберілген',
+    en: 'A dispute has already been submitted',
+  },
+  {
+    pattern: /окно.*оспаривания.*закрыт|срок оспаривания истёк/i,
+    kk: 'Даулау мерзімі аяқталды',
+    en: 'The dispute window has closed',
+  },
+  {
+    pattern: /неявка.*бронь|неявка на игру|неявка организатора/i,
+    kk: 'Ойынға немесе броньға келмеу',
+    en: 'No-show penalty',
+  },
 ];

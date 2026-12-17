@@ -17,7 +17,8 @@ const FEATURE_DEFINITIONS: FeatureDefinition[] = [
 ];
 
 export const FEATURES = {
-  RATINGS_ENABLED: false,
+  USER_RATING_ENABLED: true,
+  GROUND_RATING_ENABLED: false,
   CUSTOM_AVATAR_UPLOAD_ENABLED: false,
   EVENTS_TOURNAMENTS: FEATURE_DEFINITIONS[0],
 } as const;

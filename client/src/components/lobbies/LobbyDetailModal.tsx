@@ -19,23 +19,27 @@ import {
   Loader2,
   Lock,
   Phone,
-  Star,
+  ShieldCheck,
+  AlertTriangle,
+  UserCheck,
+  UserX,
 } from 'lucide-react';
-import { PickupLobby, LobbyParticipant, LobbyMessage } from '../../types';
+import { PickupLobby, LobbyParticipant, LobbyMessage, RestrictionScope } from '../../types';
 import { Language } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { formatTemplate, localizeApiError } from '../../i18n/helpers';
 import { formatFullDate, formatTimeHHMM } from '../../i18n/dateFormat';
 import { api, UserProfile } from '../../services/api';
-import { FEATURES } from '../../config/features';
 import { sanitizeAndValidateInput } from '../../utils/sanitize';
 import { resolveFullLocationAddress, isGenericAddress } from '../../utils/geo';
 import { getSportConfig } from '../../config/sports';
+import { ReliabilityBadge } from '../ReliabilityBadge';
+import { ReliabilityInfoModal } from '../ReliabilityInfoModal';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Checkbox } from '@/components/ui/checkbox';
+import { Textarea } from '@/components/ui/textarea';
 
 interface LobbyDetailModalProps {
   isOpen: boolean;
@@ -44,6 +48,12 @@ interface LobbyDetailModalProps {
   currentUser: UserProfile | null;
   userCoords?: { lat: number; lng: number } | null;
   onLobbyUpdated?: (updatedLobby: PickupLobby) => void;
+  onRestricted?: (info: {
+    scope?: RestrictionScope;
+    reason?: string | null;
+    blockedUntil?: string | null;
+  }) => void;
+  onProfileRefresh?: () => void;
   currentLang?: Language;
 }
 
@@ -61,6 +71,8 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
   currentUser,
   userCoords,
   onLobbyUpdated,
+  onRestricted,
+  onProfileRefresh,
   currentLang,
 }) => {
   const { lang, t } = useLanguage(currentLang);
@@ -78,9 +90,20 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const [isVerifying, setIsVerifying] = useState(false);
-  const [attendedIds, setAttendedIds] = useState<string[]>([]);
-  const [isSubmittingVerify, setIsSubmittingVerify] = useState(false);
+  const [attendanceMap, setAttendanceMap] = useState<Record<string, 'ATTENDED' | 'ABSENT'>>({});
+  const [isConfirmingAttendance, setIsConfirmingAttendance] = useState(false);
+  const [isSubmittingAttendance, setIsSubmittingAttendance] = useState(false);
+
+  const [lowRatingError, setLowRatingError] = useState<{
+    requiredRating: number;
+    currentRating: number;
+  } | null>(null);
+  const [isOwnReliabilityModalOpen, setIsOwnReliabilityModalOpen] = useState(false);
+
+  const [isReportOrgOpen, setIsReportOrgOpen] = useState(false);
+  const [organizerReportReason, setOrganizerReportReason] = useState('');
+  const [isSubmittingOrgReport, setIsSubmittingOrgReport] = useState(false);
+  const [organizerReported, setOrganizerReported] = useState(false);
 
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
   const [selectedParticipant, setSelectedParticipant] = useState<LobbyParticipant | null>(null);
@@ -158,6 +181,12 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
     setError(null);
     setUnlockMessage(null);
     setSuccessToast(null);
+    setAttendanceMap({});
+    setIsConfirmingAttendance(false);
+    setLowRatingError(null);
+    setIsReportOrgOpen(false);
+    setOrganizerReportReason('');
+    setOrganizerReported(false);
     fetchLobby();
 
     const interval = setInterval(() => {
@@ -180,6 +209,25 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
 
     return () => clearInterval(interval);
   }, [isOpen, lobbyId, isApproved]);
+
+  useEffect(() => {
+    if (!lobby?.participants) return;
+    const otherApproved = lobby.participants.filter(
+      (p) => p.status === 'APPROVED' && p.userId !== lobby.creatorId
+    );
+    if (otherApproved.length === 0) return;
+    setAttendanceMap((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const p of otherApproved) {
+        if (!next[p.userId]) {
+          next[p.userId] = 'ATTENDED';
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [lobby?.id, lobby?.creatorId, lobby?.participants]);
 
   useEffect(() => {
     if (activeTab === 'chat' && chatBottomRef.current) {
@@ -208,6 +256,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
   const handleRequestJoin = async () => {
     if (!lobby) return;
     setError(null);
+    setLowRatingError(null);
     try {
       const res = await api.requestJoinLobby(lobby.id);
       if (res.success) {
@@ -218,7 +267,24 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
         setError(localizeApiError(res.message, lang, t.playMod.joinRequestError));
       }
     } catch (err: any) {
-      setError(localizeApiError(err?.message, lang, t.playMod.networkError));
+      const errCode = err?.error || err?.data?.error;
+      if (errCode === 'LOW_RELIABILITY_SCORE') {
+        const reqScore = lobby.min_reliability ?? 0;
+        const curScore = currentUser?.reliability_score ?? 100;
+        setLowRatingError({
+          requiredRating: Number(err?.required_rating ?? err?.data?.required_rating ?? reqScore / 20),
+          currentRating: Number(err?.current_rating ?? err?.data?.current_rating ?? curScore / 20),
+        });
+      } else if (errCode === 'LOBBY_COOLDOWN' || errCode === 'BOOKING_BLOCKED') {
+        onClose();
+        onRestricted?.({
+          scope: err?.scope || err?.data?.scope || (errCode === 'LOBBY_COOLDOWN' ? 'LOBBY' : 'BOOKING'),
+          reason: err?.reason || err?.data?.reason || err?.message,
+          blockedUntil: err?.blocked_until || err?.data?.blocked_until,
+        });
+      } else {
+        setError(localizeApiError(err?.message, lang, t.playMod.networkError));
+      }
     }
   };
 
@@ -365,33 +431,54 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
     }
   };
 
-  const handleStartVerify = () => {
-    if (!lobby) return;
-    setAttendedIds(approvedParticipants.map((p) => p.userId));
-    setIsVerifying(true);
-  };
-
-  const toggleAttended = (userId: string) => {
-    setAttendedIds((prev) =>
-      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
-    );
-  };
-
-  const handleCompleteVerify = async () => {
-    if (!lobby) return;
-    setIsSubmittingVerify(true);
+  const handleSubmitAttendance = async () => {
+    if (!lobby || isSubmittingAttendance) return;
+    setIsSubmittingAttendance(true);
+    setError(null);
     try {
-      const res = await api.verifyLobbyGame(lobby.id, attendedIds);
+      const payloadMap: Record<string, 'ATTENDED' | 'ABSENT'> = {};
+      const otherApproved = approvedParticipants.filter((p) => p.userId !== lobby.creatorId);
+      for (const p of otherApproved) {
+        payloadMap[p.userId] = attendanceMap[p.userId] || 'ATTENDED';
+      }
+      const res = await api.verifyLobbyGame(lobby.id, payloadMap);
       if (res.success) {
-        setIsVerifying(false);
+        setIsConfirmingAttendance(false);
+        setSuccessToast(t.playMod.attendanceSavedToast);
+        setTimeout(() => setSuccessToast(null), 4000);
         await fetchLobby(true);
+        onProfileRefresh?.();
       } else {
         setError(localizeApiError(res.message, lang, t.playMod.verifyError));
       }
     } catch (err: any) {
       setError(localizeApiError(err?.message, lang, t.playMod.networkError));
     } finally {
-      setIsSubmittingVerify(false);
+      setIsSubmittingAttendance(false);
+    }
+  };
+
+  const handleReportOrganizerNoShow = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lobby || isSubmittingOrgReport) return;
+    setIsSubmittingOrgReport(true);
+    setError(null);
+    try {
+      const res = await api.reportOrganizerNoShow(lobby.id, organizerReportReason.trim() || undefined);
+      if (res.success) {
+        setOrganizerReported(true);
+        setIsReportOrgOpen(false);
+        setOrganizerReportReason('');
+        setSuccessToast(t.playMod.reportOrganizerSent);
+        setTimeout(() => setSuccessToast(null), 4000);
+        await fetchLobby(true);
+      } else {
+        setError(localizeApiError(res.message, lang, t.playMod.reportOrganizerError));
+      }
+    } catch (err: any) {
+      setError(localizeApiError(err?.message, lang, t.playMod.reportOrganizerError));
+    } finally {
+      setIsSubmittingOrgReport(false);
     }
   };
 
@@ -419,10 +506,48 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
       (!isGenericAddress(lobby.customAddress) ? lobby.customAddress : null) ||
       t.playMod.pointOnMap;
 
-  const unlockWindowStart = new Date(new Date(lobby.startTime).getTime() - 30 * 60 * 1000);
-  const unlockWindowEnd = new Date(lobby.endTime);
+  const startMs = startDate.getTime();
+  const endMs = new Date(lobby.endTime).getTime();
+  const nowMs = currentTime.getTime();
+  const unlockWindowStart = new Date(startMs - 30 * 60 * 1000);
+  const unlockWindowEnd = new Date(endMs);
   const isWithinUnlockWindow = currentTime >= unlockWindowStart && currentTime <= unlockWindowEnd;
-  const canVerify = currentTime.getTime() >= startDate.getTime() - 30 * 60 * 1000;
+
+  const otherApprovedParticipants = approvedParticipants.filter(
+    (p) => p.userId !== lobby.creatorId
+  );
+  const isInAttendanceWindow =
+    !Number.isNaN(startMs) &&
+    !Number.isNaN(endMs) &&
+    nowMs >= startMs - 30 * 60 * 1000 &&
+    nowMs <= endMs + 24 * 60 * 60 * 1000;
+  const isInOrganizerReportWindow =
+    !isCreator &&
+    isApproved &&
+    lobby.status !== 'CANCELLED' &&
+    !lobby.attendance_marked_at &&
+    !Number.isNaN(startMs) &&
+    !Number.isNaN(endMs) &&
+    nowMs >= startMs + 15 * 60 * 1000 &&
+    nowMs <= endMs + 24 * 60 * 60 * 1000;
+
+  const requiredMinScore = lobby.min_reliability ?? 0;
+  const currentUserScore = currentUser?.reliability_score;
+  const isBelowMinRating = Boolean(
+    !isCreator &&
+      !currentParticipant &&
+      requiredMinScore > 0 &&
+      typeof currentUserScore === 'number' &&
+      currentUserScore < requiredMinScore
+  );
+  const activeLowRatingWarning = lowRatingError
+    ? lowRatingError
+    : isBelowMinRating
+    ? {
+        requiredRating: requiredMinScore / 20,
+        currentRating: (currentUserScore ?? 100) / 20,
+      }
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/50 backdrop-blur-[1px] animate-fade-in">
@@ -505,19 +630,26 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                     {getInitials(lobby.creator?.full_name, t.playMod.playerInitialFallback)}
                   </AvatarFallback>
                 </Avatar>
-                <div className="min-w-0 flex-1 flex flex-col justify-center">
+                <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
                   <div
                     data-testid="lobby-organizer-name"
                     className="text-base font-semibold text-foreground leading-6 truncate"
                   >
                     {lobby.creator?.full_name || t.playMod.organizerFallback}
                   </div>
-                  {FEATURES.RATINGS_ENABLED && (
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
-                      <span>5.0</span>
-                    </div>
-                  )}
+                  <div className="flex items-center">
+                    <ReliabilityBadge
+                      rating={lobby.creator?.rating}
+                      score={lobby.creator?.reliability_score}
+                      isNewbie={lobby.creator?.is_newbie}
+                      userId={lobby.creatorId}
+                      userName={lobby.creator?.full_name}
+                      isOwn={isCreator}
+                      size="sm"
+                      currentLang={lang}
+                      testId="lobby-organizer-rating"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -562,6 +694,54 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                   {approvedParticipants.length} {t.play.of} {lobby.targetPlayers}
                 </div>
               </div>
+
+              {/* Минимальный порог рейтинга (если установлен > 0) */}
+              {requiredMinScore > 0 && (
+                <div
+                  data-testid="lobby-detail-min-rating"
+                  className="bg-mint-surface border border-primary/20 rounded-[10px] px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-brand-dark">
+                    <ShieldCheck className="w-4 h-4 text-primary shrink-0" />
+                    <span>{t.playMod.minRatingLabel}</span>
+                  </div>
+                  <span className="text-xs font-bold text-brand-dark">
+                    {formatTemplate(t.playMod.minRatingFrom, {
+                      rating: (requiredMinScore / 20).toFixed(1),
+                    })}
+                  </span>
+                </div>
+              )}
+
+              {/* Блок предупреждения о низком рейтинге для вступления */}
+              {activeLowRatingWarning && (
+                <div
+                  data-testid="low-rating-warning"
+                  role="alert"
+                  className="bg-destructive-soft border border-destructive/25 rounded-[10px] p-3 space-y-2"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
+                    <div className="text-xs text-destructive space-y-0.5">
+                      <div className="font-bold">{t.playMod.lowRatingBlockedTitle}</div>
+                      <p>
+                        {formatTemplate(t.playMod.lowRatingBlockedDesc, {
+                          required: activeLowRatingWarning.requiredRating.toFixed(1),
+                          current: activeLowRatingWarning.currentRating.toFixed(1),
+                        })}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="low-rating-open-info-btn"
+                    onClick={() => setIsOwnReliabilityModalOpen(true)}
+                    className="text-xs font-semibold text-destructive underline hover:opacity-80 cursor-pointer pl-6"
+                  >
+                    {t.playMod.viewMyRatingBtn}
+                  </button>
+                </div>
+              )}
 
               {/* TTLock Door Access for Approved Participants on Courts */}
               {isApproved && lobby.ground && lobby.status !== 'CANCELLED' && (
@@ -654,9 +834,24 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                               {getInitials(p.user?.full_name, t.playMod.playerInitialFallback)}
                             </AvatarFallback>
                           </Avatar>
-                          <span className="text-xs font-medium text-foreground truncate">
-                            {p.user?.full_name || t.app.userFallback}
-                          </span>
+                          <div className="min-w-0 flex flex-col gap-0.5">
+                            <span className="text-xs font-medium text-foreground truncate">
+                              {p.user?.full_name || t.app.userFallback}
+                            </span>
+                            <div className="flex items-center">
+                              <ReliabilityBadge
+                                rating={p.user?.rating}
+                                score={p.user?.reliability_score}
+                                isNewbie={p.user?.is_newbie}
+                                userId={p.userId}
+                                userName={p.user?.full_name}
+                                isOwn={p.userId === currentUser?.id}
+                                size="sm"
+                                currentLang={lang}
+                                testId={`pending-participant-rating-${p.userId}`}
+                              />
+                            </div>
+                          </div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <Button
@@ -710,69 +905,241 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
                           {getInitials(p.user?.full_name, t.playMod.playerInitialFallback)}
                         </AvatarFallback>
                       </Avatar>
-                      <div className="min-w-0 flex-1 flex flex-col justify-center">
+                      <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
                         <div
                           data-testid="lobby-participant-name"
                           className="text-base font-semibold text-foreground leading-5 truncate"
                         >
                           {p.user?.full_name || t.playMod.participantFallback}
                         </div>
-                        {FEATURES.RATINGS_ENABLED && (
-                          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                            <Star className="w-3 h-3 fill-amber-400 text-amber-400 shrink-0" />
-                            <span>5.0</span>
-                          </div>
-                        )}
+                        <div className="flex items-center">
+                          <ReliabilityBadge
+                            rating={p.user?.rating}
+                            score={p.user?.reliability_score}
+                            isNewbie={p.user?.is_newbie}
+                            userId={p.userId}
+                            userName={p.user?.full_name}
+                            isOwn={p.userId === currentUser?.id}
+                            size="sm"
+                            currentLang={lang}
+                            testId={`approved-participant-rating-${p.userId}`}
+                          />
+                        </div>
                       </div>
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Post-game verification panel */}
-              {isVerifying && (
-                <div className="bg-secondary border border-border rounded-[10px] p-3 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-semibold text-foreground">
-                      {t.playMod.markAttendedPlayers}
-                    </h4>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setIsVerifying(false)}
-                      className="h-6 px-2 text-xs"
-                    >
-                      {t.cancel}
-                    </Button>
-                  </div>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {approvedParticipants.map((p) => {
-                      const isChecked = attendedIds.includes(p.userId);
-                      return (
-                        <label
-                          key={p.userId}
-                          onClick={() => toggleAttended(p.userId)}
-                          className="flex items-center justify-between p-2 rounded-[8px] bg-background border border-border text-xs cursor-pointer"
-                        >
-                          <span className="font-medium text-foreground">
-                            {p.user?.full_name || t.playMod.playerFallback}
-                          </span>
-                          <Checkbox checked={isChecked} onCheckedChange={() => {}} />
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <Button
-                    type="button"
-                    onClick={handleCompleteVerify}
-                    disabled={isSubmittingVerify}
-                    className="w-full h-8 rounded-[8px] bg-primary text-primary-foreground text-xs"
-                  >
-                    {isSubmittingVerify && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
-                    {t.playMod.saveResultsBtn}
-                  </Button>
+              {/* Creator Attendance Marked Badge */}
+              {isCreator && lobby.status !== 'CANCELLED' && lobby.attendance_marked_at && (
+                <div
+                  data-testid="attendance-marked-badge"
+                  className="bg-mint-surface border border-primary/25 rounded-[10px] px-3 py-2.5 flex items-center gap-2 text-xs font-semibold text-brand-dark"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
+                  <span>{t.playMod.attendanceMarkedBadge}</span>
                 </div>
+              )}
+
+              {/* Creator Attendance Marking Block (in [start - 30m, end + 24h] when >=1 other approved participant) */}
+              {isCreator &&
+                lobby.status !== 'CANCELLED' &&
+                !lobby.attendance_marked_at &&
+                isInAttendanceWindow &&
+                otherApprovedParticipants.length > 0 && (
+                  <div
+                    data-testid="attendance-marking-section"
+                    className="bg-secondary border border-border rounded-[10px] p-3 space-y-2.5"
+                  >
+                    <div className="space-y-0.5">
+                      <h4 className="text-xs font-bold text-foreground">
+                        {t.playMod.attendanceSectionTitle}
+                      </h4>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        {t.playMod.attendanceSectionHint}
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {otherApprovedParticipants.map((p) => {
+                        const statusVal = attendanceMap[p.userId] || 'ATTENDED';
+                        return (
+                          <div
+                            key={`att-${p.userId}`}
+                            className="p-2 rounded-[8px] bg-background border border-border flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-xs font-semibold text-foreground truncate">
+                                {p.user?.full_name || t.playMod.playerFallback}
+                              </div>
+                              <ReliabilityBadge
+                                rating={p.user?.rating}
+                                score={p.user?.reliability_score}
+                                isNewbie={p.user?.is_newbie}
+                                userId={p.userId}
+                                userName={p.user?.full_name}
+                                size="sm"
+                                currentLang={lang}
+                              />
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                data-testid={`attendance-present-${p.userId}`}
+                                onClick={() =>
+                                  setAttendanceMap((prev) => ({
+                                    ...prev,
+                                    [p.userId]: 'ATTENDED',
+                                  }))
+                                }
+                                className={`h-7 px-2 rounded-[6px] text-[11px] font-semibold inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+                                  statusVal === 'ATTENDED'
+                                    ? 'bg-emerald-tint border-primary text-brand-dark'
+                                    : 'bg-background border-border text-muted-foreground hover:bg-secondary'
+                                }`}
+                              >
+                                <UserCheck className="w-3 h-3" />
+                                <span>{t.playMod.attendancePresent}</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`attendance-absent-${p.userId}`}
+                                onClick={() =>
+                                  setAttendanceMap((prev) => ({
+                                    ...prev,
+                                    [p.userId]: 'ABSENT',
+                                  }))
+                                }
+                                className={`h-7 px-2 rounded-[6px] text-[11px] font-semibold inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+                                  statusVal === 'ABSENT'
+                                    ? 'bg-destructive-soft border-destructive text-destructive'
+                                    : 'bg-background border-border text-muted-foreground hover:bg-secondary'
+                                }`}
+                              >
+                                <UserX className="w-3 h-3" />
+                                <span>{t.playMod.attendanceAbsent}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {!isConfirmingAttendance ? (
+                      <Button
+                        type="button"
+                        data-testid="attendance-save-btn"
+                        onClick={() => setIsConfirmingAttendance(true)}
+                        className="w-full h-8 rounded-[8px] bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium shadow-none"
+                      >
+                        {t.playMod.attendanceSaveBtn}
+                      </Button>
+                    ) : (
+                      <div className="bg-background border border-primary/30 rounded-[8px] p-2.5 space-y-2">
+                        <p className="text-xs font-medium text-foreground">
+                          {t.playMod.attendanceConfirmPrompt}
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setIsConfirmingAttendance(false)}
+                            disabled={isSubmittingAttendance}
+                            className="flex-1 h-7 rounded-[6px] text-xs"
+                          >
+                            {t.cancel}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            data-testid="attendance-confirm-btn"
+                            onClick={handleSubmitAttendance}
+                            disabled={isSubmittingAttendance}
+                            className="flex-1 h-7 rounded-[6px] bg-primary hover:bg-primary/90 text-primary-foreground text-xs gap-1"
+                          >
+                            {isSubmittingAttendance && (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            )}
+                            <span>{t.playMod.attendanceConfirmYes}</span>
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+              {/* Approved Participant: Organizer No-Show Report */}
+              {organizerReported ? (
+                <div
+                  data-testid="report-organizer-sent-badge"
+                  className="bg-mint-surface border border-primary/25 rounded-[10px] px-3 py-2.5 flex items-center gap-2 text-xs font-semibold text-brand-dark"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
+                  <span>{t.playMod.reportOrganizerSent}</span>
+                </div>
+              ) : (
+                isInOrganizerReportWindow && (
+                  <div className="space-y-2">
+                    {!isReportOrgOpen ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        data-testid="report-organizer-noshow-btn"
+                        onClick={() => setIsReportOrgOpen(true)}
+                        className="w-full h-8 rounded-[10px] border-border text-destructive hover:bg-destructive-soft text-xs font-medium gap-1.5 shadow-none"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t.playMod.reportOrganizerBtn}</span>
+                      </Button>
+                    ) : (
+                      <form
+                        onSubmit={handleReportOrganizerNoShow}
+                        className="bg-destructive-soft/60 border border-destructive/25 rounded-[10px] p-3 space-y-2"
+                      >
+                        <div className="text-xs font-bold text-destructive">
+                          {t.playMod.reportOrganizerConfirmTitle}
+                        </div>
+                        <Textarea
+                          rows={2}
+                          maxLength={300}
+                          data-testid="report-organizer-reason-input"
+                          value={organizerReportReason}
+                          onChange={(e) => setOrganizerReportReason(e.target.value)}
+                          placeholder={t.playMod.reportOrganizerPlaceholder}
+                          className="min-h-[56px] rounded-[8px] text-xs bg-background border-border"
+                        />
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setIsReportOrgOpen(false);
+                              setOrganizerReportReason('');
+                            }}
+                            disabled={isSubmittingOrgReport}
+                            className="flex-1 h-7 rounded-[6px] text-xs bg-background"
+                          >
+                            {t.cancel}
+                          </Button>
+                          <Button
+                            type="submit"
+                            size="sm"
+                            data-testid="report-organizer-confirm-btn"
+                            disabled={isSubmittingOrgReport}
+                            className="flex-1 h-7 rounded-[6px] bg-destructive hover:bg-destructive/90 text-destructive-foreground text-xs gap-1"
+                          >
+                            {isSubmittingOrgReport && <Loader2 className="w-3 h-3 animate-spin" />}
+                            <span>{t.playMod.reportOrganizerSubmit}</span>
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )
               )}
             </>
           ) : (
@@ -854,32 +1221,21 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
           </Button>
 
           {isCreator ? (
-            <>
-              {lobby.status !== 'COMPLETED' && lobby.status !== 'CANCELLED' && !isVerifying && canVerify && (
-                <Button
-                  type="button"
-                  onClick={handleStartVerify}
-                  className="flex-1 h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium shadow-none"
-                >
-                  {t.playMod.confirmBtn}
-                </Button>
-              )}
-              {lobby.status !== 'CANCELLED' && (
-                <Button
-                  type="button"
-                  onClick={handleCancelLobby}
-                  className="flex-1 h-9 rounded-[10px] bg-destructive-soft hover:bg-destructive/15 text-destructive text-sm font-medium shadow-none border-0"
-                >
-                  {t.playMod.cancelLobbyBtn}
-                </Button>
-              )}
-            </>
+            lobby.status !== 'CANCELLED' && (
+              <Button
+                type="button"
+                onClick={handleCancelLobby}
+                className="flex-1 h-9 rounded-[10px] bg-destructive-soft hover:bg-destructive/15 text-destructive text-sm font-medium shadow-none border-0"
+              >
+                {t.playMod.cancelLobbyBtn}
+              </Button>
+            )
           ) : !currentParticipant ? (
             <Button
               type="button"
               data-testid="lobby-join-btn"
               onClick={handleRequestJoin}
-              disabled={lobby.status === 'FULL' || lobby.status === 'CANCELLED'}
+              disabled={lobby.status === 'FULL' || lobby.status === 'CANCELLED' || isBelowMinRating}
               className="flex-1 h-9 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium shadow-none"
             >
               {t.play.joinOffer}
@@ -938,6 +1294,20 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
               {selectedParticipant.user?.full_name || t.playMod.participantFallback}
             </h4>
 
+            <div className="flex justify-center">
+              <ReliabilityBadge
+                rating={selectedParticipant.user?.rating}
+                score={selectedParticipant.user?.reliability_score}
+                isNewbie={selectedParticipant.user?.is_newbie}
+                userId={selectedParticipant.userId}
+                userName={selectedParticipant.user?.full_name}
+                isOwn={selectedParticipant.userId === currentUser?.id}
+                size="md"
+                currentLang={lang}
+                testId="selected-participant-rating"
+              />
+            </div>
+
             {(isCreator || selectedParticipant.userId === currentUser?.id) &&
               selectedParticipant.user?.phone_number && (
                 <a
@@ -960,6 +1330,17 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
           </div>
         </div>
       )}
+      <ReliabilityInfoModal
+        isOpen={isOwnReliabilityModalOpen}
+        onClose={() => setIsOwnReliabilityModalOpen(false)}
+        userId={currentUser?.id}
+        userName={currentUser?.full_name}
+        isOwn={true}
+        initialRating={currentUser?.rating}
+        initialScore={currentUser?.reliability_score}
+        initialIsNewbie={currentUser?.is_newbie}
+        currentLang={lang}
+      />
     </div>
   );
 };

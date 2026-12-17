@@ -148,6 +148,89 @@ export interface VenueIncomingRequests {
   requests: IncomingUserRequest[];
 }
 
+// --- Player Reliability & Restrictions ---
+export type RestrictionScope = 'GLOBAL' | 'BOOKING' | 'LOBBY';
+
+export interface ActiveRestriction {
+  scope: RestrictionScope;
+  reason?: string | null;
+  blocked_until?: string | null;
+}
+
+export interface ReliabilityUserSummary {
+  id: string;
+  full_name: string;
+  phone_number?: string;
+  avatar_url?: string | null;
+  reliability_score?: number;
+  rating?: number;
+  games_attended?: number;
+  games_missed?: number;
+  is_newbie?: boolean;
+}
+
+export interface ReliabilityConfig {
+  DEFAULT_SCORE: number;
+  MIN_SCORE: number;
+  MAX_SCORE: number;
+  GROUND_ATTENDED_DELTA: number;
+  LOBBY_ATTENDED_DELTA: number;
+  LATE_CANCEL_THRESHOLD_MINUTES: number;
+  LATE_CANCEL_DELTA: number;
+  NO_SHOW_DELTA: number;
+  ORGANIZER_NO_SHOW_DELTA: number;
+  GROUND_NO_SHOW_BAN_DAYS: number[];
+  STRIKE_LOOKBACK_DAYS: number;
+  LOBBY_NO_SHOW_COOLDOWN_DAYS: number;
+  LOW_SCORE_COOLDOWN_THRESHOLD: number;
+  LOW_SCORE_COOLDOWN_DAYS: number;
+  NEWBIE_GAMES_THRESHOLD: number;
+  DISPUTE_WINDOW_HOURS: number;
+  ATTENDANCE_WINDOW_HOURS: number;
+  ORGANIZER_NOSHOW_MIN_AFTER_START_MINUTES: number;
+}
+
+export interface ReliabilityLogEntry {
+  id: string;
+  source_type: string;
+  source_id?: string | null;
+  delta: number;
+  score_after: number;
+  reason: string;
+  created_at: string;
+  reviewId?: string | null;
+  disputeStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
+  disputed?: boolean;
+  canDispute?: boolean;
+}
+
+export interface MyReliabilityData {
+  reliabilityScore: number;
+  rating: number;
+  gamesAttended: number;
+  gamesMissed: number;
+  lateCancels: number;
+  isNewbie: boolean;
+  lobbyCooldownUntil?: string | null;
+  restrictions: ActiveRestriction | null;
+  bookingRestriction: ActiveRestriction | null;
+  lobbyRestriction: ActiveRestriction | null;
+  config: ReliabilityConfig;
+  logs: ReliabilityLogEntry[];
+}
+
+export interface PublicUserReliabilityData {
+  userId: string;
+  fullName: string;
+  avatarUrl?: string | null;
+  reliabilityScore: number;
+  rating: number;
+  gamesAttended: number;
+  gamesMissed: number;
+  lateCancels: number;
+  isNewbie: boolean;
+}
+
 // --- Pickup Games / Matchmaking Types ---
 export type LobbyStatus = 'OPEN' | 'FULL' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 export type ParticipantStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WAITLIST' | 'LEFT';
@@ -162,12 +245,7 @@ export interface LobbyParticipant {
   attended: boolean;
   createdAt: string;
   updatedAt: string;
-  user?: {
-    id: string;
-    full_name: string;
-    phone_number?: string;
-    avatar_url?: string;
-  };
+  user?: ReliabilityUserSummary;
 }
 
 export interface LobbyMessage {
@@ -199,15 +277,12 @@ export interface PickupLobby {
   startTime: string;
   endTime: string;
   targetPlayers: number;
+  min_reliability?: number;
   inviteCode: string;
   status: LobbyStatus;
   isGameVerified: boolean;
-  creator?: {
-    id: string;
-    full_name: string;
-    phone_number?: string;
-    avatar_url?: string;
-  };
+  attendance_marked_at?: string | null;
+  creator?: ReliabilityUserSummary;
   ground?: {
     id: string;
     name: string;

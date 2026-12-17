@@ -7,6 +7,9 @@ import {
   TournamentMatch,
   TournamentApplication,
   PublicCity,
+  ActiveRestriction,
+  MyReliabilityData,
+  PublicUserReliabilityData,
 } from '../types';
 import { translations } from '../i18n/translations';
 import { formatTemplate, getActiveLanguage, localizeApiError } from '../i18n/helpers';
@@ -37,6 +40,14 @@ export interface UserProfile {
   userBans?: UserBanInfo[];
   notify_30min?: boolean;
   push_subscription?: string | null;
+  reliability_score?: number;
+  rating?: number;
+  games_attended?: number;
+  games_missed?: number;
+  late_cancels?: number;
+  is_newbie?: boolean;
+  lobby_cooldown_until?: string | null;
+  active_restriction?: ActiveRestriction | null;
 }
 
 export interface AuthResponse {
@@ -179,6 +190,11 @@ class ApiService {
       err.error = data?.error;
       err.reason = data?.reason;
       err.blocked_until = data?.blocked_until;
+      err.scope = data?.scope;
+      err.required_score = data?.required_score;
+      err.required_rating = data?.required_rating;
+      err.current_score = data?.current_score;
+      err.current_rating = data?.current_rating;
       throw err;
     }
 
@@ -777,6 +793,7 @@ class ApiService {
     startTime: string;
     endTime: string;
     targetPlayers: number;
+    min_reliability?: number;
   }): Promise<{ success: boolean; data?: PickupLobby; inviteLink?: string; message?: string }> {
     return this.request('/lobbies', {
       method: 'POST',
@@ -824,11 +841,55 @@ class ApiService {
 
   public async verifyLobbyGame(
     id: string,
-    attendedUserIds: string[]
+    attendance: Record<string, 'ATTENDED' | 'ABSENT'>
   ): Promise<{ success: boolean; message?: string; data?: any }> {
     return this.request(`/lobbies/${id}/verify`, {
       method: 'POST',
-      body: JSON.stringify({ attendedUserIds }),
+      body: JSON.stringify({ isGameVerified: true, attendance }),
+    });
+  }
+
+  public async reportOrganizerNoShow(
+    lobbyId: string,
+    reason?: string
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    data?: { reportCount: number; thresholdReached: boolean; organizerPenalized: boolean };
+  }> {
+    return this.request(`/lobbies/${lobbyId}/report-organizer-noshow`, {
+      method: 'POST',
+      body: JSON.stringify({ ...(reason ? { reason } : {}) }),
+    });
+  }
+
+  // ==========================================
+  // Player Reliability Methods
+  // ==========================================
+
+  public async getMyReliability(): Promise<{
+    success: boolean;
+    data?: MyReliabilityData;
+    message?: string;
+  }> {
+    return this.request('/reliability/me');
+  }
+
+  public async getUserReliability(userId: string): Promise<{
+    success: boolean;
+    data?: PublicUserReliabilityData;
+    message?: string;
+  }> {
+    return this.request(`/users/${userId}/reliability`);
+  }
+
+  public async disputeAttendanceReview(
+    reviewId: string,
+    reason: string
+  ): Promise<{ success: boolean; message?: string; data?: any }> {
+    return this.request(`/reliability/reviews/${reviewId}/dispute`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
     });
   }
 

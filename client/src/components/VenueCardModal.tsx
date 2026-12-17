@@ -158,14 +158,29 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
   // Check if user is currently restricted from booking on this venue or globally
   const activeRestriction = useMemo(() => {
     if (!userProfile) return null;
+    if (
+      userProfile.active_restriction &&
+      (userProfile.active_restriction.scope === 'GLOBAL' ||
+        userProfile.active_restriction.scope === 'BOOKING')
+    ) {
+      return {
+        scope: userProfile.active_restriction.scope,
+        reason: userProfile.active_restriction.reason
+          ? localizeApiError(userProfile.active_restriction.reason, lang, t.bookingRestricted.defaultReason)
+          : t.bookingRestricted.defaultReason,
+        blockedUntil: userProfile.active_restriction.blocked_until,
+      };
+    }
     if (userProfile.is_blocked) {
       return {
+        scope: 'GLOBAL' as const,
         reason: t.bookingMod.accountBlockedByAdmin,
         blockedUntil: userProfile.banned_until,
       };
     }
     if (userProfile.is_banned && userProfile.banned_until && new Date(userProfile.banned_until) > new Date()) {
       return {
+        scope: 'BOOKING' as const,
         reason: t.bookingRestricted.defaultReason,
         blockedUntil: userProfile.banned_until,
       };
@@ -176,6 +191,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       );
       if (active) {
         return {
+          scope: 'BOOKING' as const,
           reason: active.reason
             ? localizeApiError(active.reason, lang, t.bookingRestricted.defaultReason)
             : t.bookingRestricted.defaultReason,
@@ -1002,6 +1018,7 @@ export const VenueCardModal: React.FC<VenueCardModalProps> = ({
       <BookingBlockedModal
         isOpen={isBlockedModalOpen}
         onClose={() => setIsBlockedModalOpen(false)}
+        scope={activeRestriction?.scope}
         reason={activeRestriction?.reason}
         blockedUntil={activeRestriction?.blockedUntil}
         currentLang={lang}

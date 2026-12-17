@@ -15,7 +15,7 @@ import {
   Share2,
   X,
 } from 'lucide-react';
-import { Booking, ParticipantUser } from '../types';
+import { Booking, ParticipantUser, RestrictionScope } from '../types';
 import { api } from '../services/api';
 import { TranslationDict } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -40,6 +40,11 @@ interface VenueOpenedScreenProps {
   onFinishBooking?: (bookingId: string) => void;
   onBookingUpdated?: (updatedBooking: Booking) => void;
   userBookings?: Booking[];
+  onRestricted?: (info: {
+    scope?: RestrictionScope;
+    reason?: string | null;
+    blockedUntil?: string | null;
+  }) => void;
 }
 
 type ModalType = 'rules' | 'problem' | 'doorOpened' | 'confirmFinish' | 'confirmExtend' | 'players' | null;
@@ -120,6 +125,7 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
   onFinishBooking,
   onBookingUpdated,
   userBookings = [],
+  onRestricted,
 }) => {
   const { lang, t } = useLanguage();
   const [currentBooking, setCurrentBooking] = useState<Booking>(booking);
@@ -408,7 +414,20 @@ export const VenueOpenedScreen: React.FC<VenueOpenedScreenProps> = ({
       }
     } catch (err: any) {
       console.error('[VenueOpenedScreen] extendBooking error:', err);
-      alert(localizeApiError(err.message, lang, t.bookingMod.extendError));
+      if (
+        err?.error === 'BOOKING_BLOCKED' ||
+        err?.data?.error === 'BOOKING_BLOCKED' ||
+        err?.status === 403
+      ) {
+        setActiveModal(null);
+        onRestricted?.({
+          scope: err?.scope || err?.data?.scope || 'BOOKING',
+          reason: err?.reason || err?.data?.reason || err?.message,
+          blockedUntil: err?.blocked_until || err?.data?.blocked_until,
+        });
+      } else {
+        alert(localizeApiError(err.message, lang, t.bookingMod.extendError));
+      }
     } finally {
       setIsExtending(false);
     }

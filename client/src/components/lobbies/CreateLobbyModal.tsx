@@ -15,7 +15,7 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
-import { Venue, PickupLobby } from '../../types';
+import { Venue, PickupLobby, RestrictionScope } from '../../types';
 import { Language } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { formatTemplate, localizeApiError, localizeSportName } from '../../i18n/helpers';
@@ -40,6 +40,11 @@ interface CreateLobbyModalProps {
   customPoint?: { lat: number; lng: number; address?: string } | null;
   onPickOnMap?: () => void;
   onSuccess: (lobby: PickupLobby, inviteLink: string) => void;
+  onRestricted?: (info: {
+    scope?: RestrictionScope;
+    reason?: string | null;
+    blockedUntil?: string | null;
+  }) => void;
   currentLang?: Language;
 }
 
@@ -61,6 +66,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   customPoint,
   onPickOnMap,
   onSuccess,
+  onRestricted,
   currentLang,
 }) => {
   const { lang, t } = useLanguage(currentLang);
@@ -74,6 +80,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   const [startTime, setStartTime] = useState('19:00');
   const [endTime, setEndTime] = useState('21:00');
   const [targetPlayers, setTargetPlayers] = useState<string>('12');
+  const [minReliability, setMinReliability] = useState<number>(0);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -137,6 +144,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     setStartTime('19:00');
     setEndTime('21:00');
     setTargetPlayers('12');
+    setMinReliability(0);
     setError(null);
     setTitleTouched(false);
     setDescTouched(false);
@@ -227,6 +235,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
         startTime: startDateTime.toISOString(),
         endTime: endDateTime.toISOString(),
         targetPlayers: parsedPlayers,
+        min_reliability: minReliability,
       });
 
       if (!res.success || !res.data) {
@@ -241,7 +250,24 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
       onSuccess(res.data, generatedLink);
     } catch (err: any) {
       console.error('[CreateLobbyModal.handleSubmit]', err);
-      setError(localizeApiError(err?.message, lang, t.playMod.createLobbyError));
+      if (
+        err?.error === 'LOBBY_COOLDOWN' ||
+        err?.error === 'BOOKING_BLOCKED' ||
+        err?.data?.error === 'LOBBY_COOLDOWN' ||
+        err?.data?.error === 'BOOKING_BLOCKED'
+      ) {
+        const restrictionInfo = {
+          scope: (err?.scope ||
+            err?.data?.scope ||
+            (err?.error === 'LOBBY_COOLDOWN' ? 'LOBBY' : 'BOOKING')) as RestrictionScope,
+          reason: err?.reason || err?.data?.reason || err?.message,
+          blockedUntil: err?.blocked_until || err?.data?.blocked_until,
+        };
+        handleClose();
+        onRestricted?.(restrictionInfo);
+      } else {
+        setError(localizeApiError(err?.message, lang, t.playMod.createLobbyError));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -491,6 +517,39 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
               placeholder={t.play.maxPlayersPlaceholder}
               className="h-11 md:h-9 rounded-[10px] text-base md:text-sm font-medium"
             />
+          </div>
+
+          {/* Минимальный рейтинг участников */}
+          <div className="space-y-1.5 min-w-0" data-testid="lobby-min-rating-selector">
+            <Label className="text-sm font-medium text-foreground">
+              {t.playMod.minRatingLabel}
+            </Label>
+            <div className="flex flex-wrap gap-2">
+              {[
+                { value: 0, label: t.playMod.minRatingAny },
+                { value: 70, label: formatTemplate(t.playMod.minRatingFrom, { rating: '3.5' }) },
+                { value: 80, label: formatTemplate(t.playMod.minRatingFrom, { rating: '4.0' }) },
+              ].map((opt) => {
+                const active = minReliability === opt.value;
+                return (
+                  <Toggle
+                    key={opt.value}
+                    type="button"
+                    variant="outline"
+                    data-testid={`min-rating-chip-${opt.value}`}
+                    pressed={active}
+                    onPressedChange={() => setMinReliability(opt.value)}
+                    className={`h-9 px-3 rounded-[10px] text-sm font-medium border ${
+                      active
+                        ? 'bg-emerald-tint border-primary text-brand-dark data-[state=on]:bg-emerald-tint data-[state=on]:text-brand-dark'
+                        : 'bg-background border-border text-foreground hover:bg-secondary/60'
+                    }`}
+                  >
+                    {opt.label}
+                  </Toggle>
+                );
+              })}
+            </div>
           </div>
 
           {/* Комментарий */}

@@ -5,7 +5,7 @@
 
 import React, { useState } from 'react';
 import { X, Users, AlertCircle, Loader2 } from 'lucide-react';
-import { PickupLobby } from '../../types';
+import { PickupLobby, RestrictionScope } from '../../types';
 import { api } from '../../services/api';
 import { Language } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -17,6 +17,11 @@ interface GameInviteModalProps {
   inviteCode: string | null;
   onJoinedSuccess: (lobby: PickupLobby) => void;
   onRequireAuth?: () => void;
+  onRestricted?: (info: {
+    scope?: RestrictionScope;
+    reason?: string | null;
+    blockedUntil?: string | null;
+  }) => void;
   currentLang?: Language;
 }
 
@@ -26,6 +31,7 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
   inviteCode,
   onJoinedSuccess,
   onRequireAuth,
+  onRestricted,
   currentLang,
 }) => {
   const { lang, t } = useLanguage(currentLang);
@@ -51,7 +57,24 @@ export const GameInviteModal: React.FC<GameInviteModalProps> = ({
         setError(localizeApiError(res.message, lang, t.playMod.inviteJoinFailed));
       }
     } catch (err: any) {
-      setError(localizeApiError(err?.message, lang, t.playMod.inviteJoinNetworkError));
+      if (
+        err?.error === 'LOBBY_COOLDOWN' ||
+        err?.error === 'BOOKING_BLOCKED' ||
+        err?.data?.error === 'LOBBY_COOLDOWN' ||
+        err?.data?.error === 'BOOKING_BLOCKED'
+      ) {
+        onClose();
+        onRestricted?.({
+          scope:
+            err?.scope ||
+            err?.data?.scope ||
+            (err?.error === 'LOBBY_COOLDOWN' ? 'LOBBY' : 'BOOKING'),
+          reason: err?.reason || err?.data?.reason || err?.message,
+          blockedUntil: err?.blocked_until || err?.data?.blocked_until,
+        });
+      } else {
+        setError(localizeApiError(err?.message, lang, t.playMod.inviteJoinNetworkError));
+      }
     } finally {
       setIsLoading(false);
     }

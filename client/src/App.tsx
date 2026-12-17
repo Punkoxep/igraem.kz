@@ -23,9 +23,8 @@ import { VenueClosedModal } from './components/VenueClosedModal';
 import { UnlockLoadingScreen } from './components/UnlockLoadingScreen';
 import { BannedUserScreen } from './components/BannedUserScreen';
 import { ResetPasswordScreen } from './components/ResetPasswordScreen';
-import { BookingBlockedModal } from './components/BookingBlockedModal';
 
-import { CityName, PublicCity, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, InAppNotification, Tournament } from './types';
+import { CityName, PublicCity, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, InAppNotification, Tournament, RestrictionScope } from './types';
 import { INITIAL_VENUES, getCityConfig } from './data/venuesData';
 import { Language, translations } from './i18n/translations';
 import { useLanguage } from './i18n/LanguageContext';
@@ -57,11 +56,34 @@ export const App: React.FC = () => {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [userPhone, setUserPhone] = useState('');
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
-  const [bookingBlockedModalData, setBookingBlockedModalData] = useState<{
+  const [restrictionModalData, setRestrictionModalData] = useState<{
     isOpen: boolean;
+    scope?: RestrictionScope;
     reason?: string | null;
     blockedUntil?: string | null;
   }>({ isOpen: false });
+
+  const openRestrictionModal = useCallback(
+    (info: { scope?: RestrictionScope; reason?: string | null; blockedUntil?: string | null }) => {
+      setRestrictionModalData({
+        isOpen: true,
+        scope: info.scope,
+        reason: info.reason,
+        blockedUntil: info.blockedUntil,
+      });
+    },
+    []
+  );
+
+  const closeRestrictionModal = useCallback(() => {
+    if (typeof window !== 'undefined' && userProfile?.active_restriction) {
+      const key = `ban_modal_dismissed_${userProfile.active_restriction.blocked_until || 'perm'}`;
+      try {
+        sessionStorage.setItem(key, '1');
+      } catch {}
+    }
+    setRestrictionModalData({ isOpen: false });
+  }, [userProfile?.active_restriction]);
 
   // Global Auth Modal State & Pending Booking Session (auto-opens on first visit if not authenticated)
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(() => {
@@ -809,6 +831,43 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // Auto-open restriction modal once per session if user has active_restriction
+  useEffect(() => {
+    const ar = userProfile?.active_restriction;
+    if (!ar || !userProfile?.id || typeof window === 'undefined') return;
+    const key = `ban_modal_dismissed_${ar.blocked_until || 'perm'}`;
+    let alreadyDismissed = false;
+    try {
+      alreadyDismissed = sessionStorage.getItem(key) === '1';
+    } catch {}
+    if (!alreadyDismissed) {
+      openRestrictionModal({
+        scope: ar.scope,
+        reason: ar.reason,
+        blockedUntil: ar.blocked_until,
+      });
+    }
+  }, [
+    userProfile?.id,
+    userProfile?.active_restriction?.scope,
+    userProfile?.active_restriction?.reason,
+    userProfile?.active_restriction?.blocked_until,
+    openRestrictionModal,
+  ]);
+
+  const refreshUserProfile = useCallback(async () => {
+    if (!api.getToken()) return;
+    try {
+      const res = await api.getMe();
+      if (res.success && res.data) {
+        setUserProfile(res.data);
+        setUserPhone(res.data.phone_number || '');
+      }
+    } catch (err) {
+      console.warn('[App] refreshUserProfile error:', err);
+    }
+  }, []);
+
   // Unconditionally fetch public cities and grounds on mount
   useEffect(() => {
     fetchCities();
@@ -1293,6 +1352,7 @@ export const App: React.FC = () => {
     setMyRequests([]);
     setUnreadIssueReplies([]);
     setIsIssueReplyModalOpen(false);
+    setRestrictionModalData({ isOpen: false });
     setOpenedVenueBooking(null);
     setCurrentBookingSuccess(null);
     setActiveTab('map');
@@ -1366,10 +1426,14 @@ export const App: React.FC = () => {
         alert(localizeApiError(res?.message, currentLang, t.app.bookingCreateFailed));
       }
     } catch (err: any) {
-      if (err.error === 'BOOKING_BLOCKED' || err.data?.error === 'BOOKING_BLOCKED' || err.status === 403) {
-        setBookingBlockedModalData({
-          isOpen: true,
-          reason: err.reason || err.data?.reason,
+      if (
+        err.error === 'BOOKING_BLOCKED' ||
+        err.data?.error === 'BOOKING_BLOCKED' ||
+        err.status === 403
+      ) {
+        openRestrictionModal({
+          scope: err.scope || err.data?.scope || 'BOOKING',
+          reason: err.reason || err.data?.reason || err.message,
           blockedUntil: err.blocked_until || err.data?.blocked_until,
         });
       } else {
@@ -1644,22 +1708,6 @@ export const App: React.FC = () => {
     );
   }
 
-  // Blocked User Gate
-  if (userProfile?.is_blocked) {
-    return (
-      <div className="app-container" data-testid="banned-user-container">
-        <BannedUserScreen
-          userProfile={userProfile}
-          currentCity={currentCity}
-          cities={availableCities}
-          onSelectCity={handleSelectCity}
-          currentLang={currentLang}
-          onLogout={handleLogout}
-        />
-      </div>
-    );
-  }
-
   // Screen 6: Venue Opened Screen
   if (openedVenueBooking) {
     return (
@@ -1668,6 +1716,7 @@ export const App: React.FC = () => {
           booking={openedVenueBooking}
           userBookings={bookings}
           onBookingUpdated={handleBookingUpdated}
+          onRestricted={(info) => openRestrictionModal(info)}
           onBackToMap={() => {
             setOpenedVenueBooking(null);
             setActiveTab('map');
@@ -1899,6 +1948,7 @@ export const App: React.FC = () => {
               onSelectLang={handleLanguageChange}
               onLogout={handleLogout}
               onProfileUpdated={(updated) => setUserProfile(updated)}
+              onOpenRestrictionModal={(info) => openRestrictionModal(info)}
               bookings={bookings}
               venues={venues}
               onOpenTournaments={() => {
@@ -1976,6 +2026,14 @@ export const App: React.FC = () => {
             openAuthModal();
             return;
           }
+          if (userProfile?.active_restriction) {
+            openRestrictionModal({
+              scope: userProfile.active_restriction.scope,
+              reason: userProfile.active_restriction.reason,
+              blockedUntil: userProfile.active_restriction.blocked_until,
+            });
+            return;
+          }
           requestNotificationPermission();
           resetCreateLobbyForm();
           setCreateLobbyVenue(v);
@@ -2017,6 +2075,7 @@ export const App: React.FC = () => {
         defaultDateStr={selectedDateStr}
         customPoint={customPickedPoint}
         currentLang={currentLang}
+        onRestricted={(info) => openRestrictionModal(info)}
         onPickOnMap={() => {
           setPickingTarget('LOBBY');
           setIsPickingMapPoint(true);
@@ -2071,6 +2130,8 @@ export const App: React.FC = () => {
         currentUser={userProfile}
         userCoords={userCoords}
         currentLang={currentLang}
+        onRestricted={(info) => openRestrictionModal(info)}
+        onProfileRefresh={refreshUserProfile}
         onLobbyUpdated={() => {
           fetchLobbies();
           fetchMyBookings();
@@ -2088,6 +2149,7 @@ export const App: React.FC = () => {
         }}
         inviteCode={urlInviteCodeModal}
         onRequireAuth={() => setIsAuthModalOpen(true)}
+        onRestricted={(info) => openRestrictionModal(info)}
         onJoinedSuccess={(lob) => {
           setUrlInviteCodeModal(null);
           if (typeof window !== 'undefined' && window.location.pathname.startsWith('/game/invite')) {
@@ -2141,12 +2203,15 @@ export const App: React.FC = () => {
         }}
       />
 
-      <BookingBlockedModal
-        isOpen={bookingBlockedModalData.isOpen}
-        onClose={() => setBookingBlockedModalData({ isOpen: false })}
-        reason={bookingBlockedModalData.reason}
-        blockedUntil={bookingBlockedModalData.blockedUntil}
+      <BannedUserScreen
+        isOpen={restrictionModalData.isOpen}
+        onClose={closeRestrictionModal}
+        scope={restrictionModalData.scope}
+        reason={restrictionModalData.reason}
+        blockedUntil={restrictionModalData.blockedUntil}
+        userProfile={userProfile}
         currentLang={currentLang}
+        onLogout={handleLogout}
       />
 
       {currentBookingSuccess && (
@@ -2318,6 +2383,14 @@ export const App: React.FC = () => {
           onCreateLobby={() => {
             if (!isAuthenticated) {
               openAuthModal();
+              return;
+            }
+            if (userProfile?.active_restriction) {
+              openRestrictionModal({
+                scope: userProfile.active_restriction.scope,
+                reason: userProfile.active_restriction.reason,
+                blockedUntil: userProfile.active_restriction.blocked_until,
+              });
               return;
             }
             requestNotificationPermission();

@@ -12,9 +12,10 @@ import {
   Map as MapIcon,
   ChevronDown,
   Check,
-  Star,
   Calendar,
   MoreHorizontal,
+  ClipboardCheck,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   CityName,
@@ -26,9 +27,8 @@ import {
 } from '../types';
 import { Language } from '../i18n/translations';
 import { useLanguage } from '../i18n/LanguageContext';
-import { localizeSportName } from '../i18n/helpers';
+import { localizeSportName, formatTemplate } from '../i18n/helpers';
 import { formatDayMonth, formatTimeHHMM } from '../i18n/dateFormat';
-import { FEATURES } from '../config/features';
 import {
   EXTRA_PLAY_SPORTS,
   getSportConfig,
@@ -40,6 +40,7 @@ import { calculateDistanceMeters } from '../utils/geo';
 import { MapView } from './MapView';
 import { FilterBar } from './FilterBar';
 import { OtherSportsSheet } from './play/OtherSportsSheet';
+import { ReliabilityBadge } from './ReliabilityBadge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -277,6 +278,34 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
     return { activeMyLobbies: active, archivedMyLobbies: archived };
   }, [myLobbies, selectedSport, filterDate]);
 
+  // Recent/current lobbies awaiting attendance confirmation within [start - 30m, end + 24h]
+  const pendingAttendanceLobbies = useMemo(() => {
+    const now = Date.now();
+    return (myLobbies || [])
+      .filter((lobby) => {
+        if (lobby.status === 'CANCELLED') return false;
+        if (lobby.attendance_marked_at) return false;
+        const startMs = new Date(lobby.startTime).getTime();
+        const endMs = new Date(lobby.endTime).getTime();
+        if (isNaN(startMs) || isNaN(endMs)) return false;
+        if (now < startMs - 30 * 60 * 1000 || now > endMs + 24 * 60 * 60 * 1000) {
+          return false;
+        }
+        const otherApprovedCount =
+          lobby.participants?.filter(
+            (p) => p.status === 'APPROVED' && p.userId !== lobby.creatorId
+          ).length ?? 0;
+        if (otherApprovedCount < 1) return false;
+        if (!currentUserId) return true;
+        const isCreator = lobby.creatorId === currentUserId;
+        const isApprovedParticipant = lobby.participants?.some(
+          (p) => p.userId === currentUserId && p.status === 'APPROVED'
+        );
+        return Boolean(isCreator || isApprovedParticipant);
+      })
+      .sort((a, b) => new Date(b.endTime).getTime() - new Date(a.endTime).getTime());
+  }, [myLobbies, currentUserId]);
+
   // VIEW 1: "Сыграем / Карта" (#4024:24163)
   if (playScope === 'all' && playViewMode === 'map') {
     return (
@@ -371,6 +400,51 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
         {/* Scrollable List */}
         <div className="flex-1 overflow-y-auto divide-y divide-border bg-background pb-20">
+          {pendingAttendanceLobbies.length > 0 && (
+            <div
+              data-testid="pending-attendance-section"
+              className="bg-warning-surface/60 border-b border-warning-foreground/20 px-4 py-3 space-y-2"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-bold text-warning-foreground">
+                <ClipboardCheck className="w-4 h-4 shrink-0" />
+                <span>{t.playMod.pendingAttendanceTitle}</span>
+              </div>
+              <div className="space-y-2">
+                {pendingAttendanceLobbies.map((lobby) => {
+                  const sportCfg = getSportConfig(lobby.sportType, lobby.customSportName, lang);
+                  return (
+                    <button
+                      key={`pending-${lobby.id}`}
+                      type="button"
+                      data-testid="pending-attendance-card"
+                      onClick={() => onSelectLobby(lobby)}
+                      className="w-full text-left bg-background hover:bg-secondary/50 border border-border rounded-[10px] p-2.5 flex flex-col gap-1 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <Badge
+                          variant="secondary"
+                          className="rounded-full px-2 py-0.5 text-xs font-medium border-0 gap-1"
+                        >
+                          <span>{sportCfg.icon}</span>
+                          <span>{sportCfg.label}</span>
+                        </Badge>
+                        <Badge className="rounded-full px-2 py-0.5 text-[11px] font-semibold bg-warning-surface text-warning-foreground border border-warning-foreground/20">
+                          {t.playMod.pendingAttendanceBadge}
+                        </Badge>
+                      </div>
+                      <div className="text-sm font-semibold text-foreground leading-5 truncate">
+                        {lobby.title || getLobbyAddress(lobby, t.playMod.pointOnMap)}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {formatLobbyDateTime(lobby.startTime, lobby.endTime, lang)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {displayed.length === 0 ? (
             <div className="p-4">
               <div className="bg-secondary/50 rounded-xl border border-border p-8 text-center space-y-2">
@@ -400,13 +474,28 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                   className="w-full text-left bg-background hover:bg-secondary/40 px-4 py-2.5 flex flex-col gap-2 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <Badge
-                      variant="secondary"
-                      className="rounded-full px-2 py-0.5 text-xs font-medium border-0 gap-1"
-                    >
-                      <span>{sportCfg.icon}</span>
-                      <span>{sportCfg.label}</span>
-                    </Badge>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Badge
+                        variant="secondary"
+                        className="rounded-full px-2 py-0.5 text-xs font-medium border-0 gap-1"
+                      >
+                        <span>{sportCfg.icon}</span>
+                        <span>{sportCfg.label}</span>
+                      </Badge>
+                      {(lobby.min_reliability ?? 0) > 0 && (
+                        <Badge
+                          data-testid="lobby-min-rating-badge"
+                          className="rounded-full px-2 py-0.5 text-xs font-medium bg-mint-surface text-brand-dark border-0 gap-1"
+                        >
+                          <ShieldCheck className="w-3 h-3 shrink-0" />
+                          <span>
+                            {formatTemplate(t.playMod.minRatingFrom, {
+                              rating: ((lobby.min_reliability || 0) / 20).toFixed(1),
+                            })}
+                          </span>
+                        </Badge>
+                      )}
+                    </div>
 
                     {mySubTab === 'active' && (
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -539,6 +628,41 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
       {/* Scrollable Offers List (#4024:24471) */}
       <div className="flex-1 overflow-y-auto divide-y divide-border bg-background pb-20">
+        {pendingAttendanceLobbies.length > 0 && (
+          <div
+            data-testid="pending-attendance-section"
+            className="bg-warning-surface/60 border-b border-warning-foreground/20 px-3 py-2.5 space-y-2"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-bold text-warning-foreground">
+              <ClipboardCheck className="w-4 h-4 shrink-0" />
+              <span>{t.playMod.pendingAttendanceTitle}</span>
+            </div>
+            <div className="space-y-1.5">
+              {pendingAttendanceLobbies.map((lobby) => (
+                <button
+                  key={`pending-all-${lobby.id}`}
+                  type="button"
+                  data-testid="pending-attendance-card"
+                  onClick={() => onSelectLobby(lobby)}
+                  className="w-full text-left bg-background hover:bg-secondary/50 border border-border rounded-[10px] px-2.5 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-foreground truncate">
+                      {lobby.title || getLobbyAddress(lobby, t.playMod.pointOnMap)}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground truncate">
+                      {formatLobbyDateTime(lobby.startTime, lobby.endTime, lang)}
+                    </div>
+                  </div>
+                  <Badge className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold bg-warning-surface text-warning-foreground border border-warning-foreground/20">
+                    {t.playMod.pendingAttendanceBadge}
+                  </Badge>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {sortedLobbies.length === 0 ? (
           <div className="p-4">
             <div className="bg-secondary/50 rounded-xl border border-border p-8 text-center space-y-2">
@@ -583,6 +707,19 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                     >
                       {skillLabel}
                     </Badge>
+                    {(lobby.min_reliability ?? 0) > 0 && (
+                      <Badge
+                        data-testid="lobby-min-rating-badge"
+                        className="rounded-full px-2 py-0.5 text-xs font-medium bg-mint-surface text-brand-dark border-0 gap-1"
+                      >
+                        <ShieldCheck className="w-3 h-3 shrink-0" />
+                        <span>
+                          {formatTemplate(t.playMod.minRatingFrom, {
+                            rating: ((lobby.min_reliability || 0) / 20).toFixed(1),
+                          })}
+                        </span>
+                      </Badge>
+                    )}
                   </div>
 
                   <Badge className="rounded-full px-2 py-0.5 text-xs font-medium bg-mint-surface text-[#166534] border-0">
@@ -622,19 +759,26 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                       {getInitials(lobby.creator?.full_name, t.playMod.playerInitialFallback)}
                     </AvatarFallback>
                   </Avatar>
-                  <div className="min-w-0 flex-1 flex flex-col justify-center">
+                  <div className="min-w-0 flex-1 flex flex-col justify-center gap-0.5">
                     <div
                       data-testid="play-card-organizer-name"
                       className="text-sm font-medium text-foreground leading-5 truncate"
                     >
                       {lobby.creator?.full_name || t.playMod.organizerFallback}
                     </div>
-                    {FEATURES.RATINGS_ENABLED && (
-                      <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
-                        <span>5.0</span>
-                      </div>
-                    )}
+                    <div className="flex items-center">
+                      <ReliabilityBadge
+                        rating={lobby.creator?.rating}
+                        score={lobby.creator?.reliability_score}
+                        isNewbie={lobby.creator?.is_newbie}
+                        userId={lobby.creatorId}
+                        userName={lobby.creator?.full_name}
+                        isOwn={Boolean(currentUserId && lobby.creatorId === currentUserId)}
+                        size="sm"
+                        currentLang={lang}
+                        testId="play-card-organizer-rating"
+                      />
+                    </div>
                   </div>
                 </div>
               </button>

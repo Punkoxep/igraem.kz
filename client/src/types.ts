@@ -261,6 +261,67 @@ export interface LobbyMessage {
   };
 }
 
+export type CommunitySpotReportReason = 'NOT_EXISTS' | 'DUPLICATE' | 'PROFANITY_SPAM' | 'OTHER';
+
+export interface CommunitySpotCreator {
+  id: string;
+  name: string;
+  full_name?: string;
+  avatar_url?: string | null;
+}
+
+export interface CommunitySpot {
+  id: string;
+  name: string;
+  description?: string | null;
+  address?: string | null;
+  lat: number;
+  lng: number;
+  sports: string[];
+  city_id?: string | null;
+  status?: string;
+  is_verified: boolean;
+  games_count: number;
+  active_lobbies_count: number;
+  creator?: CommunitySpotCreator | null;
+  is_owner: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+  has_reported: boolean;
+  created_at: string;
+}
+
+export interface NearbyCommunitySpot extends CommunitySpot {
+  distance_meters: number;
+}
+
+export interface CommunitySpotActiveLobby {
+  id: string;
+  title: string;
+  sportType: string;
+  customSportName?: string | null;
+  skillLevel?: string;
+  startTime: string;
+  endTime: string;
+  targetPlayers: number;
+  min_reliability?: number;
+  status: LobbyStatus;
+  approvedCount: number;
+  spotsLeft: number;
+  creator?: {
+    id: string;
+    full_name: string;
+    avatar_url?: string | null;
+    reliability_score?: number;
+  } | null;
+}
+
+export interface CommunitySpotDetail extends CommunitySpot {
+  city?: { id: string; slug: string; name: string } | null;
+  active_lobbies: CommunitySpotActiveLobby[];
+  total_games_count: number;
+}
+
 export interface PickupLobby {
   id: string;
   creatorId: string;
@@ -270,6 +331,12 @@ export interface PickupLobby {
   description?: string;
   skillLevel: SkillLevel;
   groundId?: string | null;
+  community_spot_id?: string | null;
+  communitySpot?: {
+    id: string;
+    name: string;
+    is_verified: boolean;
+  } | null;
   customLat?: number | null;
   customLng?: number | null;
   customAddress?: string | null;

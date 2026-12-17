@@ -23,6 +23,7 @@ import {
   AlertTriangle,
   UserCheck,
   UserX,
+  MapPin,
 } from 'lucide-react';
 import { PickupLobby, LobbyParticipant, LobbyMessage, RestrictionScope } from '../../types';
 import { Language } from '../../i18n/translations';
@@ -54,6 +55,7 @@ interface LobbyDetailModalProps {
     blockedUntil?: string | null;
   }) => void;
   onProfileRefresh?: () => void;
+  onOpenCommunitySpot?: (spotId: string) => void;
   currentLang?: Language;
 }
 
@@ -73,6 +75,7 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
   onLobbyUpdated,
   onRestricted,
   onProfileRefresh,
+  onOpenCommunitySpot,
   currentLang,
 }) => {
   const { lang, t } = useLanguage(currentLang);
@@ -670,11 +673,40 @@ export const LobbyDetailModal: React.FC<LobbyDetailModalProps> = ({
               </div>
 
               {/* Место проведения (#4036:8203) */}
-              <div className="bg-secondary rounded-[10px] px-3 py-2 space-y-0.5">
+              <div className="bg-secondary rounded-[10px] px-3 py-2 space-y-1">
                 <div className="text-sm font-medium text-foreground">{t.play.placeLabel}</div>
                 <div className="text-base font-semibold text-foreground leading-6 break-words">
                   {locationDisplay}
                 </div>
+                {lobby.communitySpot && (
+                  <button
+                    type="button"
+                    data-testid="lobby-detail-community-spot"
+                    onClick={() => {
+                      const spotId = lobby.communitySpot?.id;
+                      if (!spotId) return;
+                      onClose();
+                      onOpenCommunitySpot?.(spotId);
+                    }}
+                    className="w-full mt-1 rounded-[8px] bg-[#EEF2FF] hover:bg-[#E0E7FF] border border-[#C7D2FE] px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <MapPin className="w-3.5 h-3.5 text-[#4338CA] shrink-0" />
+                      <span className="text-xs font-semibold text-[#312E81] truncate">
+                        {lobby.communitySpot.name}
+                      </span>
+                      <span className="text-[11px] font-medium text-[#4338CA] shrink-0">
+                        •{' '}
+                        {lobby.communitySpot.is_verified
+                          ? t.playMod.spotVerifiedBadge
+                          : t.playMod.spotCommunityBadge}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#4F46E5] shrink-0">
+                      {t.playMod.spotOpenCardLink}
+                    </span>
+                  </button>
+                )}
               </div>
 
               {/* Комментарий (#4036:8219) */}

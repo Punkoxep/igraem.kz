@@ -10,6 +10,10 @@ import {
   ActiveRestriction,
   MyReliabilityData,
   PublicUserReliabilityData,
+  CommunitySpot,
+  CommunitySpotDetail,
+  CommunitySpotReportReason,
+  NearbyCommunitySpot,
 } from '../types';
 import { translations } from '../i18n/translations';
 import { formatTemplate, getActiveLanguage, localizeApiError } from '../i18n/helpers';
@@ -195,6 +199,8 @@ class ApiService {
       err.required_rating = data?.required_rating;
       err.current_score = data?.current_score;
       err.current_rating = data?.current_rating;
+      err.field = data?.field;
+      err.retry_after_seconds = data?.retry_after_seconds;
       throw err;
     }
 
@@ -787,6 +793,7 @@ class ApiService {
     description?: string;
     skillLevel: string;
     groundId?: string | null;
+    community_spot_id?: string | null;
     customLat?: number | null;
     customLng?: number | null;
     customAddress?: string | null;
@@ -890,6 +897,87 @@ class ApiService {
     return this.request(`/reliability/reviews/${reviewId}/dispute`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
+    });
+  }
+
+  // ==========================================
+  // Community Spots Methods
+  // ==========================================
+
+  public async getCommunitySpots(params?: {
+    city_id?: string;
+    sport?: string;
+  }): Promise<{ success: boolean; data: CommunitySpot[]; message?: string }> {
+    const queryParams = new URLSearchParams();
+    if (params?.city_id) queryParams.append('city_id', params.city_id);
+    if (params?.sport && params.sport !== 'all') queryParams.append('sport', params.sport);
+    const qs = queryParams.toString() ? `?${queryParams.toString()}` : '';
+    return this.request(`/community-spots${qs}`);
+  }
+
+  public async getNearbyCommunitySpots(
+    lat: number,
+    lng: number,
+    radius = 60
+  ): Promise<{ success: boolean; data: NearbyCommunitySpot[]; message?: string }> {
+    const qs = new URLSearchParams({
+      lat: String(lat),
+      lng: String(lng),
+      radius: String(radius),
+    }).toString();
+    return this.request(`/community-spots/nearby?${qs}`);
+  }
+
+  public async getCommunitySpotById(
+    id: string
+  ): Promise<{ success: boolean; data?: CommunitySpotDetail; message?: string }> {
+    return this.request(`/community-spots/${id}`);
+  }
+
+  public async createCommunitySpot(payload: {
+    name: string;
+    description?: string;
+    address?: string;
+    lat: number;
+    lng: number;
+    sports: string[];
+    city_id?: string;
+  }): Promise<{ success: boolean; data?: CommunitySpot; message?: string }> {
+    return this.request('/community-spots', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async updateCommunitySpot(
+    id: string,
+    payload: { name?: string; description?: string; sports?: string[] }
+  ): Promise<{ success: boolean; data?: CommunitySpot; message?: string }> {
+    return this.request(`/community-spots/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async deleteCommunitySpot(
+    id: string
+  ): Promise<{ success: boolean; message?: string; data?: { id: string; status: string } }> {
+    return this.request(`/community-spots/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async reportCommunitySpot(
+    id: string,
+    payload: { reason: CommunitySpotReportReason; comment?: string }
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    data?: { reportsCount: number; hidden: boolean };
+  }> {
+    return this.request(`/community-spots/${id}/report`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   }
 

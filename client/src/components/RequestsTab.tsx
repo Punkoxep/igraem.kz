@@ -16,9 +16,12 @@ import {
   MoreHorizontal,
   ClipboardCheck,
   ShieldCheck,
+  MapPin,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   CityName,
+  CommunitySpot,
   PickupLobby,
   SportType,
   Venue,
@@ -73,6 +76,9 @@ interface RequestsTabProps {
   filterTimeTo?: string;
   onlyAvailable?: boolean;
   onSelectLobby: (lobby: PickupLobby) => void;
+  communitySpots?: CommunitySpot[];
+  onSelectCommunitySpot?: (spot: CommunitySpot) => void;
+  onOpenCommunitySpot?: (spotId: string) => void;
   // Optional legacy request props preserved for compatibility
   myRequests?: MyRequestItem[];
   incomingVenueRequests?: VenueIncomingRequests[];
@@ -125,7 +131,7 @@ function getLobbyAddress(lobby: PickupLobby, fallback: string): string {
   if (lobby.ground) {
     return lobby.ground.address || lobby.ground.name;
   }
-  return lobby.customAddress || lobby.title || fallback;
+  return lobby.customAddress || lobby.communitySpot?.name || lobby.title || fallback;
 }
 
 export const RequestsTab: React.FC<RequestsTabProps> = ({
@@ -147,6 +153,9 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   filterTimeTo = '',
   onlyAvailable = false,
   onSelectLobby,
+  communitySpots = [],
+  onSelectCommunitySpot,
+  onOpenCommunitySpot,
 }) => {
   const { lang, t } = useLanguage(currentLang);
   const [sortBy, setSortBy] = useState<PlaySortOption>('relevance');
@@ -322,6 +331,8 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
           lobbies={filteredLobbies}
           onSelectLobby={onSelectLobby}
           selectedSport={selectedSport}
+          communitySpots={communitySpots}
+          onSelectCommunitySpot={onSelectCommunitySpot}
         />
 
         {/* Top Floating 5-Sport Segmented Bar + More Button (...) */}
@@ -492,6 +503,27 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                             {formatTemplate(t.playMod.minRatingFrom, {
                               rating: ((lobby.min_reliability || 0) / 20).toFixed(1),
                             })}
+                          </span>
+                        </Badge>
+                      )}
+                      {lobby.communitySpot && (
+                        <Badge
+                          data-testid="lobby-community-spot-badge"
+                          onClick={(e) => {
+                            if (onOpenCommunitySpot && lobby.communitySpot) {
+                              e.stopPropagation();
+                              onOpenCommunitySpot(lobby.communitySpot.id);
+                            }
+                          }}
+                          className="rounded-full px-2 py-0.5 text-xs font-medium bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE] gap-1 hover:bg-[#E0E7FF]"
+                        >
+                          {lobby.communitySpot.is_verified ? (
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <MapPin className="w-3 h-3 shrink-0" />
+                          )}
+                          <span className="truncate max-w-[140px]">
+                            {lobby.communitySpot.name}
                           </span>
                         </Badge>
                       )}
@@ -717,6 +749,27 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
                           {formatTemplate(t.playMod.minRatingFrom, {
                             rating: ((lobby.min_reliability || 0) / 20).toFixed(1),
                           })}
+                        </span>
+                      </Badge>
+                    )}
+                    {lobby.communitySpot && (
+                      <Badge
+                        data-testid="lobby-community-spot-badge"
+                        onClick={(e) => {
+                          if (onOpenCommunitySpot && lobby.communitySpot) {
+                            e.stopPropagation();
+                            onOpenCommunitySpot(lobby.communitySpot.id);
+                          }
+                        }}
+                        className="rounded-full px-2 py-0.5 text-xs font-medium bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE] gap-1 hover:bg-[#E0E7FF]"
+                      >
+                        {lobby.communitySpot.is_verified ? (
+                          <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <MapPin className="w-3 h-3 shrink-0" />
+                        )}
+                        <span className="truncate max-w-[140px]">
+                          {lobby.communitySpot.name}
                         </span>
                       </Badge>
                     )}

@@ -24,7 +24,7 @@ import { UnlockLoadingScreen } from './components/UnlockLoadingScreen';
 import { BannedUserScreen } from './components/BannedUserScreen';
 import { ResetPasswordScreen } from './components/ResetPasswordScreen';
 
-import { CityName, PublicCity, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, InAppNotification, Tournament, RestrictionScope } from './types';
+import { CityName, PublicCity, SportType, Venue, TimeSlot, Booking, ActiveTab, MyRequestItem, VenueIncomingRequests, PickupLobby, CommunitySpot, InAppNotification, Tournament, RestrictionScope } from './types';
 import { INITIAL_VENUES, getCityConfig } from './data/venuesData';
 import { Language, translations } from './i18n/translations';
 import { useLanguage } from './i18n/LanguageContext';
@@ -37,6 +37,7 @@ import { AdminEventsModal } from './components/events/AdminEventsModal';
 import { CreateLobbyModal } from './components/lobbies/CreateLobbyModal';
 import { LobbyDetailModal } from './components/lobbies/LobbyDetailModal';
 import { GameInviteModal } from './components/lobbies/GameInviteModal';
+import { CommunitySpotModal } from './components/play/CommunitySpotModal';
 import { PlayBottomPanel } from './components/play/PlayBottomPanel';
 import { PlayFilterModal } from './components/play/PlayFilterModal';
 import { PlacePickerOverlay } from './components/play/PlacePickerOverlay';
@@ -291,6 +292,11 @@ export const App: React.FC = () => {
   const [lobbies, setLobbies] = useState<PickupLobby[]>([]);
   const [selectedLobbyId, setSelectedLobbyId] = useState<string | null>(null);
   const [isLobbyDetailModalOpen, setIsLobbyDetailModalOpen] = useState(false);
+  const [communitySpots, setCommunitySpots] = useState<CommunitySpot[]>([]);
+  const [selectedCommunitySpotId, setSelectedCommunitySpotId] = useState<string | null>(null);
+  const [selectedCommunitySpotPreview, setSelectedCommunitySpotPreview] = useState<CommunitySpot | null>(null);
+  const [isCommunitySpotModalOpen, setIsCommunitySpotModalOpen] = useState(false);
+  const [createLobbyCommunitySpot, setCreateLobbyCommunitySpot] = useState<CommunitySpot | null>(null);
   const [isCreateLobbyModalOpen, setIsCreateLobbyModalOpen] = useState(false);
   const [createLobbyVenue, setCreateLobbyVenue] = useState<Venue | null>(null);
   const [customPickedPoint, setCustomPickedPoint] = useState<{ lat: number; lng: number; address?: string } | null>(null);
@@ -302,6 +308,7 @@ export const App: React.FC = () => {
 
   const resetCreateLobbyForm = useCallback(() => {
     setCreateLobbyVenue(null);
+    setCreateLobbyCommunitySpot(null);
     setCustomPickedPoint(null);
     setIsPickingMapPoint(false);
     setCreateLobbyKey((prev) => prev + 1);
@@ -1161,6 +1168,31 @@ export const App: React.FC = () => {
     return availableCities.find((c) => c.name === currentCity) || null;
   }, [availableCities, currentCity]);
 
+  const fetchCommunitySpots = useCallback(async () => {
+    try {
+      const res = await api.getCommunitySpots({
+        city_id:
+          activeCityRecord?.id && !activeCityRecord.id.startsWith('fallback-')
+            ? activeCityRecord.id
+            : undefined,
+        sport: playSport !== 'all' ? playSport : undefined,
+      });
+      if (res.success && Array.isArray(res.data)) {
+        setCommunitySpots(res.data);
+      } else {
+        setCommunitySpots([]);
+      }
+    } catch (err) {
+      console.warn('[App] Error fetching community spots:', err);
+    }
+  }, [activeCityRecord?.id, playSport]);
+
+  useEffect(() => {
+    if (activeTab === 'requests') {
+      fetchCommunitySpots();
+    }
+  }, [activeTab, fetchCommunitySpots]);
+
   const activeCityConfig = useMemo(() => {
     if (activeCityRecord) {
       return {
@@ -1771,11 +1803,13 @@ export const App: React.FC = () => {
             onBack={() => setIsPickingMapPoint(false)}
             onConfirmVenue={(venue) => {
               setCreateLobbyVenue(venue);
+              setCreateLobbyCommunitySpot(null);
               setCustomPickedPoint(null);
               setIsPickingMapPoint(false);
             }}
             onConfirmCustomPoint={(coords) => {
               setCreateLobbyVenue(null);
+              setCreateLobbyCommunitySpot(null);
               setCustomPickedPoint(coords);
               setIsPickingMapPoint(false);
             }}
@@ -1912,6 +1946,18 @@ export const App: React.FC = () => {
               onSelectLobby={(l) => {
                 setSelectedLobbyId(l.id);
                 setIsLobbyDetailModalOpen(true);
+              }}
+              communitySpots={communitySpots}
+              onSelectCommunitySpot={(spot) => {
+                setSelectedCommunitySpotPreview(spot);
+                setSelectedCommunitySpotId(spot.id);
+                setIsCommunitySpotModalOpen(true);
+              }}
+              onOpenCommunitySpot={(spotId) => {
+                const matched = communitySpots.find((s) => s.id === spotId) || null;
+                setSelectedCommunitySpotPreview(matched);
+                setSelectedCommunitySpotId(spotId);
+                setIsCommunitySpotModalOpen(true);
               }}
               myRequests={myRequests}
               incomingVenueRequests={incomingVenueRequests}
@@ -2072,6 +2118,20 @@ export const App: React.FC = () => {
         }}
         venues={venues}
         selectedVenue={createLobbyVenue}
+        selectedCommunitySpot={createLobbyCommunitySpot}
+        onSelectCommunitySpot={(spot) => {
+          setCreateLobbyCommunitySpot(spot);
+          setCreateLobbyVenue(null);
+          setCustomPickedPoint(null);
+        }}
+        activeCityId={
+          activeCityRecord?.id && !activeCityRecord.id.startsWith('fallback-')
+            ? activeCityRecord.id
+            : null
+        }
+        onCommunitySpotCreated={() => {
+          fetchCommunitySpots();
+        }}
         defaultDateStr={selectedDateStr}
         customPoint={customPickedPoint}
         currentLang={currentLang}
@@ -2083,7 +2143,7 @@ export const App: React.FC = () => {
         onSuccess={async (newLob) => {
           setSelectedSport('all');
           setPlaySport('all');
-          await Promise.all([fetchLobbies(), fetchMyBookings()]);
+          await Promise.all([fetchLobbies(), fetchMyBookings(), fetchCommunitySpots()]);
           setIsCreateLobbyModalOpen(false);
           resetCreateLobbyForm();
           const lat = Number(newLob.customLat ?? (newLob as any).ground?.lat ?? (newLob as any).ground?.latitude);
@@ -2132,10 +2192,63 @@ export const App: React.FC = () => {
         currentLang={currentLang}
         onRestricted={(info) => openRestrictionModal(info)}
         onProfileRefresh={refreshUserProfile}
+        onOpenCommunitySpot={(spotId) => {
+          const matched = communitySpots.find((s) => s.id === spotId) || null;
+          setSelectedCommunitySpotPreview(matched);
+          setSelectedCommunitySpotId(spotId);
+          setIsCommunitySpotModalOpen(true);
+        }}
         onLobbyUpdated={() => {
           fetchLobbies();
           fetchMyBookings();
+          fetchCommunitySpots();
         }}
+      />
+
+      {/* Community Spot Detail Modal */}
+      <CommunitySpotModal
+        isOpen={isCommunitySpotModalOpen}
+        spotId={selectedCommunitySpotId}
+        initialSpot={selectedCommunitySpotPreview}
+        currentUser={userProfile}
+        currentLang={currentLang}
+        onClose={() => {
+          setIsCommunitySpotModalOpen(false);
+          setSelectedCommunitySpotId(null);
+          setSelectedCommunitySpotPreview(null);
+        }}
+        onSelectLobby={(lobbyId) => {
+          setSelectedLobbyId(lobbyId);
+          setIsLobbyDetailModalOpen(true);
+        }}
+        onCreateLobbyAtSpot={(spot) => {
+          if (!isAuthenticated) {
+            openAuthModal();
+            return;
+          }
+          if (userProfile?.active_restriction) {
+            openRestrictionModal({
+              scope: userProfile.active_restriction.scope,
+              reason: userProfile.active_restriction.reason,
+              blockedUntil: userProfile.active_restriction.blocked_until,
+            });
+            return;
+          }
+          requestNotificationPermission();
+          resetCreateLobbyForm();
+          setCreateLobbyCommunitySpot(spot);
+          setIsCreateLobbyModalOpen(true);
+        }}
+        onSpotUpdated={() => {
+          fetchCommunitySpots();
+          fetchLobbies();
+        }}
+        onSpotDeleted={() => {
+          fetchCommunitySpots();
+          fetchLobbies();
+        }}
+        onRequireAuth={() => openAuthModal()}
+        onRestricted={(info) => openRestrictionModal(info)}
       />
 
       {/* Game Invite 1-Click Modal */}

@@ -168,4 +168,29 @@ export const ERROR_PATTERN_TRANSLATIONS: Array<{
     kk: 'Ойынға немесе броньға келмеу',
     en: 'No-show penalty',
   },
+  {
+    pattern: /недопустимые слова/i,
+    kk: 'Мәтінде рұқсат етілмеген сөздер бар',
+    en: 'Text contains inappropriate words',
+  },
+  {
+    pattern: /не более 1 народной точки в час/i,
+    kk: 'Сағатына ең көбі 1 халықтық нүкте қосуға болады',
+    en: 'At most 1 community spot can be added per hour',
+  },
+  {
+    pattern: /суточный лимит.*3 народных точек/i,
+    kk: 'Тәуліктік лимит таусылды: 24 сағатта 3 нүкте',
+    en: 'Daily limit reached: 3 community spots per 24 hours',
+  },
+  {
+    pattern: /активные сборы других игроков/i,
+    kk: 'Басқа ойыншылардың белсенді жиындары бар кезде жою мүмкін емес',
+    en: 'Cannot delete while other players have active games here',
+  },
+  {
+    pattern: /уже отправляли жалобу/i,
+    kk: 'Сіз бұл алаңға шағым жіберіп қойғансыз',
+    en: 'You have already reported this spot',
+  },
 ];

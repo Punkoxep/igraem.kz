@@ -14,8 +14,16 @@ import {
   Check,
   AlertCircle,
   Loader2,
+  CheckCircle2,
+  Sparkles,
 } from 'lucide-react';
-import { Venue, PickupLobby, RestrictionScope } from '../../types';
+import {
+  Venue,
+  PickupLobby,
+  RestrictionScope,
+  CommunitySpot,
+  NearbyCommunitySpot,
+} from '../../types';
 import { Language } from '../../i18n/translations';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { formatTemplate, localizeApiError, localizeSportName } from '../../i18n/helpers';
@@ -28,6 +36,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Toggle } from '@/components/ui/toggle';
+import { Switch } from '@/components/ui/switch';
+import { Badge } from '@/components/ui/badge';
 import { LocalizedDateInput } from '../LocalizedDateInput';
 
 interface CreateLobbyModalProps {
@@ -36,6 +46,10 @@ interface CreateLobbyModalProps {
   onClose: () => void;
   venues: Venue[];
   selectedVenue?: Venue | null;
+  selectedCommunitySpot?: CommunitySpot | null;
+  onSelectCommunitySpot?: (spot: CommunitySpot | null) => void;
+  activeCityId?: string | null;
+  onCommunitySpotCreated?: () => void;
   defaultDateStr?: string;
   customPoint?: { lat: number; lng: number; address?: string } | null;
   onPickOnMap?: () => void;
@@ -57,11 +71,35 @@ const SPORT_OPTIONS = [
   { id: 'other', emoji: '' },
 ];
 
+const SPOT_SAVE_SPORT_OPTIONS = [
+  { id: 'football', emoji: '⚽' },
+  { id: 'basketball', emoji: '🏀' },
+  { id: 'hockey', emoji: '🏒' },
+  { id: 'table_tennis', emoji: '🏓' },
+  { id: 'volleyball', emoji: '🏐' },
+  { id: 'tennis', emoji: '🎾' },
+  { id: 'workout', emoji: '💪' },
+  { id: 'other', emoji: '🏆' },
+];
+
+function isEsportsSelection(sportId: string, customName: string): boolean {
+  const s = (sportId || '').toLowerCase();
+  if (s === 'dota2' || s === 'cs') return true;
+  if (s === 'other') {
+    return /dota|counter\s*strike|\bcs\b|\u043a\u0441|\u0434\u043e\u0442\u0430/i.test(customName || '');
+  }
+  return false;
+}
+
 export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   isOpen,
   isPickingOnMap = false,
   onClose,
   selectedVenue,
+  selectedCommunitySpot,
+  onSelectCommunitySpot,
+  activeCityId,
+  onCommunitySpotCreated,
   defaultDateStr,
   customPoint,
   onPickOnMap,
@@ -72,7 +110,9 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   const { lang, t } = useLanguage(currentLang);
   const todayStr = new Date().toISOString().split('T')[0];
 
-  const [sportType, setSportType] = useState<string>(selectedVenue?.sport || 'football');
+  const [sportType, setSportType] = useState<string>(
+    selectedVenue?.sport || selectedCommunitySpot?.sports?.[0] || 'football'
+  );
   const [customSportName, setCustomSportName] = useState<string>('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -81,6 +121,16 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   const [endTime, setEndTime] = useState('21:00');
   const [targetPlayers, setTargetPlayers] = useState<string>('12');
   const [minReliability, setMinReliability] = useState<number>(0);
+
+  // Community spot snapping & saving state
+  const [nearbySpots, setNearbySpots] = useState<NearbyCommunitySpot[]>([]);
+  const [dismissedSnap, setDismissedSnap] = useState(false);
+  const [saveAsCommunitySpot, setSaveAsCommunitySpot] = useState(true);
+  const [saveSpotUserTouched, setSaveSpotUserTouched] = useState(false);
+  const [spotName, setSpotName] = useState('');
+  const [spotDescription, setSpotDescription] = useState('');
+  const [spotSports, setSpotSports] = useState<string[]>(['football']);
+  const [spotSportsTouched, setSpotSportsTouched] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,6 +149,45 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
   }, [selectedVenue]);
 
   useEffect(() => {
+    if (selectedCommunitySpot?.sports?.[0]) {
+      setSportType(selectedCommunitySpot.sports[0]);
+    }
+  }, [selectedCommunitySpot]);
+
+  useEffect(() => {
+    if (!saveSpotUserTouched) {
+      setSaveAsCommunitySpot(!isEsportsSelection(sportType, customSportName));
+    }
+    if (!spotSportsTouched) {
+      setSpotSports([sportType || 'football']);
+    }
+  }, [sportType, customSportName, saveSpotUserTouched, spotSportsTouched]);
+
+  useEffect(() => {
+    if (!isOpen || selectedVenue || selectedCommunitySpot || !customPoint?.lat || !customPoint?.lng) {
+      setNearbySpots([]);
+      return;
+    }
+    let cancelled = false;
+    setDismissedSnap(false);
+    api
+      .getNearbyCommunitySpots(customPoint.lat, customPoint.lng, 60)
+      .then((res) => {
+        if (!cancelled && res.success && Array.isArray(res.data)) {
+          setNearbySpots(res.data);
+        } else if (!cancelled) {
+          setNearbySpots([]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setNearbySpots([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, selectedVenue, selectedCommunitySpot, customPoint?.lat, customPoint?.lng]);
+
+  useEffect(() => {
     if (
       isOpen &&
       typeof window !== 'undefined' &&
@@ -113,10 +202,13 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
 
   const hasCustomPoint = Boolean(customPoint && customPoint.lat && customPoint.lng);
   const hasSelectedVenue = Boolean(selectedVenue);
-  const hasLocation = hasSelectedVenue || hasCustomPoint;
+  const hasSelectedCommunitySpot = Boolean(selectedCommunitySpot);
+  const hasLocation = hasSelectedVenue || hasSelectedCommunitySpot || hasCustomPoint;
 
   const selectedLocationText = hasSelectedVenue
     ? `${selectedVenue!.title}, ${selectedVenue!.address}`
+    : hasSelectedCommunitySpot
+    ? `${selectedCommunitySpot!.name}${selectedCommunitySpot!.address ? `, ${selectedCommunitySpot!.address}` : ''}`
     : hasCustomPoint
     ? customPoint!.address ||
       `${t.utils.coordsLabel} ${customPoint!.lat.toFixed(5)}, ${customPoint!.lng.toFixed(5)}`
@@ -145,6 +237,14 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     setEndTime('21:00');
     setTargetPlayers('12');
     setMinReliability(0);
+    setNearbySpots([]);
+    setDismissedSnap(false);
+    setSaveAsCommunitySpot(true);
+    setSaveSpotUserTouched(false);
+    setSpotName('');
+    setSpotDescription('');
+    setSpotSports(['football']);
+    setSpotSportsTouched(false);
     setError(null);
     setTitleTouched(false);
     setDescTouched(false);
@@ -211,7 +311,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
     const endDateTime = new Date(`${date}T${endTime}:00`);
 
     let computedCustomAddress: string | null = null;
-    if (!hasSelectedVenue && hasCustomPoint && customPoint) {
+    if (!hasSelectedVenue && !hasSelectedCommunitySpot && hasCustomPoint && customPoint) {
       const addr = (customPoint.address || '').trim();
       if (addr && !isGenericAddress(addr)) {
         computedCustomAddress = addr;
@@ -220,8 +320,43 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
       }
     }
 
+    const shouldCreateNewSpot =
+      !hasSelectedVenue && !hasSelectedCommunitySpot && hasCustomPoint && Boolean(customPoint) && saveAsCommunitySpot;
+
+    if (shouldCreateNewSpot) {
+      const trimmedSpotName = spotName.trim();
+      if (trimmedSpotName.length < 3 || trimmedSpotName.length > 60) {
+        setError(t.playMod.spotNameLengthError);
+        return;
+      }
+      if (spotSports.length === 0) {
+        setError(t.playMod.spotSportsRequiredError);
+        return;
+      }
+    }
+
     setIsLoading(true);
+    let createdSpotId: string | null = null;
+
     try {
+      if (shouldCreateNewSpot && customPoint) {
+        const spotRes = await api.createCommunitySpot({
+          name: spotName.trim(),
+          description: spotDescription.trim() || undefined,
+          address: computedCustomAddress || undefined,
+          lat: customPoint.lat,
+          lng: customPoint.lng,
+          sports: spotSports,
+          ...(activeCityId ? { city_id: activeCityId } : {}),
+        });
+        if (!spotRes.success || !spotRes.data) {
+          throw new Error(localizeApiError(spotRes.message, lang, t.playMod.createLobbyFailed));
+        }
+        createdSpotId = spotRes.data.id;
+      }
+
+      const targetSpotId = selectedCommunitySpot?.id || createdSpotId || null;
+
       const res = await api.createLobby({
         sportType,
         customSportName: sportType === 'other' ? customSportName.trim() : null,
@@ -229,9 +364,23 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
         description: descValidation.sanitized || undefined,
         skillLevel: 'ANY',
         groundId: hasSelectedVenue ? selectedVenue!.id : null,
-        customLat: !hasSelectedVenue && hasCustomPoint ? customPoint!.lat : null,
-        customLng: !hasSelectedVenue && hasCustomPoint ? customPoint!.lng : null,
-        customAddress: computedCustomAddress,
+        community_spot_id: targetSpotId,
+        customLat:
+          !hasSelectedVenue && hasSelectedCommunitySpot
+            ? selectedCommunitySpot!.lat
+            : !hasSelectedVenue && hasCustomPoint
+            ? customPoint!.lat
+            : null,
+        customLng:
+          !hasSelectedVenue && hasSelectedCommunitySpot
+            ? selectedCommunitySpot!.lng
+            : !hasSelectedVenue && hasCustomPoint
+            ? customPoint!.lng
+            : null,
+        customAddress:
+          !hasSelectedVenue && hasSelectedCommunitySpot
+            ? selectedCommunitySpot!.address || selectedCommunitySpot!.name
+            : computedCustomAddress,
         startTime: startDateTime.toISOString(),
         endTime: endDateTime.toISOString(),
         targetPlayers: parsedPlayers,
@@ -242,6 +391,10 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
         throw new Error(localizeApiError(res.message, lang, t.playMod.createLobbyFailed));
       }
 
+      if (createdSpotId) {
+        onCommunitySpotCreated?.();
+      }
+
       const generatedLink =
         res.inviteLink || `${window.location.origin}/game/invite/${res.data.inviteCode}`;
 
@@ -250,21 +403,29 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
       onSuccess(res.data, generatedLink);
     } catch (err: any) {
       console.error('[CreateLobbyModal.handleSubmit]', err);
-      if (
-        err?.error === 'LOBBY_COOLDOWN' ||
-        err?.error === 'BOOKING_BLOCKED' ||
-        err?.data?.error === 'LOBBY_COOLDOWN' ||
-        err?.data?.error === 'BOOKING_BLOCKED'
-      ) {
+      if (createdSpotId) {
+        await api.deleteCommunitySpot(createdSpotId).catch(() => {});
+      }
+
+      const errCode = err?.error || err?.data?.error;
+      if (errCode === 'LOBBY_COOLDOWN' || errCode === 'BOOKING_BLOCKED') {
         const restrictionInfo = {
           scope: (err?.scope ||
             err?.data?.scope ||
-            (err?.error === 'LOBBY_COOLDOWN' ? 'LOBBY' : 'BOOKING')) as RestrictionScope,
+            (errCode === 'LOBBY_COOLDOWN' ? 'LOBBY' : 'BOOKING')) as RestrictionScope,
           reason: err?.reason || err?.data?.reason || err?.message,
           blockedUntil: err?.blocked_until || err?.data?.blocked_until,
         };
         handleClose();
         onRestricted?.(restrictionInfo);
+      } else if (errCode === 'PROFANITY_DETECTED') {
+        setError(t.playMod.profanityError);
+      } else if (errCode === 'SPOT_RATE_LIMIT_HOUR') {
+        const mins = Math.max(1, Math.ceil(Number(err?.retry_after_seconds || 60) / 60));
+        setError(formatTemplate(t.playMod.spotRateLimitHour, { minutes: mins }));
+      } else if (errCode === 'SPOT_RATE_LIMIT_DAY') {
+        const hrs = Math.max(1, Math.ceil(Number(err?.retry_after_seconds || 3600) / 3600));
+        setError(formatTemplate(t.playMod.spotRateLimitDay, { hours: hrs }));
       } else {
         setError(localizeApiError(err?.message, lang, t.playMod.createLobbyError));
       }
@@ -481,13 +642,39 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
               {t.play.placeLabel} <span className="text-destructive">*</span>
             </Label>
 
-            {selectedLocationText && (
+            {hasSelectedCommunitySpot && selectedCommunitySpot ? (
               <div
-                data-testid="lobby-selected-place"
-                className="text-sm font-semibold text-foreground leading-snug break-words"
+                data-testid="lobby-linked-spot-card"
+                className="bg-[#EEF2FF] border border-[#C7D2FE] rounded-[10px] p-2.5 space-y-1"
               >
-                {selectedLocationText}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[#4338CA]">
+                    {t.playMod.spotLinkedHint}
+                  </span>
+                  <Badge className="rounded-full px-2 py-0 text-[10px] font-semibold bg-background text-[#4338CA] border border-[#C7D2FE]">
+                    {selectedCommunitySpot.is_verified
+                      ? t.playMod.spotVerifiedBadge
+                      : t.playMod.spotCommunityBadge}
+                  </Badge>
+                </div>
+                <div className="text-sm font-bold text-foreground break-words">
+                  {selectedCommunitySpot.name}
+                </div>
+                {selectedCommunitySpot.address && (
+                  <div className="text-xs text-muted-foreground break-words">
+                    {selectedCommunitySpot.address}
+                  </div>
+                )}
               </div>
+            ) : (
+              selectedLocationText && (
+                <div
+                  data-testid="lobby-selected-place"
+                  className="text-sm font-semibold text-foreground leading-snug break-words"
+                >
+                  {selectedLocationText}
+                </div>
+              )
             )}
 
             <Button
@@ -500,6 +687,149 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
               <MapPin className="w-4 h-4 shrink-0" />
               <span>{hasLocation ? t.play.changePlace : t.play.pickPlace}</span>
             </Button>
+
+            {/* Snapping Banner when a nearby Community Spot exists within 60m */}
+            {!hasSelectedVenue &&
+              !hasSelectedCommunitySpot &&
+              hasCustomPoint &&
+              nearbySpots.length > 0 &&
+              !dismissedSnap && (
+                <div
+                  data-testid="nearby-spot-snap-banner"
+                  className="bg-[#EEF2FF] border border-[#C7D2FE] rounded-[10px] p-3 space-y-2"
+                >
+                  <div className="flex items-start gap-2">
+                    <Sparkles className="w-4 h-4 text-[#4F46E5] shrink-0 mt-0.5" />
+                    <p className="text-xs font-semibold text-foreground leading-snug">
+                      {formatTemplate(t.playMod.spotNearbyBannerTitle, {
+                        name: nearbySpots[0].name,
+                        distance: Math.round(nearbySpots[0].distance_meters),
+                      })}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="nearby-spot-snap-accept"
+                      onClick={() => {
+                        onSelectCommunitySpot?.(nearbySpots[0]);
+                      }}
+                      className="h-7 px-3 rounded-[8px] bg-[#4F46E5] hover:bg-[#4338CA] text-white text-xs font-medium shadow-none gap-1"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{t.playMod.spotNearbyUseBtn}</span>
+                    </Button>
+                    <button
+                      type="button"
+                      data-testid="nearby-spot-snap-dismiss"
+                      onClick={() => setDismissedSnap(true)}
+                      className="text-xs font-medium text-muted-foreground underline hover:text-foreground cursor-pointer"
+                    >
+                      {t.playMod.spotNearbyKeepNewBtn}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            {/* Save custom point as Community Spot toggle & fields */}
+            {!hasSelectedVenue && !hasSelectedCommunitySpot && hasCustomPoint && (
+              <div className="bg-secondary border border-border rounded-[10px] p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-foreground">
+                      {t.playMod.saveSpotToggleLabel}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground leading-snug">
+                      {t.playMod.saveSpotToggleHint}
+                    </div>
+                  </div>
+                  <Switch
+                    data-testid="save-community-spot-toggle"
+                    checked={saveAsCommunitySpot}
+                    onCheckedChange={(checked) => {
+                      setSaveSpotUserTouched(true);
+                      setSaveAsCommunitySpot(checked);
+                    }}
+                    aria-label={t.playMod.saveSpotToggleLabel}
+                    className="shrink-0"
+                  />
+                </div>
+
+                {saveAsCommunitySpot && (
+                  <div className="pt-2 border-t border-border/70 space-y-2">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-foreground">
+                        {t.playMod.spotNameLabel} <span className="text-destructive">*</span>
+                      </Label>
+                      <Input
+                        type="text"
+                        data-testid="community-spot-name-input"
+                        maxLength={60}
+                        value={spotName}
+                        onChange={(e) => {
+                          setSpotName(e.target.value);
+                          if (error) setError(null);
+                        }}
+                        placeholder={t.playMod.spotNamePlaceholder}
+                        className="h-9 rounded-[8px] text-sm bg-background"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-foreground">
+                        {t.playMod.spotDescLabel}
+                      </Label>
+                      <Textarea
+                        rows={2}
+                        maxLength={300}
+                        data-testid="community-spot-desc-input"
+                        value={spotDescription}
+                        onChange={(e) => setSpotDescription(e.target.value)}
+                        placeholder={t.playMod.spotDescPlaceholder}
+                        className="min-h-[54px] rounded-[8px] text-xs bg-background"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold text-foreground">
+                        {t.playMod.spotSportsLabel}
+                      </Label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {SPOT_SAVE_SPORT_OPTIONS.map((opt) => {
+                          const active = spotSports.includes(opt.id);
+                          return (
+                            <Toggle
+                              key={opt.id}
+                              type="button"
+                              variant="outline"
+                              data-testid={`community-spot-sport-${opt.id}`}
+                              pressed={active}
+                              onPressedChange={() => {
+                                setSpotSportsTouched(true);
+                                setSpotSports((prev) =>
+                                  prev.includes(opt.id)
+                                    ? prev.filter((s) => s !== opt.id)
+                                    : [...prev, opt.id]
+                                );
+                              }}
+                              className={`h-7 px-2 rounded-[8px] text-xs border gap-1 ${
+                                active
+                                  ? 'bg-emerald-tint border-primary text-brand-dark data-[state=on]:bg-emerald-tint data-[state=on]:text-brand-dark'
+                                  : 'bg-background border-border text-foreground'
+                              }`}
+                            >
+                              <span>{opt.emoji}</span>
+                              <span>{localizeSportName(opt.id, lang)}</span>
+                            </Toggle>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Максимум участников */}

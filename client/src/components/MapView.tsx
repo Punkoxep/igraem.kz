@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
 import { MapPin, X, Check, ChevronRight, Loader2 } from 'lucide-react';
-import { CityName, Venue, Booking, PickupLobby, SportType, Tournament } from '../types';
+import { CityName, Venue, Booking, PickupLobby, SportType, Tournament, CommunitySpot } from '../types';
 import { getCityConfig } from '../data/venuesData';
 import { formatDateDDMMYYYY } from '../utils/date';
 import { resolveFullLocationAddress } from '../utils/geo';
@@ -23,6 +23,8 @@ interface MapViewProps {
   tournamentVenueIds?: string[] | Set<string>;
   lobbies?: PickupLobby[];
   onSelectLobby?: (lobby: PickupLobby) => void;
+  communitySpots?: CommunitySpot[];
+  onSelectCommunitySpot?: (spot: CommunitySpot) => void;
   selectedSport?: SportType;
   targetCenter?: { lat: number; lng: number; zoom?: number; ts?: number } | null;
   isPickingMapPoint?: boolean;
@@ -49,6 +51,8 @@ export const MapView: React.FC<MapViewProps> = ({
   tournamentVenueIds,
   lobbies,
   onSelectLobby,
+  communitySpots,
+  onSelectCommunitySpot,
   selectedSport,
   targetCenter,
   isPickingMapPoint,
@@ -65,6 +69,7 @@ export const MapView: React.FC<MapViewProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef<{ [key: string]: L.Marker }>({});
   const lobbyMarkersRef = useRef<{ [key: string]: L.Marker }>({});
+  const communitySpotMarkersRef = useRef<{ [key: string]: L.Marker }>({});
   const tournamentMarkersRef = useRef<{ [key: string]: L.Marker }>({});
   const userMarkerRef = useRef<L.Marker | null>(null);
   const pickedPointMarkerRef = useRef<L.Marker | null>(null);
@@ -300,6 +305,9 @@ export const MapView: React.FC<MapViewProps> = ({
     Object.values(lobbyMarkersRef.current).forEach((marker) => marker.remove());
     lobbyMarkersRef.current = {};
 
+    Object.values(communitySpotMarkersRef.current).forEach((marker) => marker.remove());
+    communitySpotMarkersRef.current = {};
+
     if (!lobbiesOnlyMode) {
       venues.forEach((venue, index) => {
       const isSelected = selectedVenue?.id === venue.id;
@@ -441,9 +449,135 @@ export const MapView: React.FC<MapViewProps> = ({
     });
     }
 
-    // Lobbies markers: in lobbiesOnlyMode render ALL active lobbies; otherwise only custom yard lobbies
+    // Track rendered CommunitySpot IDs in Play map mode so linked lobbies do not overlap pins
+    const renderedSpotIds = new Set<string>();
+    if (lobbiesOnlyMode && Array.isArray(communitySpots)) {
+      communitySpots.forEach((spot) => {
+        if (selectedSport && selectedSport !== 'all') {
+          const sLower = selectedSport.toLowerCase();
+          const hasSport =
+            Array.isArray(spot.sports) &&
+            spot.sports.some((sp) => sp.toLowerCase() === sLower);
+          if (!hasSport) return;
+        }
+        if (isNaN(spot.lat) || isNaN(spot.lng) || spot.lat === 0 || spot.lng === 0) return;
+
+        renderedSpotIds.add(spot.id);
+        const primarySport = Array.isArray(spot.sports) && spot.sports[0] ? spot.sports[0] : 'other';
+        const sportEmoji = getSportIcon(primarySport);
+        const activeCount = Number(spot.active_lobbies_count || 0);
+
+        const spotPinHtml = `
+          <div class="custom-map-pin-hitbox" style="
+            width: 52px;
+            height: 52px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+          ">
+            <div data-testid="community-spot-pin-${spot.id}" data-community-spot-id="${spot.id}" style="
+              position: relative;
+              width: 36px;
+              height: 36px;
+              background: linear-gradient(135deg, #4F46E5 0%, #6366F1 100%);
+              border-radius: 12px;
+              border: 2px solid #FFFFFF;
+              box-shadow: 0 4px 12px rgba(79, 70, 229, 0.4), 0 2px 4px rgba(0, 0, 0, 0.2);
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              color: #FFFFFF;
+              user-select: none;
+            ">
+              <span style="font-size: 18px; line-height: 1;">${sportEmoji}</span>
+              ${spot.is_verified ? `
+                <div style="
+                  position: absolute;
+                  top: -5px;
+                  left: -5px;
+                  width: 15px;
+                  height: 15px;
+                  background: #10B981;
+                  color: #FFFFFF;
+                  border: 1.5px solid #FFFFFF;
+                  border-radius: 50%;
+                  font-size: 9px;
+                  font-weight: 800;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  line-height: 1;
+                ">✓</div>
+              ` : `
+                <div style="
+                  position: absolute;
+                  top: -5px;
+                  left: -5px;
+                  width: 15px;
+                  height: 15px;
+                  background: #FFFFFF;
+                  color: #4F46E5;
+                  border: 1.5px solid #4F46E5;
+                  border-radius: 50%;
+                  font-size: 9px;
+                  font-weight: 800;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  line-height: 1;
+                ">⚑</div>
+              `}
+              ${activeCount > 0 ? `
+                <div style="
+                  position: absolute;
+                  bottom: -6px;
+                  right: -7px;
+                  background: #00A859;
+                  color: #FFFFFF;
+                  border: 1.5px solid #FFFFFF;
+                  border-radius: 10px;
+                  padding: 1px 5px;
+                  font-size: 9px;
+                  font-weight: 800;
+                  line-height: 1.1;
+                  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+                  white-space: nowrap;
+                ">${activeCount}</div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+
+        const spotIcon = L.divIcon({
+          html: spotPinHtml,
+          className: 'custom-community-spot-leaflet-icon',
+          iconSize: [52, 52],
+          iconAnchor: [26, 26],
+        });
+
+        const spotMarker = L.marker([spot.lat, spot.lng], {
+          icon: spotIcon,
+          zIndexOffset: 1700,
+          interactive: true,
+        }).addTo(map);
+
+        spotMarker.on('click', (e) => {
+          if (isPickingMapPoint) return;
+          L.DomEvent.stopPropagation(e);
+          if (onSelectCommunitySpot) onSelectCommunitySpot(spot);
+        });
+
+        communitySpotMarkersRef.current[spot.id] = spotMarker;
+      });
+    }
+
+    // Lobbies markers: in lobbiesOnlyMode render active lobbies not already grouped under a rendered CommunitySpot; otherwise only custom yard lobbies
     const customLobbies = (lobbies || []).filter((l) => {
       if (l.status !== 'OPEN' && l.status !== 'FULL') return false;
+      if (lobbiesOnlyMode && l.community_spot_id && renderedSpotIds.has(l.community_spot_id)) {
+        return false;
+      }
 
       // Filter by sport if selected and not 'all'
       if (selectedSport && selectedSport !== 'all') {
@@ -559,7 +693,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
       lobbyMarkersRef.current[lobby.id] = marker;
     });
-  }, [venues, selectedVenue, onSelectVenue, tournamentVenueIds, lobbies, onSelectLobby, selectedSport, isPickingMapPoint, lobbiesOnlyMode]);
+  }, [venues, selectedVenue, onSelectVenue, tournamentVenueIds, lobbies, onSelectLobby, communitySpots, onSelectCommunitySpot, selectedSport, isPickingMapPoint, lobbiesOnlyMode]);
 
   // Render Tournament pins on map (gold/amber badge with trophy 🏆 and sport emoji)
   useEffect(() => {

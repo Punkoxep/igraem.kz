@@ -26,6 +26,8 @@ interface GroundsBottomPanelProps {
   selectedSport?: SportType;
   onResetSportFilter?: () => void;
   onSelectSearchResult?: (venue: Venue, resetSport: boolean) => void;
+  showCityNoGroundsBanner?: boolean;
+  onGoToPlay?: () => void;
 }
 
 export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
@@ -42,6 +44,8 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
   selectedSport = 'all',
   onResetSportFilter,
   onSelectSearchResult,
+  showCityNoGroundsBanner = false,
+  onGoToPlay,
 }) => {
   const t = translations[currentLang];
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -67,6 +71,33 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
 
   return (
     <div className="relative shrink-0 w-full bg-background border-t border-border z-20">
+      {showCityNoGroundsBanner && activeTab === 'map' && groundsViewMode === 'map' && !isSearchOpen && (
+        <div
+          data-testid="city-no-grounds-banner"
+          className="px-4 py-2.5 bg-mint-surface/70 border-b border-primary/15 flex items-center justify-between gap-2.5"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-brand-dark leading-snug">
+              {t.noOfficialGroundsTitle}
+            </p>
+            <p className="text-[11px] text-brand-dark/80 leading-snug line-clamp-2 mt-0.5">
+              {t.noOfficialGroundsDesc}
+            </p>
+          </div>
+          {onGoToPlay && (
+            <Button
+              type="button"
+              size="sm"
+              data-testid="city-no-grounds-play-btn"
+              onClick={onGoToPlay}
+              className="h-8 px-3 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shrink-0 shadow-none"
+            >
+              {t.goToPlaySection}
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Dropdown Suggestions Above Search Input */}
       {showSuggestions && (
         <div className="absolute bottom-full left-0 right-0 px-4 pb-2 z-30 pointer-events-auto">

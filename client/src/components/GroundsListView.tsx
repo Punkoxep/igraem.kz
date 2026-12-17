@@ -27,6 +27,8 @@ interface GroundsListViewProps {
   userCoords: { lat: number; lng: number } | null;
   selectedDateStr: string;
   favoriteIds?: string[];
+  cityGroundsCount?: number;
+  onGoToPlay?: () => void;
   onSelectVenue: (venue: Venue) => void;
   onSwitchToMap: () => void;
   currentLang: Language;
@@ -100,6 +102,8 @@ export const GroundsListView: React.FC<GroundsListViewProps> = ({
   venues,
   userCoords,
   selectedDateStr,
+  cityGroundsCount,
+  onGoToPlay,
   onSelectVenue,
   onSwitchToMap,
   currentLang,
@@ -195,15 +199,42 @@ export const GroundsListView: React.FC<GroundsListViewProps> = ({
       <div className="flex-1 overflow-y-auto divide-y divide-border pb-20">
         {enrichedVenues.length === 0 ? (
           <div className="p-4">
-            <div className="bg-background rounded-xl border border-border p-8 text-center space-y-2 shadow-xs">
-              <MapPinOff className="w-10 h-10 text-muted-foreground/50 mx-auto stroke-[1.5]" />
-              <p className="text-sm font-semibold text-foreground">
-                {t.noGroundsTitle}
-              </p>
-              <p className="text-xs text-muted-foreground max-w-xs mx-auto">
-                {t.noGroundsHint}
-              </p>
-            </div>
+            {cityGroundsCount === 0 ? (
+              <div
+                data-testid="city-no-grounds-card"
+                className="bg-background rounded-2xl border border-border p-6 text-center space-y-3 shadow-xs"
+              >
+                <MapPinOff className="w-10 h-10 text-muted-foreground/50 mx-auto stroke-[1.5]" />
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-foreground">
+                    {t.noOfficialGroundsTitle}
+                  </p>
+                  <p className="text-xs text-muted-foreground max-w-xs mx-auto leading-relaxed">
+                    {t.noOfficialGroundsDesc}
+                  </p>
+                </div>
+                {onGoToPlay && (
+                  <Button
+                    type="button"
+                    data-testid="city-no-grounds-play-btn"
+                    onClick={onGoToPlay}
+                    className="h-9 px-4 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shadow-none"
+                  >
+                    {t.goToPlaySection}
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="bg-background rounded-xl border border-border p-8 text-center space-y-2 shadow-xs">
+                <MapPinOff className="w-10 h-10 text-muted-foreground/50 mx-auto stroke-[1.5]" />
+                <p className="text-sm font-semibold text-foreground">
+                  {t.noGroundsTitle}
+                </p>
+                <p className="text-xs text-muted-foreground max-w-xs mx-auto">
+                  {t.noGroundsHint}
+                </p>
+              </div>
+            )}
           </div>
         ) : (
           enrichedVenues.map(({ venue, distanceMeters, availability }) => {

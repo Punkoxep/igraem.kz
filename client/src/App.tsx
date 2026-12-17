@@ -28,7 +28,7 @@ import { CityName, PublicCity, SportType, Venue, TimeSlot, Booking, ActiveTab, M
 import { INITIAL_VENUES, getCityConfig } from './data/venuesData';
 import { Language, translations } from './i18n/translations';
 import { useLanguage } from './i18n/LanguageContext';
-import { formatTemplate, isTodayLabel, isTomorrowLabel, localizeApiError } from './i18n/helpers';
+import { formatTemplate, isTodayLabel, isTomorrowLabel, localizeApiError, localizeCityName } from './i18n/helpers';
 import { CITY_TRANSLATIONS, SCHOOL_DAY_SIX_DAY_CODES, SCHOOL_DAY_VACATION_CODES } from './i18n/matchers';
 import { api, UserProfile, SportEvent } from './services/api';
 import { isFeatureEnabled } from './config/features';
@@ -47,9 +47,32 @@ import { TeamJoinModal } from './components/tournaments/TeamJoinModal';
 import { IssueReplyModal, UnreadReply } from './components/IssueReplyModal';
 import { CheckCircle2, AlertCircle, Info, Bell, X, ChevronRight, List } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { isGenericAddress } from './utils/geo';
+import { calculateDistanceMeters, isGenericAddress } from './utils/geo';
 import { getKazakhstanDateString } from './utils/date';
 import { matchesGroundQuery } from './utils/searchGrounds';
+
+const SELECTED_CITY_STORAGE_KEY = 'selected_city_id';
+const CITY_GPS_MAX_DISTANCE_METERS = 100_000;
+
+function findNearestSupportedCity(
+  lat: number,
+  lng: number,
+  cities: PublicCity[],
+  maxDistanceMeters = CITY_GPS_MAX_DISTANCE_METERS
+): PublicCity | null {
+  let nearest: PublicCity | null = null;
+  let minDistance = Infinity;
+  for (const city of cities) {
+    const dist = calculateDistanceMeters(lat, lng, city.center_lat, city.center_lng);
+    if (dist < minDistance) {
+      minDistance = dist;
+      if (dist <= maxDistanceMeters) {
+        nearest = city;
+      }
+    }
+  }
+  return nearest;
+}
 
 export const App: React.FC = () => {
   // Auth state
@@ -626,26 +649,17 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Fetch active public cities from API (only cities that have at least 1 ACTIVE ground)
-  const fetchCities = useCallback(async () => {
-    try {
-      const res = await api.getCities();
-      if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
-        setAvailableCities(res.data);
-        setCurrentCity((prev) => {
-          const exists = res.data.some((c) => c.name === prev);
-          return exists ? prev : res.data[0].name;
-        });
-      }
-    } catch (err) {
-      console.warn('[App] fetchCities fallback used:', err);
-    }
-  }, []);
+  const [isGroundsLoaded, setIsGroundsLoaded] = useState(false);
+  const [isDetectingCity, setIsDetectingCity] = useState(false);
+  const userManuallySelectedCityRef = useRef(false);
+  const hasAttemptedAutoGpsRef = useRef(false);
+  const activeCityIdRef = useRef<string | undefined>(undefined);
 
   // Fetch grounds from API
   const fetchGrounds = useCallback(async (cityId?: string) => {
+    const effectiveCityId = cityId !== undefined ? cityId : activeCityIdRef.current;
     try {
-      const res = await api.getGrounds(cityId ? { cityId } : undefined);
+      const res = await api.getGrounds(effectiveCityId ? { cityId: effectiveCityId } : undefined);
       if (res.success && Array.isArray(res.data)) {
         const mappedVenues: Venue[] = res.data.map((g: any) => ({
           id: g.id,
@@ -674,14 +688,89 @@ export const App: React.FC = () => {
           schoolHoursEnd: g.school_hours_end || '17:00',
           schoolDays: g.school_days || '5-day',
         }));
-        if (mappedVenues.length > 0 || cityId) {
+        if (mappedVenues.length > 0 || effectiveCityId) {
           setVenues(mappedVenues);
         }
       }
     } catch (err) {
       console.warn('[App] fetchGrounds error:', err);
+    } finally {
+      setIsGroundsLoaded(true);
     }
   }, []);
+
+  // Fetch all active public cities from API + apply saved manual choice or silent GPS auto-detect
+  const fetchCities = useCallback(async () => {
+    try {
+      const res = await api.getCities();
+      if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+        const citiesList = res.data;
+        setAvailableCities(citiesList);
+
+        const savedCityId =
+          typeof window !== 'undefined' ? localStorage.getItem(SELECTED_CITY_STORAGE_KEY) : null;
+        const savedCity = savedCityId ? citiesList.find((c) => c.id === savedCityId) : null;
+
+        if (savedCity) {
+          hasAttemptedAutoGpsRef.current = true;
+          activeCityIdRef.current = savedCity.id;
+          setCurrentCity(savedCity.name);
+          setMapTargetCenter({
+            lat: savedCity.center_lat,
+            lng: savedCity.center_lng,
+            zoom: savedCity.default_zoom || 13,
+            ts: Date.now(),
+          });
+          await fetchGrounds(savedCity.id);
+          return;
+        }
+
+        const defaultCity =
+          citiesList.find((c) => c.slug === 'temirtau') || citiesList[0];
+        activeCityIdRef.current = defaultCity.id;
+        setCurrentCity(defaultCity.name);
+        await fetchGrounds(defaultCity.id);
+
+        if (
+          !hasAttemptedAutoGpsRef.current &&
+          !userManuallySelectedCityRef.current &&
+          typeof navigator !== 'undefined' &&
+          'geolocation' in navigator
+        ) {
+          hasAttemptedAutoGpsRef.current = true;
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              if (userManuallySelectedCityRef.current) return;
+              const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+              setUserCoords(coords);
+              const nearest = findNearestSupportedCity(coords.lat, coords.lng, citiesList);
+              if (nearest && nearest.id !== defaultCity.id) {
+                activeCityIdRef.current = nearest.id;
+                setCurrentCity(nearest.name);
+                setSelectedVenue(null);
+                setSearchQuery('');
+                setMapTargetCenter({
+                  lat: nearest.center_lat,
+                  lng: nearest.center_lng,
+                  zoom: nearest.default_zoom || 13,
+                  ts: Date.now(),
+                });
+                fetchGrounds(nearest.id);
+              }
+            },
+            () => {
+              // Silent fallback to default city (Temirtau)
+            },
+            { enableHighAccuracy: false, timeout: 6000, maximumAge: 300_000 }
+          );
+        }
+        return;
+      }
+    } catch (err) {
+      console.warn('[App] fetchCities fallback used:', err);
+    }
+    await fetchGrounds();
+  }, [fetchGrounds]);
 
   // Fetch user's real bookings & lobbies from PostgreSQL DB via API
   const fetchMyBookings = useCallback(async () => {
@@ -875,11 +964,10 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Unconditionally fetch public cities and grounds on mount
+  // Unconditionally fetch public cities and city grounds on mount
   useEffect(() => {
     fetchCities();
-    fetchGrounds();
-  }, [fetchCities, fetchGrounds]);
+  }, [fetchCities]);
 
   // When authenticated, fetch fresh data and start background polling (every 5 seconds)
   useEffect(() => {
@@ -1205,12 +1293,18 @@ export const App: React.FC = () => {
   }, [activeCityRecord, currentCity]);
 
   const handleSelectCity = useCallback(
-    (cityName: CityName) => {
+    (cityName: CityName, persistManual = true) => {
       setCurrentCity(cityName);
       setSelectedVenue(null);
+      setSearchQuery('');
       const cityObj = availableCities.find((c) => c.name === cityName);
       if (cityObj) {
         const realCityId = cityObj.id.startsWith('fallback-') ? undefined : cityObj.id;
+        activeCityIdRef.current = realCityId;
+        if (persistManual && realCityId && typeof window !== 'undefined') {
+          userManuallySelectedCityRef.current = true;
+          localStorage.setItem(SELECTED_CITY_STORAGE_KEY, realCityId);
+        }
         fetchGrounds(realCityId);
         setMapTargetCenter({
           lat: cityObj.center_lat,
@@ -1219,11 +1313,66 @@ export const App: React.FC = () => {
           ts: Date.now(),
         });
       } else {
+        activeCityIdRef.current = undefined;
         fetchGrounds();
       }
     },
     [availableCities, fetchGrounds]
   );
+
+  const handleDetectCityByGps = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      showToast(t.gpsUnavailable, 'info');
+      return;
+    }
+    setIsDetectingCity(true);
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 8000,
+          maximumAge: 60_000,
+        });
+      });
+      const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      setUserCoords(coords);
+
+      let citiesList = availableCities;
+      if (!citiesList.some((c) => !c.id.startsWith('fallback-'))) {
+        try {
+          const res = await api.getCities();
+          if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
+            citiesList = res.data;
+            setAvailableCities(citiesList);
+          }
+        } catch {
+          // Keep current availableCities
+        }
+      }
+
+      const nearest = findNearestSupportedCity(coords.lat, coords.lng, citiesList);
+      if (!nearest) {
+        showToast(t.gpsTooFarError, 'info');
+        return;
+      }
+
+      handleSelectCity(nearest.name, true);
+      showToast(
+        formatTemplate(t.gpsCityDetected, {
+          city: localizeCityName(nearest, currentLang),
+        }),
+        'success'
+      );
+    } catch (err: any) {
+      if (err && err.code === 1) {
+        showToast(t.gpsPermissionDenied, 'error');
+      } else {
+        showToast(t.gpsUnavailable, 'error');
+      }
+    } finally {
+      setIsDetectingCity(false);
+    }
+  }, [availableCities, currentLang, handleSelectCity, t]);
 
   const cityVenues = useMemo(() => {
     return venues.filter((venue) => {
@@ -1781,7 +1930,9 @@ export const App: React.FC = () => {
         <Header
           currentCity={currentCity}
           cities={availableCities}
-          onSelectCity={handleSelectCity}
+          onSelectCity={(cityName) => handleSelectCity(cityName, true)}
+          onDetectCityByGps={handleDetectCityByGps}
+          isDetectingCity={isDetectingCity}
           currentLang={currentLang}
           onOpenLobby={(id) => {
             setSelectedLobbyId(id);
@@ -1895,6 +2046,8 @@ export const App: React.FC = () => {
                 userCoords={userCoords}
                 selectedDateStr={selectedDateStr}
                 favoriteIds={favoriteIds}
+                cityGroundsCount={cityVenues.length}
+                onGoToPlay={() => handleTabChange('requests')}
                 onSelectVenue={setSelectedVenue}
                 onSwitchToMap={() => setGroundsViewMode('map')}
                 currentLang={currentLang}
@@ -1948,6 +2101,13 @@ export const App: React.FC = () => {
                 setIsLobbyDetailModalOpen(true);
               }}
               communitySpots={communitySpots}
+              activeCityConfig={activeCityConfig}
+              availableCities={availableCities}
+              activeCityId={
+                activeCityRecord?.id && !activeCityRecord.id.startsWith('fallback-')
+                  ? activeCityRecord.id
+                  : null
+              }
               onSelectCommunitySpot={(spot) => {
                 setSelectedCommunitySpotPreview(spot);
                 setSelectedCommunitySpotId(spot.id);
@@ -2466,6 +2626,8 @@ export const App: React.FC = () => {
           filteredVenues={filteredVenues}
           selectedSport={selectedSport}
           onResetSportFilter={() => setSelectedSport('all')}
+          showCityNoGroundsBanner={isGroundsLoaded && cityVenues.length === 0}
+          onGoToPlay={() => handleTabChange('requests')}
           onSelectSearchResult={(venue, resetSport) => {
             if (resetSport || (selectedSport !== 'all' && venue.sport !== selectedSport)) {
               setSelectedSport('all');

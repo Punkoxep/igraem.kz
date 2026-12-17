@@ -9,20 +9,24 @@ function normalizeSlug(raw: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+const TOP_CITY_PRIORITY: Record<string, number> = {
+  karaganda: 1,
+  astana: 2,
+  almaty: 3,
+  shymkent: 4,
+};
+
 export class CitiesController {
   /**
    * Публичный список городов (`GET /api/cities` / `GET /api/v1/cities`).
-   * Возвращает только активные города (`is_active: true`), в которых есть хотя бы
-   * одна площадка в статусе `ACTIVE`, плюс `activeGroundsCount`.
+   * Возвращает все активные города (`is_active: true`) со счётчиками `activeGroundsCount` и `grounds_count`.
+   * Порядок: города с активными официальными площадками -> топ-города -> остальные по алфавиту.
    */
   public static async getPublicCities(req: Request, res: Response) {
     try {
       const cities = await prisma.city.findMany({
         where: {
           is_active: true,
-          grounds: {
-            some: { status: 'ACTIVE' },
-          },
         },
         include: {
           _count: {
@@ -33,20 +37,35 @@ export class CitiesController {
             },
           },
         },
-        orderBy: [{ name: 'asc' }],
       });
 
-      const data = cities.map((c) => ({
-        id: c.id,
-        slug: c.slug,
-        name: c.name,
-        center_lat: c.center_lat,
-        center_lng: c.center_lng,
-        default_zoom: c.default_zoom,
-        timezone: c.timezone,
-        is_active: c.is_active,
-        activeGroundsCount: c._count.grounds,
-      }));
+      const data = cities
+        .map((c) => ({
+          id: c.id,
+          slug: c.slug,
+          name: c.name,
+          center_lat: c.center_lat,
+          center_lng: c.center_lng,
+          default_zoom: c.default_zoom,
+          timezone: c.timezone,
+          is_active: c.is_active,
+          activeGroundsCount: c._count.grounds,
+          grounds_count: c._count.grounds,
+        }))
+        .sort((a, b) => {
+          const aHasGrounds = a.activeGroundsCount > 0 ? 1 : 0;
+          const bHasGrounds = b.activeGroundsCount > 0 ? 1 : 0;
+          if (aHasGrounds !== bHasGrounds) return bHasGrounds - aHasGrounds;
+          if (a.activeGroundsCount !== b.activeGroundsCount) {
+            return b.activeGroundsCount - a.activeGroundsCount;
+          }
+
+          const aPrio = TOP_CITY_PRIORITY[a.slug] ?? Number.MAX_SAFE_INTEGER;
+          const bPrio = TOP_CITY_PRIORITY[b.slug] ?? Number.MAX_SAFE_INTEGER;
+          if (aPrio !== bPrio) return aPrio - bPrio;
+
+          return a.name.localeCompare(b.name, 'ru');
+        });
 
       return res.json({
         success: true,

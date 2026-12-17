@@ -9,6 +9,7 @@ export interface PublicCity {
   default_zoom: number;
   timezone: string;
   activeGroundsCount: number;
+  grounds_count?: number;
 }
 
 export type SportType =

@@ -52,12 +52,23 @@ export function localizeCityName(
 ): string {
   if (!city) return '';
   const rawName = typeof city === 'string' ? city : city.name;
-  const slug = normalizeCitySlug(city) as keyof typeof CITY_TRANSLATIONS;
+  const slug = normalizeCitySlug(city);
   const mapped = CITY_TRANSLATIONS[slug];
   if (mapped) {
     return mapped[lang] || rawName;
   }
   return rawName;
+}
+
+export function normalizeCitySearchQuery(query: string): string {
+  return query.trim().toLowerCase().replace(/ё/g, 'е');
+}
+
+export function getCitySearchHaystack(city: { slug?: string; name: string }): string {
+  const slug = normalizeCitySlug(city);
+  const mapped = CITY_TRANSLATIONS[slug];
+  const parts = [city.name, city.slug || '', mapped?.ru || '', mapped?.kk || '', mapped?.en || ''];
+  return normalizeCitySearchQuery(parts.join(' '));
 }
 
 export function localizeSportName(

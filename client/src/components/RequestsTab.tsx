@@ -23,6 +23,7 @@ import {
   CityName,
   CommunitySpot,
   PickupLobby,
+  PublicCity,
   SportType,
   Venue,
   MyRequestItem,
@@ -79,6 +80,9 @@ interface RequestsTabProps {
   communitySpots?: CommunitySpot[];
   onSelectCommunitySpot?: (spot: CommunitySpot) => void;
   onOpenCommunitySpot?: (spotId: string) => void;
+  activeCityConfig?: { lat: number; lng: number; zoom: number };
+  availableCities?: PublicCity[];
+  activeCityId?: string | null;
   // Optional legacy request props preserved for compatibility
   myRequests?: MyRequestItem[];
   incomingVenueRequests?: VenueIncomingRequests[];
@@ -156,6 +160,9 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   communitySpots = [],
   onSelectCommunitySpot,
   onOpenCommunitySpot,
+  activeCityConfig,
+  availableCities = [],
+  activeCityId,
 }) => {
   const { lang, t } = useLanguage(currentLang);
   const [sortBy, setSortBy] = useState<PlaySortOption>('relevance');
@@ -178,6 +185,32 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
   const filteredLobbies = useMemo(() => {
     return (lobbies || []).filter((lobby) => {
       if (lobby.status !== 'OPEN' && lobby.status !== 'FULL') return false;
+
+      if (activeCityId && availableCities.length > 0) {
+        const groundCityId = (lobby.ground as any)?.city_id || (lobby.ground as any)?.cityId;
+        const spotCityId = (lobby.communitySpot as any)?.city_id;
+        if (groundCityId) {
+          if (groundCityId !== activeCityId) return false;
+        } else if (spotCityId) {
+          if (spotCityId !== activeCityId) return false;
+        } else {
+          const coords = getLobbyCoords(lobby);
+          if (coords) {
+            let nearestCityId: string | null = null;
+            let bestDist = Infinity;
+            for (const c of availableCities) {
+              const d = calculateDistanceMeters(coords.lat, coords.lng, c.center_lat, c.center_lng);
+              if (d < bestDist) {
+                bestDist = d;
+                nearestCityId = c.id;
+              }
+            }
+            if (nearestCityId && bestDist <= 100_000 && nearestCityId !== activeCityId) {
+              return false;
+            }
+          }
+        }
+      }
 
       if (!matchesPlaySportFilter(lobby, selectedSport)) {
         return false;
@@ -213,7 +246,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
 
       return true;
     });
-  }, [lobbies, selectedSport, onlyAvailable, filterDate, filterTimeFrom, filterTimeTo]);
+  }, [lobbies, selectedSport, onlyAvailable, filterDate, filterTimeFrom, filterTimeTo, activeCityId, availableCities]);
 
   // Sort for "Все -> Список"
   const sortedLobbies = useMemo(() => {
@@ -322,6 +355,7 @@ export const RequestsTab: React.FC<RequestsTabProps> = ({
         <MapView
           lobbiesOnlyMode={true}
           currentCity={currentCity}
+          activeCityConfig={activeCityConfig}
           venues={[]}
           selectedVenue={null}
           onSelectVenue={() => {}}

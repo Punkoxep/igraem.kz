@@ -74,14 +74,17 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
       {showCityNoGroundsBanner && activeTab === 'map' && groundsViewMode === 'map' && !isSearchOpen && (
         <div
           data-testid="city-no-grounds-banner"
-          className="px-4 py-2.5 bg-mint-surface/70 border-b border-primary/15 flex items-center justify-between gap-2.5"
+          className="px-4 py-2.5 bg-mint-surface/70 border-b border-primary/15 flex items-center justify-between gap-3"
         >
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-brand-dark leading-snug">
               {t.noOfficialGroundsTitle}
             </p>
-            <p className="text-[11px] text-brand-dark/80 leading-snug line-clamp-2 mt-0.5">
-              {t.noOfficialGroundsDesc}
+            <p
+              data-testid="city-no-grounds-banner-desc"
+              className="text-[11px] text-brand-dark/80 leading-snug mt-0.5"
+            >
+              {t.noOfficialGroundsBannerDesc}
             </p>
           </div>
           {onGoToPlay && (
@@ -90,9 +93,9 @@ export const GroundsBottomPanel: React.FC<GroundsBottomPanelProps> = ({
               size="sm"
               data-testid="city-no-grounds-play-btn"
               onClick={onGoToPlay}
-              className="h-8 px-3 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shrink-0 shadow-none"
+              className="h-8 px-3 rounded-[10px] bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold shrink-0 whitespace-nowrap shadow-none"
             >
-              {t.goToPlaySection}
+              {t.goToPlayShortBtn}
             </Button>
           )}
         </div>

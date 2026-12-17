@@ -13,7 +13,9 @@ export const baseRu = {
   noOfficialGroundsTitle: 'Официальных площадок пока нет',
   noOfficialGroundsDesc:
     'Официальные площадки в этом городе скоро появятся. А пока вы можете находить игроков и добавлять площадки в разделе «Сыграем».',
+  noOfficialGroundsBannerDesc: 'Скоро появятся — пока собирайте игры в «Сыграем»',
   goToPlaySection: 'Перейти в «Сыграем»',
+  goToPlayShortBtn: 'В «Сыграем»',
   navMap: 'Карта',
   navBookings: 'Брони',
   navRequests: 'Запросы',
@@ -497,7 +499,9 @@ export const baseKk: BaseLocale = {
   noOfficialGroundsTitle: 'Ресми алаңдар әзірге жоқ',
   noOfficialGroundsDesc:
     'Бұл қалада ресми алаңдар жақында пайда болады. Ал әзірге «Ойнайық» бөлімінде ойыншылар тауып, алаңдар қоса аласыз.',
+  noOfficialGroundsBannerDesc: 'Жақында ашылады — әзірге «Ойнайық» бөлімінде ойнаңыз',
   goToPlaySection: '«Ойнайық» бөліміне өту',
+  goToPlayShortBtn: '«Ойнайық»',
   navMap: 'Карта',
   navBookings: 'Брондар',
   navRequests: 'Сұраныстар',
@@ -961,7 +965,9 @@ export const baseEn: BaseLocale = {
   noOfficialGroundsTitle: 'No official venues yet',
   noOfficialGroundsDesc:
     'Official venues in this city are coming soon. Meanwhile, you can find players and add community spots in the Play section.',
+  noOfficialGroundsBannerDesc: 'Coming soon — gather games in Play meanwhile',
   goToPlaySection: 'Go to Play',
+  goToPlayShortBtn: 'Open Play',
   navMap: 'Map',
   navBookings: 'Bookings',
   navRequests: 'Requests',

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, UserProfile } from '../services/api';
 import { Language, LANGUAGE_NAMES, translations } from '../i18n/translations';
+import { localizeApiError } from '../i18n/helpers';
 import {
   extractKzPhoneDigits,
   formatKazakhstanPhoneDigits,
@@ -270,10 +271,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           if (res && res.success && res.data?.user) {
             onSuccess(res.data.user);
           } else {
-            setErrorMsg(res.message || t.loginError);
+            setErrorMsg(localizeApiError(res?.message, activeLang, t.loginError));
           }
         } catch (err: any) {
-          setErrorMsg(err.message || t.loginError);
+          setErrorMsg(localizeApiError(err, activeLang, t.loginError));
         } finally {
           setLoading(false);
         }
@@ -305,10 +306,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       if (res && res.success && res.data?.user) {
         onSuccess(res.data.user);
       } else {
-        setErrorMsg(res.message || t.loginError);
+        setErrorMsg(localizeApiError(res?.message, activeLang, t.loginError));
       }
     } catch (err: any) {
-      setErrorMsg(err.message || t.loginError);
+      setErrorMsg(localizeApiError(err, activeLang, t.loginError));
     } finally {
       setLoading(false);
     }
@@ -356,10 +357,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       if (res && res.success && res.data?.user) {
         onSuccess(res.data.user);
       } else {
-        setErrorMsg(res.message || t.regError);
+        setErrorMsg(localizeApiError(res?.message, activeLang, t.regError));
       }
     } catch (err: any) {
-      setErrorMsg(err.message || t.regError);
+      setErrorMsg(localizeApiError(err, activeLang, t.regError));
     } finally {
       setLoading(false);
     }
@@ -379,7 +380,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       await api.forgotPassword(forgotEmail.trim().toLowerCase());
       setForgotSentSuccess(true);
     } catch (err: any) {
-      setErrorMsg(err.message || t.regError);
+      setErrorMsg(localizeApiError(err, activeLang, t.regError));
     } finally {
       setLoading(false);
     }

@@ -45,6 +45,7 @@ import { TournamentsModal } from './components/tournaments/TournamentsModal';
 import { TournamentsStubTab } from './components/tournaments/TournamentsStubTab';
 import { TeamJoinModal } from './components/tournaments/TeamJoinModal';
 import { IssueReplyModal, UnreadReply } from './components/IssueReplyModal';
+import { ConnectionStatusBanner } from './components/ConnectionStatusBanner';
 import { CheckCircle2, AlertCircle, Info, Bell, X, ChevronRight, List } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { calculateDistanceMeters, isGenericAddress } from './utils/geo';
@@ -1617,8 +1618,10 @@ export const App: React.FC = () => {
           reason: err.reason || err.data?.reason || err.message,
           blockedUntil: err.blocked_until || err.data?.blocked_until,
         });
+      } else if (err?.isTransient) {
+        showToast(localizeApiError(err, currentLang, t.app.bookingLimitError), 'error');
       } else {
-        alert(localizeApiError(err.message, currentLang, t.app.bookingLimitError));
+        alert(localizeApiError(err, currentLang, t.app.bookingLimitError));
       }
     }
   };
@@ -1850,6 +1853,22 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleConnectionRetry = useCallback(async () => {
+    const tasks: Promise<unknown>[] = [fetchCities(), fetchGrounds()];
+    if (isAuthenticated || api.getToken()) {
+      tasks.push(refreshUserProfile(), fetchLobbies(), fetchMyBookings(), fetchCommunitySpots());
+    }
+    await Promise.allSettled(tasks);
+  }, [
+    fetchCities,
+    fetchGrounds,
+    isAuthenticated,
+    refreshUserProfile,
+    fetchLobbies,
+    fetchMyBookings,
+    fetchCommunitySpots,
+  ]);
+
   // Reset Password Screen (if ?token=... or /reset-password in URL)
   const [resetToken, setResetToken] = useState<string | null>(() => {
     if (typeof window !== 'undefined') {
@@ -1880,6 +1899,7 @@ export const App: React.FC = () => {
   if (!isAuthenticated) {
     return (
       <div className="h-full w-full overflow-hidden">
+        <ConnectionStatusBanner currentLang={currentLang} onRetry={handleConnectionRetry} />
         <AuthScreen
           onSuccess={handleAuthSuccess}
           currentLang={currentLang}
@@ -2763,6 +2783,9 @@ export const App: React.FC = () => {
         onMarkRead={handleMarkIssueReplyRead}
         onClose={() => setIsIssueReplyModalOpen(false)}
       />
+
+      {/* Global Connection Status Banner */}
+      <ConnectionStatusBanner currentLang={currentLang} onRetry={handleConnectionRetry} />
 
       {/* Global Toast Notification */}
       {toastMessage && (

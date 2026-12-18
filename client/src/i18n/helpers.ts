@@ -6,6 +6,7 @@ import {
   ERROR_PATTERN_TRANSLATIONS,
   TODAY_LABELS,
   TOMORROW_LABELS,
+  TRANSIENT_ERROR_PATTERNS,
 } from './matchers';
 
 export function getActiveLanguage(): Language {
@@ -125,11 +126,52 @@ export function formatGroundsCount(count: number, lang: Language): string {
   return `${count} ${t.groundsCountMany}`;
 }
 
+export type ApiErrorInput =
+  | string
+  | { message?: string; code?: string; error?: string; status?: number }
+  | undefined
+  | null;
+
+export function getTransientErrorTranslation(
+  input: ApiErrorInput,
+  lang: Language
+): string | null {
+  const ut = (translations[lang] || translations.ru).utils;
+  const code = typeof input === 'object' && input ? input.code || input.error : undefined;
+  const status = typeof input === 'object' && input ? input.status : undefined;
+  const rawMessage = typeof input === 'string' ? input : input?.message || '';
+
+  if (code === 'NETWORK_OFFLINE' || TRANSIENT_ERROR_PATTERNS.NETWORK_OFFLINE.test(rawMessage)) {
+    return ut.networkOffline;
+  }
+  if (code === 'REQUEST_TIMEOUT' || TRANSIENT_ERROR_PATTERNS.REQUEST_TIMEOUT.test(rawMessage)) {
+    return ut.requestTimeout;
+  }
+  if (
+    code === 'SERVICE_UNAVAILABLE' ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    (typeof status === 'number' && status >= 520 && status <= 530) ||
+    TRANSIENT_ERROR_PATTERNS.SERVICE_UNAVAILABLE.test(rawMessage)
+  ) {
+    return ut.serviceUnavailable;
+  }
+  if (code === 'SERVER_ERROR' || TRANSIENT_ERROR_PATTERNS.SERVER_ERROR.test(rawMessage)) {
+    return ut.serverErrorGeneric;
+  }
+  return null;
+}
+
 export function localizeApiError(
-  rawMessage: string | undefined | null,
+  rawInput: ApiErrorInput,
   lang: Language,
   fallbackText?: string
 ): string {
+  const transientMsg = getTransientErrorTranslation(rawInput, lang);
+  if (transientMsg) return transientMsg;
+
+  const rawMessage = typeof rawInput === 'string' ? rawInput : rawInput?.message || '';
   if (!rawMessage || !rawMessage.trim()) {
     return fallbackText || '';
   }
@@ -144,3 +186,5 @@ export function localizeApiError(
   }
   return rawMessage;
 }
+
+export const translateApiError = localizeApiError;

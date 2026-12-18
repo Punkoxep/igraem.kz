@@ -272,3 +272,13 @@ export const ERROR_PATTERN_TRANSLATIONS: Array<{
     en: 'You have already reported this spot',
   },
 ];
+
+export const TRANSIENT_ERROR_PATTERNS = {
+  NETWORK_OFFLINE:
+    /failed to fetch|load failed|networkerror|network request failed|err_internet_disconnected|ошибка сети|нет подключения к интернету|желі қатесі/i,
+  REQUEST_TIMEOUT:
+    /aborterror|the operation was aborted|timed out|timeout|превышено время ожидания/i,
+  SERVICE_UNAVAILABLE:
+    /\((50[234]|52\d|530)\)|\b(502|503|504|52\d|530)\b|cloudflare|origin dns|bad gateway|gateway time-?out|service unavailable|<!doctype|<html\b/i,
+  SERVER_ERROR: /ошибка сервера\s*\(500\)|сервер қатесі\s*\(500\)|server error\s*\(500\)/i,
+} as const;

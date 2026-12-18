@@ -480,6 +480,16 @@ export const baseRu = {
     maxLengthError: 'Поле «{field}» не может превышать {max} символов',
     pushNotSupported: 'Ваш браузер или устройство не поддерживает Web Push уведомления',
     pushPermissionDenied: 'Разрешение на отправку уведомлений отклонено',
+    serviceUnavailable:
+      'Сервер временно недоступен — скоро всё заработает. Попробуйте через пару минут.',
+    networkOffline: 'Нет подключения к интернету. Проверьте сеть и попробуйте снова.',
+    requestTimeout: 'Сервер долго не отвечает. Проверьте соединение и попробуйте ещё раз.',
+    serverErrorGeneric: 'Временный сбой сервера. Попробуйте ещё раз чуть позже.',
+    connectionBannerTitleOffline: 'Нет подключения к интернету',
+    connectionBannerTitleUnavailable: 'Сервер временно недоступен',
+    connectionBannerTitleTimeout: 'Сервер долго не отвечает',
+    retryBtn: 'Повторить',
+    retryingBtn: 'Проверяем...',
   },
 };
 
@@ -948,6 +958,16 @@ export const baseKk: BaseLocale = {
     maxLengthError: '«{field}» өрісі {max} таңбадан аспауы тиіс',
     pushNotSupported: 'Браузеріңіз немесе құрылғыңыз Web Push хабарламаларын қолдамайды',
     pushPermissionDenied: 'Хабарлама жіберу рұқсаты қабылданбады',
+    serviceUnavailable:
+      'Сервер уақытша қолжетімсіз — жақында қайта іске қосылады. Бірнеше минуттан кейін қайталап көріңіз.',
+    networkOffline: 'Интернет байланысы жоқ. Желіні тексеріп, қайталап көріңіз.',
+    requestTimeout: 'Сервер ұзақ жауап бермей жатыр. Байланысты тексеріп, қайталап көріңіз.',
+    serverErrorGeneric: 'Серверде уақытша ақау болды. Сәл кейінірек қайталап көріңіз.',
+    connectionBannerTitleOffline: 'Интернет байланысы жоқ',
+    connectionBannerTitleUnavailable: 'Сервер уақытша қолжетімсіз',
+    connectionBannerTitleTimeout: 'Сервер ұзақ жауап бермей жатыр',
+    retryBtn: 'Қайталау',
+    retryingBtn: 'Тексеруде...',
   },
 };
 
@@ -1414,5 +1434,15 @@ export const baseEn: BaseLocale = {
     maxLengthError: 'Field "{field}" must not exceed {max} characters',
     pushNotSupported: 'Your browser or device does not support Web Push notifications',
     pushPermissionDenied: 'Notification permission was denied',
+    serviceUnavailable:
+      "Service is temporarily unavailable — we'll be back shortly. Please try again in a few minutes.",
+    networkOffline: 'No internet connection. Check your network and try again.',
+    requestTimeout: 'The server took too long to respond. Check your connection and try again.',
+    serverErrorGeneric: 'Temporary server error. Please try again shortly.',
+    connectionBannerTitleOffline: 'No internet connection',
+    connectionBannerTitleUnavailable: 'Service temporarily unavailable',
+    connectionBannerTitleTimeout: 'Server is slow to respond',
+    retryBtn: 'Retry',
+    retryingBtn: 'Retrying...',
   },
 };

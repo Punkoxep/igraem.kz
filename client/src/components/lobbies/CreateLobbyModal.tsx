@@ -427,7 +427,7 @@ export const CreateLobbyModal: React.FC<CreateLobbyModalProps> = ({
         const hrs = Math.max(1, Math.ceil(Number(err?.retry_after_seconds || 3600) / 3600));
         setError(formatTemplate(t.playMod.spotRateLimitDay, { hours: hrs }));
       } else {
-        setError(localizeApiError(err?.message, lang, t.playMod.createLobbyError));
+        setError(localizeApiError(err, lang, t.playMod.createLobbyError));
       }
     } finally {
       setIsLoading(false);

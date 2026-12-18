@@ -19,6 +19,70 @@ import { translations } from '../i18n/translations';
 import { formatTemplate, getActiveLanguage, localizeApiError } from '../i18n/helpers';
 
 const API_BASE_URL = '/api/v1';
+const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+
+export type TransientErrorCode =
+  | 'NETWORK_OFFLINE'
+  | 'REQUEST_TIMEOUT'
+  | 'SERVICE_UNAVAILABLE'
+  | 'SERVER_ERROR';
+
+export const SERVICE_STATUS_EVENT = 'igraem:service-status';
+
+export interface ServiceStatusEventDetail {
+  status: 'unavailable' | 'ok';
+  code?: TransientErrorCode;
+  statusCode?: number;
+  startedAt: number;
+}
+
+export interface ApiRequestOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+function isProxyUnavailableStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 530);
+}
+
+function looksLikeHtmlProxyResponse(contentType: string, bodyText: string): boolean {
+  if (contentType.includes('text/html')) return true;
+  return /<!doctype\s+html|<html\b|<head\b|cloudflare|origin dns|bad gateway|gateway time-?out|service unavailable/i.test(
+    bodyText
+  );
+}
+
+function emitServiceStatus(
+  status: 'unavailable' | 'ok',
+  code?: TransientErrorCode,
+  statusCode?: number,
+  startedAt = Date.now()
+) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent<ServiceStatusEventDetail>(SERVICE_STATUS_EVENT, {
+      detail: { status, code, statusCode, startedAt },
+    })
+  );
+}
+
+function createTransientApiError(code: TransientErrorCode, status = 0): Error {
+  const lang = getActiveLanguage();
+  const ut = translations[lang].utils;
+  const message =
+    code === 'NETWORK_OFFLINE'
+      ? ut.networkOffline
+      : code === 'REQUEST_TIMEOUT'
+      ? ut.requestTimeout
+      : code === 'SERVICE_UNAVAILABLE'
+      ? ut.serviceUnavailable
+      : ut.serverErrorGeneric;
+
+  const err: any = new Error(message);
+  err.code = code;
+  err.status = status;
+  err.isTransient = true;
+  return err;
+}
 
 export interface UserBanInfo {
   id?: string;
@@ -127,38 +191,99 @@ class ApiService {
     return this.token || localStorage.getItem('token');
   }
 
-  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  private async request<T>(endpoint: string, options: ApiRequestOptions = {}): Promise<T> {
     const url = `${API_BASE_URL}${endpoint}`;
     const token = this.getToken();
+    const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal: externalSignal, ...fetchOptions } = options;
 
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
       'Cache-Control': 'no-cache, no-store, must-revalidate',
       'Pragma': 'no-cache',
       'Expires': '0',
-      ...(options.headers as Record<string, string>),
+      ...(fetchOptions.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(fetchOptions.headers as Record<string, string>),
     };
 
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    const response = await fetch(url, {
-      ...options,
-      cache: 'no-store',
-      headers,
-    });
+    const controller = new AbortController();
+    const requestStartedAt = Date.now();
+    let timedOut = false;
+    const timeoutId =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs)
+        : null;
 
-    const contentType = response.headers.get('content-type') || '';
+    const handleExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', handleExternalAbort, { once: true });
+      }
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...fetchOptions,
+        cache: 'no-store',
+        headers,
+        signal: controller.signal,
+      });
+    } catch (fetchErr: any) {
+      if (timedOut || fetchErr?.name === 'AbortError') {
+        emitServiceStatus('unavailable', 'REQUEST_TIMEOUT');
+        throw createTransientApiError('REQUEST_TIMEOUT', 0);
+      }
+
+      const isOffline =
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        fetchErr instanceof TypeError ||
+        /failed to fetch|load failed|networkerror|network request failed/i.test(
+          fetchErr?.message || ''
+        );
+
+      if (isOffline) {
+        emitServiceStatus('unavailable', 'NETWORK_OFFLINE');
+        throw createTransientApiError('NETWORK_OFFLINE', 0);
+      }
+
+      emitServiceStatus('unavailable', 'NETWORK_OFFLINE');
+      throw createTransientApiError('NETWORK_OFFLINE', 0);
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      if (externalSignal) externalSignal.removeEventListener('abort', handleExternalAbort);
+    }
+
+    if (isProxyUnavailableStatus(response.status)) {
+      emitServiceStatus('unavailable', 'SERVICE_UNAVAILABLE', response.status);
+      throw createTransientApiError('SERVICE_UNAVAILABLE', response.status);
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
     let data: any;
 
     if (contentType.includes('application/json')) {
       try {
         data = await response.json();
-      } catch (parseErr) {
+      } catch {
         const lang = getActiveLanguage();
         const ut = translations[lang].utils;
         if (!response.ok) {
+          if (response.status >= 500) {
+            const code: TransientErrorCode =
+              response.status === 500 ? 'SERVER_ERROR' : 'SERVICE_UNAVAILABLE';
+            if (code === 'SERVICE_UNAVAILABLE') {
+              emitServiceStatus('unavailable', code, response.status);
+            }
+            throw createTransientApiError(code, response.status);
+          }
           const err: any = new Error(formatTemplate(ut.serverErrorStatus, { status: response.status }));
           err.status = response.status;
           throw err;
@@ -167,7 +292,14 @@ class ApiService {
       }
     } else {
       const rawText = await response.text();
-      if (!response.ok) {
+      if (!response.ok || looksLikeHtmlProxyResponse(contentType, rawText)) {
+        if (looksLikeHtmlProxyResponse(contentType, rawText)) {
+          emitServiceStatus('unavailable', 'SERVICE_UNAVAILABLE', response.status);
+          throw createTransientApiError('SERVICE_UNAVAILABLE', response.status);
+        }
+        if (response.status === 500) {
+          throw createTransientApiError('SERVER_ERROR', 500);
+        }
         const lang = getActiveLanguage();
         const ut = translations[lang].utils;
         const err: any = new Error(
@@ -176,7 +308,6 @@ class ApiService {
             : formatTemplate(ut.serverErrorStatus, { status: response.status })
         );
         err.status = response.status;
-        err.raw = rawText;
         throw err;
       }
       data = { success: true, text: rawText };
@@ -186,11 +317,17 @@ class ApiService {
       const lang = getActiveLanguage();
       const ut = translations[lang].utils;
       const rawMsg = data?.message || data?.error;
+
+      if (response.status === 500 && (!rawMsg || typeof rawMsg !== 'string' || !rawMsg.trim())) {
+        throw createTransientApiError('SERVER_ERROR', 500);
+      }
+
       const err: any = new Error(
         localizeApiError(rawMsg, lang, formatTemplate(ut.serverErrorStatus, { status: response.status }))
       );
       err.data = data;
       err.status = response.status;
+      if (data?.code) err.code = data.code;
       err.error = data?.error;
       err.reason = data?.reason;
       err.blocked_until = data?.blocked_until;
@@ -204,6 +341,7 @@ class ApiService {
       throw err;
     }
 
+    emitServiceStatus('ok', undefined, response.status, requestStartedAt);
     return data as T;
   }
 

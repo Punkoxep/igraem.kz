@@ -222,7 +222,7 @@ export const CommunitySpotModal: React.FC<CommunitySpotModalProps> = ({
       if (err?.error === 'PROFANITY_DETECTED') {
         setError(pm.profanityError);
       } else {
-        setError(localizeApiError(err?.message, lang, pm.spotUpdateError));
+        setError(localizeApiError(err, lang, pm.spotUpdateError));
       }
     } finally {
       setIsSavingEdit(false);
@@ -245,7 +245,7 @@ export const CommunitySpotModal: React.FC<CommunitySpotModalProps> = ({
       if (err?.error === 'SPOT_HAS_ACTIVE_LOBBIES') {
         setError(pm.spotDeleteActiveLobbiesError);
       } else {
-        setError(localizeApiError(err?.message, lang, pm.spotDeleteError));
+        setError(localizeApiError(err, lang, pm.spotDeleteError));
       }
       setIsConfirmingDelete(false);
     } finally {
